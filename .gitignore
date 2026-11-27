@@ -31,3 +31,6 @@ Thumbs.db
 data/raw/
 .task-log/
 deadlight-dist.zip
+
+# Local Netlify folder
+.netlify
