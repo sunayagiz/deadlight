@@ -219,3 +219,23 @@ a slightly slower game and "no firing unless the right thumb is down".
   pulled from the app container with `devicectl device copy from --domain-type
   appDataContainer`. iPhone 18 Pro Max with all the new art: 60 fps, p99 16.9 ms,
   worst 17.2 ms, 33 zombies (wave 12).
+
+### 2026-11-28: weapon feel + quality pass (#29)
+- **Magazines/reload:** per-weapon `mag` + `reloadTime` (tube-fed shotguns load per
+  shell). Auto-reload when empty or when a ≤40% mag idles 1.1 s; [R] on keys. On touch
+  there is deliberately NO reload button (the weapon panel sits under the move thumb) —
+  reloads are automatic. `ammo[id]` stays the total for limited weapons so every refill
+  path is untouched; PaP enlarges mags.
+- **Headshots:** 12% of bullet hits ×2 via the sim rng; a rolling `crits` log rides the
+  snapshot so every client shows HEADSHOT.
+- **Sound:** real CC0 recordings (tools/art/pack_sfx.py, sources in tools/art/README.md),
+  2–3 variants per gun + pitch jitter; every one-shot sfx now has ±4% pitch jitter.
+- **Input edges (bug fix):** one-shot inputs (dash/buy/use/switch/reload/…) could be
+  dropped on frames that ran no sim step (routine with GAME_SPEED 0.85) or applied twice
+  (2 steps in a frame, or a guest's stale packet). `sim/inputEdges.ts` latches them until a
+  step consumes them, locally and per guest slot. Keyboard one-shots latch on keydown
+  events (a sub-frame tap was lost by polling JustDown); key auto-repeat is ignored.
+- **Quality pass:** wave banner + announcer line no longer print on top of each other
+  (announcer queues behind the banner); minimap draws explored floor, dark rock, key
+  buyables and an aim tick, with a wider reveal; captions default off (still in Settings);
+  Dragon's Breath pellets no longer each render a rocket + full explosion.

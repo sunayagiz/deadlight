@@ -74,6 +74,7 @@ import { FixedLoop } from './loop';
 import { onAppHidden } from '../platform/lifecycle';
 import { haptic, setHapticsEnabled } from '../platform/haptics';
 import { emptyInput } from '../sim/state';
+import { clearEdges, mergeEdges } from '../sim/inputEdges';
 
 /** Per-slot accent so teammates are distinguishable. */
 const TEAM_TINT = [0xffffff, 0x6fb8ff, 0xffd45e, 0x8affa0];
@@ -279,7 +280,6 @@ export class GameScene extends Phaser.Scene {
   private prevLocalFireCd = 0;
   private meleeArc!: Phaser.GameObjects.Arc;
   private doorSprites: Phaser.GameObjects.Image[] = [];
-  private bulletShapes = new Map<number, Phaser.GameObjects.Arc>();
   /** Tracers / energy bolts / acid globs, redrawn each frame ABOVE the dark (they glow). */
   private tracerG!: Phaser.GameObjects.Graphics;
   /** Reload progress ring around the local player. */
@@ -329,7 +329,11 @@ export class GameScene extends Phaser.Scene {
   private zedMeterFill!: Phaser.GameObjects.Rectangle; // A9: charge-meter fill
   private zedMeterLabel!: Phaser.GameObjects.Text; // A9: "ZED n%" / "[X] READY" / countdown
   private prevZedActive = false; // A9: rising-edge detect to pop the activation flash
+  private edgeCarry: PlayerInput | null = null; // local one-shots a zero-step frame didn't consume yet
   private prevNotice = ''; // rising-edge detect for announcer callouts → captions
+  /** Announcer line timeline (render-only): queued behind a wave banner so the two never print on top of each other. */
+  private noticeShow = { text: '', from: 0, until: 0 };
+  private bannerUntil = 0; // time.now when the current big banner has faded
   private prevBossCount = 0; // rising-edge detect for boss spawns → caption
   private prevHp = 0;
   private prevWavePhase = '';
@@ -514,8 +518,10 @@ export class GameScene extends Phaser.Scene {
     this.load.start();
   }
 
-  private sfx(key: SoundKey, volume = 0.5, rate = 1): void {
-    if (this.cache.audio.exists(key)) this.sound.play(key, { volume, rate }); // skip until loaded
+  /** One-shot sound. `jitter` (± fraction) varies the pitch every play so repeats never sound looped. */
+  private sfx(key: SoundKey, volume = 0.5, rate = 1, jitter = 0.04): void {
+    if (!this.cache.audio.exists(key)) return; // skip until loaded
+    this.sound.play(key, { volume, rate: rate * (1 - jitter + Math.random() * 2 * jitter) });
   }
 
   private lastGunKey = '';
@@ -526,7 +532,7 @@ export class GameScene extends Phaser.Scene {
     let k = v.keys[Math.floor(Math.random() * v.keys.length)];
     if (k === this.lastGunKey && v.keys.length > 1) k = v.keys[(v.keys.indexOf(k) + 1) % v.keys.length];
     this.lastGunKey = k;
-    this.sfx(k, v.vol * (0.9 + Math.random() * 0.15), (v.rate ?? 1) * (0.95 + Math.random() * 0.1));
+    this.sfx(k, v.vol * (0.9 + Math.random() * 0.15), v.rate ?? 1, 0.05);
     if (weapon === 'rpg') this.sfx('rpglaunch', 0.3); // the rocket motor whoosh on top of the blast
   }
 
@@ -1809,9 +1815,15 @@ export class GameScene extends Phaser.Scene {
     this.touchUse = this.touch.active && actionable ? prompt.slice(4).toUpperCase() : null;
     this.codPrompt.setText(prompt).setVisible(prompt !== '' && !this.touchUse);
     // announcer banner (+ caption its callouts on the rising edge, e.g. "[MAX AMMO]")
-    if (s.noticeT > 0 && s.notice) {
-      this.codNotice.setText(s.notice).setVisible(true).setAlpha(Math.min(1, s.noticeT));
-      if (s.notice !== this.prevNotice) this.caption(`[${s.notice}]`);
+    const now = this.time.now;
+    if (s.noticeT > 0 && s.notice && s.notice !== this.prevNotice) {
+      const from = Math.max(now, this.bannerUntil);
+      this.noticeShow = { text: s.notice, from, until: from + Math.max(1800, s.noticeT * 1000) };
+      this.caption(`[${s.notice}]`);
+    }
+    const ns = this.noticeShow;
+    if (ns.text && now >= ns.from && now < ns.until) {
+      this.codNotice.setText(ns.text).setVisible(true).setAlpha(Math.min(1, (ns.until - now) / 450, (now - ns.from) / 150));
     } else this.codNotice.setVisible(false);
     this.prevNotice = s.noticeT > 0 ? s.notice : '';
     // active power-up timers + power state
@@ -1993,7 +2005,16 @@ export class GameScene extends Phaser.Scene {
       const inputs = this.role === 'host' ? this.hostNet!.inputs : [input];
       // Seeded run threads this.simRng; a normal run passes undefined so stepSim's
       // default (Math.random) kicks in — normal play is unchanged.
-      alpha = this.loop.tick(dt * GAME_SPEED, () => stepSim(this.state, inputs, SIM_DT, this.simRng));
+      // one-shots (buy / dash / switch / reload…) reach the sim exactly once: carried over a
+      // frame that runs no step, cleared after the first step that consumes them
+      mergeEdges(input, this.edgeCarry);
+      let steps = 0;
+      alpha = this.loop.tick(dt * GAME_SPEED, () => {
+        stepSim(this.state, inputs, SIM_DT, this.simRng);
+        steps++;
+        for (const inp of inputs) if (inp) clearEdges(inp);
+      });
+      this.edgeCarry = steps === 0 ? input : null;
       if (this.role === 'host') {
         this.bcastAccum += dt;
         if (this.bcastAccum >= 1 / 30) {
@@ -2353,6 +2374,15 @@ export class GameScene extends Phaser.Scene {
   }
 
   private banner(text: string, color: string): void {
+    const now = this.time.now;
+    this.bannerUntil = now + 1950;
+    // an announcer line already on screen steps aside until the banner has gone
+    const ns = this.noticeShow;
+    if (ns.text && now < ns.until) {
+      const left = Math.max(1200, ns.until - Math.max(now, ns.from));
+      ns.from = this.bannerUntil;
+      ns.until = ns.from + left;
+    }
     const y = place(this.lay, 'mc', 480, 196).y;
     const t = this.add
       .text(0, 0, text, { fontFamily: DISPLAY, fontSize: '58px', color, fontStyle: 'bold' })
@@ -2386,8 +2416,9 @@ export class GameScene extends Phaser.Scene {
     const p = this.local();
     const pcx = Math.floor(p.pos.x / cell);
     const pcy = Math.floor(p.pos.y / cell);
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (Math.abs(dx) + Math.abs(dy) > 3) continue; // a rounded ~flashlight-sized reveal
         const cx = pcx + dx;
         const cy = pcy + dy;
         if (cx < 0 || cy < 0 || cx >= cols || cy >= rows) continue;
@@ -2404,9 +2435,20 @@ export class GameScene extends Phaser.Scene {
       const g = this.minimapG;
       g.clear();
       drawGlass(g, mx - 8, my - 8, 208 + 16, this.mapH * scale + 16, { ...GLASS, fillAlpha: 0.66, radius: 12 });
-      g.fillStyle(0x555b66, 0.9);
+      const cw0 = cell * scale;
+      // explored floor reads as a lit plan; rock stays dark — so the map is legible at a glance
+      g.fillStyle(0x4a5466, 0.55);
+      for (const i of this.explored) g.fillRect(mx + (i % cols) * cw0, my + Math.floor(i / cols) * cw0, cw0 + 0.5, cw0 + 0.5);
+      g.fillStyle(0x0a0c11, 1);
       for (const w of this.state.walls) {
         g.fillRect(mx + w.x * scale, my + w.y * scale, Math.max(1, w.w * scale), Math.max(1, w.h * scale));
+      }
+      // key buyables once discovered (box / Pack-a-Punch / power / wall guns)
+      for (const it of this.state.interactables) {
+        const ci = Math.floor(it.y / cell) * cols + Math.floor(it.x / cell);
+        if (!this.explored.has(ci)) continue;
+        g.fillStyle(KIND_COLOR[it.kind] ?? 0xffffff, 0.95);
+        g.fillRect(mx + it.x * scale - 2, my + it.y * scale - 2, 4, 4);
       }
       for (const d of this.state.doors) {
         g.fillStyle(d.open ? 0x3a4a3a : 0x8a5a2a, 1);
@@ -2424,8 +2466,12 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.minimapDot.clear();
-    this.minimapDot.fillStyle(0xe8eaed, 1);
-    this.minimapDot.fillCircle(mx + p.pos.x * scale, my + p.pos.y * scale, 2.4);
+    // you: a dot with a short tick along your aim (which way the flashlight points)
+    const ppx = mx + p.pos.x * scale;
+    const ppy = my + p.pos.y * scale;
+    this.minimapDot.lineStyle(1.5, 0xffd27a, 0.95).lineBetween(ppx, ppy, ppx + Math.cos(p.aimAngle) * 7, ppy + Math.sin(p.aimAngle) * 7);
+    this.minimapDot.fillStyle(0xffffff, 1);
+    this.minimapDot.fillCircle(ppx, ppy, 2.4);
     // co-op ping blips on the minimap, kind-coloured, fading with the ping's ttl
     for (const pg of this.state.pings) {
       this.minimapDot.fillStyle(PING_KIND_COLOR[pg.kind] ?? 0xffffff, Math.min(1, pg.ttl / 1.2));
@@ -3344,7 +3390,7 @@ export class GameScene extends Phaser.Scene {
   private onCrit(c: { x: number; y: number; kill: boolean }): void {
     if (this.critPopT > 0) return; // pellets can crit in a burst — one cue is enough
     this.critPopT = 0.08;
-    this.sfx('headshot', c.kill ? 0.5 : 0.36, 0.96 + Math.random() * 0.08);
+    this.sfx('headshot', c.kill ? 0.5 : 0.36);
     haptic('tick');
     const t = this.add
       .text(c.x, c.y - 22, 'HEADSHOT', {
@@ -3538,28 +3584,6 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Diffing renderer for circles (bullet tracers) — draws from the shared pool. */
-  private syncCircles(
-    pool: Map<number, Phaser.GameObjects.Arc>,
-    items: { id: number; x: number; y: number; r: number; color: number }[],
-  ): void {
-    const seen = new Set<number>();
-    for (const it of items) {
-      seen.add(it.id);
-      let shape = pool.get(it.id);
-      if (!shape) {
-        shape = this.getCircle(it.x, it.y, it.r, it.color, 1, 0);
-        pool.set(it.id, shape);
-      }
-      shape.setPosition(it.x, it.y).setFillStyle(it.color);
-    }
-    for (const [id, shape] of pool) {
-      if (!seen.has(id)) {
-        this.freeCircle(shape); // recycle instead of destroy
-        pool.delete(id);
-      }
-    }
-  }
-
   /** Diffing renderer for textured sprites; onRemove fires at the entity's last position (blood etc.). */
   private syncSprites(
     pool: Map<number, Phaser.GameObjects.Image>,

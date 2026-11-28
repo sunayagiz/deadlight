@@ -3,6 +3,7 @@ import { MAX_PLAYERS } from '../config';
 import { emptyInput } from '../sim/state';
 import type { PlayerInput } from '../sim/types';
 import type { NetMsg, Snapshot } from './protocol';
+import { mergeEdges } from '../sim/inputEdges';
 
 // Namespace room ids on the public PeerJS broker so they don't collide.
 const PREFIX = 'deadlight-og-';
@@ -96,7 +97,9 @@ export function createHost(
       conn.on('open', () => conn.send({ t: 'welcome', you: slot } satisfies NetMsg));
       conn.on('data', (d) => {
         const m = d as NetMsg;
-        if (m.t === 'input') inputs[slot] = m.i;
+        // keep any one-shot (buy / use / dash…) the sim hasn't consumed yet — a newer
+        // packet must never overwrite it (see sim/inputEdges.ts)
+        if (m.t === 'input') inputs[slot] = mergeEdges(m.i, inputs[slot]);
       });
       conn.on('close', () => {
         slots[slot] = null;

@@ -49,7 +49,7 @@ export const COLORBLIND_LABEL: Record<ColorblindMode, string> = {
 
 /** Defaults preserve the current look/feel: everything on, full intensity. */
 function fresh(): Settings {
-  return { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false, cinematic: true };
+  return { colorblind: 'off', captions: false, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false, cinematic: true };
 }
 
 /** Clamp any input to 0..1 (bad/NaN → 0). Pure — exported for unit tests + reuse. */

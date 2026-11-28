@@ -35,6 +35,8 @@ SHOTS = {
     "mini_a": ("PPSh/P_30P.wav", 0.16, -3, "highpass=f=140,"),
     "mini_b": ("PPSh/P_16P.wav", 0.16, -3, "highpass=f=140,"),
     "rpg_boom": ("1917/B_24P.wav", 1.1, 0, "asetrate=44100*0.78,aresample=44100,lowpass=f=2600,"),
+    # explosion (RPG impact, boomers): a Mosin Nagant crack dropped an octave into a deep boom
+    "explosion": ("Mosin Nagant/M_21P.wav", 0.8, 0, "asetrate=44100*0.5,aresample=44100,lowpass=f=1500,"),
 }
 # name: (source, start s, end s, gain dB, extra filter)
 CLIPS = {
