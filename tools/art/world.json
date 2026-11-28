@@ -227,6 +227,46 @@
       "transparent": true,
       "out": "art-src/props/decal_hazard.png",
       "prompt": "SUBJECT: a worn faded yellow-and-black diagonal hazard stripe band painted on the floor, horizontal, scuffed and chipped paint. Only the painted band."
+    },
+    {
+      "name": "prop_xbarrel",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/prop_xbarrel.png",
+      "prompt": "SUBJECT: ONE single red steel fuel drum seen from directly above (a circular top filling most of the frame), glossy chipped red paint, a bold black-and-yellow flammable hazard diamond stencilled on the lid, a screw-cap bung, dents and rust around the rim. It must read instantly as dangerous and explosive."
+    },
+    {
+      "name": "prop_wcrate",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/prop_wcrate.png",
+      "prompt": "SUBJECT: ONE single square wooden supply crate seen from directly above, light pine planks with darker nailed cross-braces, a faded stencilled supply marking (no readable words), worn edges, a little dirt. A breakable box that obviously holds supplies."
+    },
+    {
+      "name": "prop_wcrate_broken",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/prop_wcrate_broken.png",
+      "prompt": "SUBJECT: the smashed remains of a square wooden supply crate seen from directly above: splintered pine planks and broken cross-braces scattered flat on the floor in a loose square, bent nails, wood chips. Debris only, nothing standing."
+    },
+    {
+      "name": "decal_splat",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/decal_splat.png",
+      "prompt": "SUBJECT: a directional splatter of dark red stage-blood paint on a floor seen from directly above: a dense splash on the left that sprays out to the right in a fan of streaks and small droplets, like paint flung from a brush. Dark, slightly glossy, realistic, no floor visible (transparent around it)."
+    },
+    {
+      "name": "decal_scorch",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/decal_scorch.png",
+      "prompt": "SUBJECT: a black scorch mark burned onto a floor seen from directly above: a roughly circular soot blast pattern, darkest in the centre, feathering out into radial streaks and specks of ash, a few tiny glowing embers. Transparent around it."
     }
   ]
 }

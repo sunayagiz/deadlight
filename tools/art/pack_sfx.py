@@ -6,6 +6,7 @@ Sources (git-ignored, under art-src/sfx/):
   reload/    CC0 reload packs — opengameart.org: gun-reload-sound-effects (BMacZero), gun-reload-sounds
              (SpringySpringo), shotgun-reload-sound-effects, handgun-reload-sound-effect
 Usage: pack_sfx.py            → public/assets/audio/<name>.wav (mono, 44.1 kHz, 16-bit)
+       pack_sfx.py --fx       → only the feel-pack set (#33: footsteps, zombie voices, world)
 
 Each gunshot is cut from its onset, trimmed to a weapon-appropriate length with an
 exponential tail fade (so full-auto fire doesn't smear), lightly compressed and
@@ -19,6 +20,7 @@ SRC = os.path.join(ROOT, "art-src", "sfx")
 OUT = os.path.join(ROOT, "public", "assets", "audio")
 FA = os.path.join(SRC, "firearms")
 RL = os.path.join(SRC, "reload")
+DL = os.path.join(SRC, "dl")  # feel pack (#33): CC0 packs, see FX below
 
 # name: (source, length s, gain dB after normalising, extra filter)
 SHOTS = {
@@ -49,6 +51,133 @@ CLIPS = {
     "rpg_load": ("assaultriflereload1_0.wav", 1.0, 1.55, -2, "asetrate=44100*0.72,aresample=44100,"),
     "dryfire": ("clipload2.wav", -1, 0.05, -6, "highpass=f=900,"),  # -1 = from its first transient
 }
+
+# ── Feel pack (#33) ───────────────────────────────────────────────────────────
+# All CC0, unpacked under art-src/sfx/dl/:
+#   kimpact/  Kenney "Impact Sounds"          kenney.nl/assets/impact-sounds
+#   krpg/     Kenney "RPG Audio"              kenney.nl/assets/rpg-audio
+#   zombies/  artisticdude "Zombies Sound Pack"   opengameart.org/content/zombies-sound-pack
+#   noises/   ianzazz "zombie noises and moans"   opengameart.org/content/zombie-noises-and-moans
+#   *_zombey  "zomby sfx pack"                    opengameart.org/content/zomby-sfx-pack
+#   darsycho__zombie-moans_0.ogg  Darsycho        opengameart.org/content/zombie-moans
+#   steps/    kdd "different steps"               opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud
+#   splash/   "40 CC0 water splash slime sfx";  ezwa/ "6 short water splashes"
+#   steam/    "steam release sounds";  brk/ "75 CC0 breaking falling hit sfx"
+#   wood/     "35 wooden cracks/hits/destructions";  glass_breaking.wav "glass break"
+#   atmosbasement.mp3_.flac  "dripping water loop"
+# name: (source under dl/, start s (-1 = first transient), length s, gain dB, extra filter, sample rate)
+K = "kimpact/Audio/"
+Z = "zombies/zombies/"
+DOWN = lambda k: f"asetrate=44100*{k},aresample=44100,"
+FX = {
+    # footsteps by floor surface (the player; zombies reuse them pitched down)
+    **{f"step_con_{i + 1}": (f"{K}footstep_concrete_00{i}.ogg", -1, 0.16, -2, "", 22050) for i in range(4)},
+    **{f"step_wood_{i + 1}": (f"{K}footstep_wood_00{i}.ogg", -1, 0.24, -2, "", 22050) for i in range(3)},
+    **{f"step_tile_{i + 1}": (f"{K}footstep_concrete_00{i + 1}.ogg", -1, 0.14, -3, DOWN(1.16) + "highpass=f=260,", 22050) for i in range(3)},
+    **{f"step_metal_{i + 1}": (f"{K}impactPlate_light_00{i}.ogg", -1, 0.22, -6, "lowpass=f=4200,", 22050) for i in range(3)},
+    "step_water_1": ("splash/splash_08.ogg", -1, 0.3, -4, "", 22050),
+    "step_water_2": ("splash/splash_06.ogg", -1, 0.3, -4, "", 22050),
+    "step_water_3": ("ezwa/ezwa-water_splash/water_splash-02.flac", -1, 0.3, -4, "", 22050),
+    **{f"step_grav_{i + 1}": (f"{K}footstep_snow_00{i}.ogg", -1, 0.24, -3, "lowpass=f=5000,", 22050) for i in range(3)},
+    "thud_1": (f"{K}impactSoft_heavy_000.ogg", -1, 0.3, -2, DOWN(0.7), 22050),
+    "thud_2": (f"{K}impactSoft_heavy_001.ogg", -1, 0.3, -2, DOWN(0.7), 22050),
+    # zombie voices — every type gets its own set (rates/levels tuned in-game)
+    "zv_moan_1": ("darsycho__zombie-moans_0.ogg", 0.18, 2.95, 0, "", 22050),
+    "zv_moan_2": ("darsycho__zombie-moans_0.ogg", 3.63, 2.66, 0, "", 22050),
+    "zv_moan_3": ("darsycho__zombie-moans_0.ogg", 6.59, 2.5, 0, "", 22050),
+    "zv_moan_4": ("07_zombey.mp3", -1, 1.45, 0, "", 22050),
+    "zv_moan_5": (f"{Z}zombie-17.wav", -1, 1.5, 0, "", 22050),
+    "zv_snarl_1": (f"{Z}zombie-10.wav", -1, 0.6, 0, "", 22050),
+    "zv_snarl_2": (f"{Z}zombie-11.wav", -1, 0.45, 0, "", 22050),
+    "zv_snarl_3": (f"{Z}zombie-13.wav", -1, 0.5, 0, "", 22050),
+    "zv_brute_1": (f"{Z}zombie-3.wav", -1, 0.55, 0, DOWN(0.7), 22050),
+    "zv_brute_2": (f"{Z}zombie-4.wav", -1, 0.7, 0, DOWN(0.68), 22050),
+    "zv_brute_3": (f"{Z}zombie-7.wav", -1, 0.55, 0, DOWN(0.72), 22050),
+    "zv_shriek_1": (f"{Z}zombie-9.wav", -1, 0.85, 0, "asetrate=44100*1.3,aresample=44100,", 22050),
+    "zv_shriek_2": (f"{Z}zombie-12.wav", -1, 0.75, 0, "asetrate=44100*1.25,aresample=44100,", 22050),
+    "zv_gurgle_1": ("02_zombey.mp3", -1, 1.05, 0, DOWN(0.8), 22050),
+    "zv_gurgle_2": ("03_zombey.mp3", -1, 1.0, 0, DOWN(0.78), 22050),
+    "zv_gurgle_3": (f"{Z}zombie-19.wav", -1, 0.8, 0, DOWN(0.85), 22050),
+    "zv_spit_1": ("splash/slime_03.ogg", -1, 0.5, -2, "", 22050),
+    "zv_hiss_1": (f"{Z}zombie-24.wav", -1, 0.3, 0, "highpass=f=500,", 22050),
+    "zv_hiss_2": ("noises/fastzombie1.ogg", -1, 0.32, 0, "highpass=f=400,", 22050),
+    "zv_armor_1": (f"{Z}zombie-15.wav", -1, 0.85, 0, "lowpass=f=1300,", 22050),
+    "zv_armor_2": (f"{Z}zombie-18.wav", -1, 1.0, 0, "lowpass=f=1300,", 22050),
+    "zv_attack_1": (f"{Z}zombie-1.wav", -1, 0.6, 0, "", 22050),
+    "zv_attack_2": (f"{Z}zombie-2.wav", -1, 0.6, 0, "", 22050),
+    "zv_attack_3": (f"{Z}zombie-20.wav", -1, 0.8, 0, "", 22050),
+    "zv_death_1": (f"{Z}zombie-6.wav", -1, 0.5, 0, "", 22050),
+    "zv_death_2": (f"{Z}zombie-14.wav", -1, 0.6, 0, "", 22050),
+    "zv_death_3": (f"{Z}zombie-8.wav", -1, 0.75, 0, "", 22050),
+    "zv_death_4": (f"{Z}zombie-22.wav", -1, 0.6, 0, "", 22050),
+    # world: breakable crates, explosive barrels, glass, steam, splats, slams
+    "crate_hit_1": (f"{K}impactWood_medium_000.ogg", -1, 0.25, -3, "", 22050),
+    "crate_hit_2": (f"{K}impactWood_medium_001.ogg", -1, 0.25, -3, "", 22050),
+    "crate_break_1": ("brk/bfh1_wood_breaking_03.ogg", -1, 0.48, 0, "", 44100),
+    "crate_break_2": ("wood/wood_impact/crack01.mp3.flac", -1, 0.6, 0, "", 44100),
+    "barrel_hit_1": (f"{K}impactMetal_medium_000.ogg", -1, 0.27, -3, "", 22050),
+    "barrel_hit_2": (f"{K}impactMetal_medium_001.ogg", -1, 0.27, -3, "", 22050),
+    "debris": ("brk/bfh1_metal_falling_01.ogg", -1, 0.9, -2, "", 22050),
+    "glass_1": ("glass_breaking.wav", -1, 1.2, -1, "", 44100),
+    "glass_2": ("brk/bfh1_glass_breaking_01.ogg", -1, 0.75, -1, "", 44100),
+    "steam_1": ("steam/steam hisses - Marker #1.wav", -1, 1.3, -4, "", 22050),
+    "steam_2": ("steam/steam hisses - Marker #3.wav", -1, 1.3, -4, "", 22050),
+    "splat_1": ("splash/slime_05.ogg", -1, 0.35, -4, "", 22050),
+    "splat_2": ("splash/slime_11.ogg", -1, 0.35, -4, "", 22050),
+    "slam": ("krpg/Audio/doorClose_2.ogg", -1, 0.7, 0, DOWN(0.8), 22050),
+    "mk_sting": (f"{K}impactBell_heavy_000.ogg", -1, 1.4, -2, DOWN(0.6), 44100),
+}
+# seamless ambience loops: (source, start s, length s, crossfade s, gain dB)
+LOOPS = {
+    "drips": ("atmosbasement.mp3_.flac", 1.0, 10.0, 0.6, -2),
+}
+
+
+def cut(src: str, start: float, dur: float, gain_db: float, pre: str, name: str, sr: int) -> None:
+    """A one-shot from a longer recording: onset-trimmed, short fades, peak-normalised, mono at `sr`."""
+    if start < 0:
+        start = onset(src)
+    m = re.search(r"asetrate=44100\*([0-9.]+)", pre)
+    if m:
+        pre = "aresample=44100," + pre
+    out_dur = dur / float(m.group(1)) if m else dur
+    fade_st = out_dur * 0.6
+    tmp = os.path.join(OUT, f".{name}.tmp.wav")
+    chain = f"{pre}highpass=f=40,afade=t=in:st=0:d=0.003,afade=t=out:st={fade_st:.3f}:d={out_dur - fade_st:.3f}:curve=exp"
+    r = run(["ffmpeg", "-hide_banner", "-y", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", src,
+             "-af", chain, "-ar", str(sr), "-ac", "1", "-c:a", "pcm_s16le", tmp])
+    assert r.returncode == 0, r.stderr[-400:]
+    g = -1.0 - peak_db(tmp) + gain_db
+    out = os.path.join(OUT, f"{name}.wav")
+    r = run(["ffmpeg", "-hide_banner", "-y", "-i", tmp, "-af", f"volume={g:.2f}dB", "-c:a", "pcm_s16le", out])
+    assert r.returncode == 0, r.stderr[-400:]
+    os.remove(tmp)
+    print(f"{name:14s} {out_dur:.2f}s  {os.path.getsize(out) // 1024} KB")
+
+
+def loop(src: str, start: float, dur: float, xf: float, gain_db: float, name: str, sr: int = 22050) -> None:
+    """A seamless loop: the tail is cross-faded into the head so the wrap never clicks."""
+    import array, wave
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{start:.3f}", "-t", f"{dur + xf:.3f}", "-i", src,
+                        "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"], capture_output=True)
+    a = array.array("h")
+    a.frombytes(r.stdout[: len(r.stdout) // 2 * 2])
+    n, x = int(dur * sr), int(xf * sr)
+    body = [float(v) for v in a[:n]]
+    tail = a[n:n + x]
+    for i in range(min(x, len(tail))):  # equal-power blend of the overrun into the start
+        k = i / x
+        body[i] = body[i] * (k ** 0.5) + tail[i] * ((1 - k) ** 0.5)
+    peak = max(abs(v) for v in body) or 1.0
+    g = (10 ** ((-1.0 + gain_db) / 20)) * 32767 / peak
+    out = os.path.join(OUT, f"{name}.wav")
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(array.array("h", [max(-32768, min(32767, int(v * g))) for v in body]).tobytes())
+    print(f"{name:14s} {dur:.2f}s  {os.path.getsize(out) // 1024} KB (loop)")
+
 
 
 def run(args):
@@ -107,11 +236,11 @@ def render(src: str, start: float, dur: float, gain_db: float, pre: str, name: s
     print(f"{name:12s} {dur:.2f}s  {os.path.getsize(out) // 1024} KB")
 
 
-def synth(name: str, expr: str, dur: float, gain_db: float = 0) -> None:
+def synth(name: str, expr: str, dur: float, gain_db: float = 0, fade: bool = True) -> None:
     """Procedural sound (ray gun zap, headshot crack) from an ffmpeg aevalsrc expression."""
     tmp = os.path.join(OUT, f".{name}.tmp.wav")
     r = run(["ffmpeg", "-hide_banner", "-y", "-f", "lavfi", "-i", f"aevalsrc='{expr}':s=44100:d={dur}",
-             "-af", f"afade=t=out:st={dur * 0.6:.3f}:d={dur * 0.4:.3f}", "-c:a", "pcm_s16le", tmp])
+             "-af", f"afade=t=out:st={dur * 0.6:.3f}:d={dur * 0.4:.3f}" if fade else "anull", "-c:a", "pcm_s16le", tmp])
     assert r.returncode == 0, r.stderr[-400:]
     g = -1.0 - peak_db(tmp) + gain_db
     out = os.path.join(OUT, f"{name}.wav")
@@ -120,7 +249,19 @@ def synth(name: str, expr: str, dur: float, gain_db: float = 0) -> None:
     print(f"{name:12s} {dur:.2f}s  {os.path.getsize(out) // 1024} KB (synth)")
 
 
+def feel_pack():
+    for name, (rel, a, dur, gain, pre, sr) in FX.items():
+        cut(os.path.join(DL, rel), a, dur, gain, pre, name, sr)
+    for name, (rel, a, dur, xf, gain) in LOOPS.items():
+        loop(os.path.join(DL, rel), a, dur, xf, gain, name)
+    # generator hum: 50 Hz mains + harmonics, an exact number of cycles → loops seamlessly
+    synth("gen_hum", "0.5*sin(2*PI*50*t)+0.3*sin(2*PI*100*t)+0.16*sin(2*PI*150*t)+0.08*sin(2*PI*250*t)*(0.7+0.3*sin(2*PI*1*t))", 2.0, -6, fade=False)
+
+
 def main():
+    import sys
+    if "--fx" in sys.argv:  # only the feel-pack set (leaves the gun recordings untouched)
+        return feel_pack()
     for name, (rel, dur, gain, pre) in SHOTS.items():
         src = os.path.join(FA, rel)
         render(src, onset(src), dur, gain, pre, name, True)
@@ -138,6 +279,7 @@ def main():
     # ricochet: the click of the hit + a falling whine
     synth("ricochet", "0.5*(random(0)*2-1)*exp(-90*t)+0.55*sin(2*PI*(3400*t-2600*t*t))*exp(-6*t)", 0.42, -4)
     # headshot: a hard tick + a short bony crack + low thump
+    feel_pack()
     synth("headshot", "0.55*sin(2*PI*2350*t)*exp(-38*t)+0.5*(random(0)*2-1)*exp(-70*t)+0.6*sin(2*PI*95*t)*exp(-22*t)", 0.22, -2)
 
 
