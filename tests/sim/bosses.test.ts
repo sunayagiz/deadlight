@@ -60,7 +60,7 @@ describe('hostile projectiles', () => {
     const s = createGameState([]);
     s.player.pos = { x: 100, y: 100 };
     s.bullets = [hostile(100, 100, 20)];
-    updateCombat(s, SIM_DT);
+    updateCombat(s, SIM_DT, () => 0.99);
     expect(s.player.hp).toBe(PLAYER_MAX_HP - 20);
     expect(s.bullets).toHaveLength(0); // consumed
   });
@@ -70,7 +70,7 @@ describe('hostile projectiles', () => {
     s.player.pos = { x: 100, y: 100 };
     s.player.dash.timeLeft = 0.1;
     s.bullets = [hostile(100, 100, 20)];
-    updateCombat(s, SIM_DT);
+    updateCombat(s, SIM_DT, () => 0.99);
     expect(s.player.hp).toBe(PLAYER_MAX_HP);
     expect(s.bullets).toHaveLength(1); // not consumed, flies on
   });

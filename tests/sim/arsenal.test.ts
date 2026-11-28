@@ -71,7 +71,7 @@ describe('arsenal', () => {
     const near = spawnEnemy(s, 'shambler', { x: 50, y: 0 }); // within 110px
     const far = spawnEnemy(s, 'shambler', { x: 400, y: 0 }); // outside
     s.bullets = [rpgBullet(0, 0)];
-    updateCombat(s, SIM_DT);
+    updateCombat(s, SIM_DT, () => 0.99);
     expect(near.hp).toBeLessThan(ZOMBIES.shambler.hp);
     expect(far.hp).toBe(ZOMBIES.shambler.hp);
   });
@@ -80,7 +80,7 @@ describe('arsenal', () => {
     const s = createGameState([]);
     s.player.pos = { x: 30, y: 0 };
     s.bullets = [rpgBullet(0, 0)];
-    updateCombat(s, SIM_DT);
+    updateCombat(s, SIM_DT, () => 0.99);
     expect(s.player.hp).toBeLessThan(PLAYER_MAX_HP);
   });
 });

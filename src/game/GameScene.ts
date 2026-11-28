@@ -75,6 +75,9 @@ import { onAppHidden } from '../platform/lifecycle';
 import { haptic, setHapticsEnabled } from '../platform/haptics';
 import { emptyInput } from '../sim/state';
 import { clearEdges, mergeEdges } from '../sim/inputEdges';
+import { LightRig } from './lightrig';
+import { PROP_KEY, ROOMS, propFit, scatterDecals } from './decor';
+import type { Rect as LightRect } from './lights';
 
 /** Per-slot accent so teammates are distinguishable. */
 const TEAM_TINT = [0xffffff, 0x6fb8ff, 0xffd45e, 0x8affa0];
@@ -159,6 +162,8 @@ const PING_KIND_LABEL: Record<string, string> = { enemy: 'ENEMY', loot: 'LOOT', 
 const DEPTH_FLOOR = -3;
 const DEPTH_BLOOD = -2;
 const DEPTH_DARK = 10;
+/** How much of the world the darkness hides outside any light (lamps + flashlights cut it). */
+const DARKNESS_ALPHA = 0.86;
 const DEPTH_HUD = 20;
 
 /** Characters: 4×4 walk-cycle spritesheets + a corpse pose each (rendered from Meshy models, tools/art). */
@@ -176,6 +181,13 @@ const ASSETS = [
   'crate', 'ammo', 'health', 'muzzle', 'explosion', 'rocket', 'blood',
   'floor', 'wall', 'door_closed', 'door_open',
   'light_glow', 'light_cone',
+  // room identity (tools/art/world.json): per-room floors, cover props, set dressing
+  'floor_lobby', 'floor_hall', 'floor_west', 'floor_east', 'floor_parking', 'floor_warehouse',
+  'floor_sewer', 'floor_cave', 'floor_generator',
+  'prop_car', 'prop_crates', 'prop_desk', 'prop_bed', 'prop_planter', 'prop_counter', 'prop_barrels',
+  'prop_genunit', 'prop_firebarrel',
+  'decal_bloodtrail', 'decal_papers', 'decal_glass', 'decal_puddle', 'decal_oil', 'decal_debris',
+  'decal_bones', 'decal_cables', 'decal_grate', 'decal_hazard',
 ] as const;
 
 const SOUNDS = [
@@ -229,17 +241,6 @@ const RELOAD_VOICE: Record<string, [SoundKey | null, SoundKey]> = {
 /** Muzzle flash / light tint for the energy and incendiary weapons (others burn warm). */
 const MUZZLE_TINT: Record<string, number> = { raygun: 0x6dff7a, wunderwaffe: 0x6ac8ff, dragonsbreath: 0xff8a3a };
 
-/** View-only room decor: subtle floor tint per area so rooms feel distinct. */
-const ROOM_TINTS: { x: number; y: number; w: number; h: number; color: number; alpha: number }[] = [
-  { x: 240, y: 240, w: 1080, h: 960, color: 0x2a3550, alpha: 0.13 }, // parking — cold blue
-  { x: 2400, y: 240, w: 3960, h: 960, color: 0x403018, alpha: 0.1 }, // grand hall — warm
-  { x: 7320, y: 240, w: 1080, h: 960, color: 0x33291f, alpha: 0.13 }, // warehouse — cardboard
-  { x: 240, y: 1380, w: 2640, h: 1140, color: 0x1f3a2a, alpha: 0.12 }, // west wing — sickly green
-  { x: 5760, y: 1380, w: 2640, h: 1140, color: 0x203038, alpha: 0.12 }, // east wing — clinical
-  { x: 480, y: 2760, w: 7920, h: 420, color: 0x101c16, alpha: 0.34 }, // sewer — rotten dark
-  { x: 480, y: 3120, w: 1200, h: 600, color: 0x2c2318, alpha: 0.24 }, // cave collapse — earth
-  { x: 6960, y: 3120, w: 1440, h: 600, color: 0x3a2f16, alpha: 0.2 }, // generator — amber
-];
 
 interface SpriteItem {
   id: number;
@@ -307,7 +308,6 @@ export class GameScene extends Phaser.Scene {
   private explosiveBullets = new Map<number, { x: number; y: number; wpn?: string }>();
   private prevPlayerPos = { x: 0, y: 0 };
   private darkRT!: Phaser.GameObjects.RenderTexture;
-  private coneImg!: Phaser.GameObjects.Image; // erase sources, never displayed
   private glowImg!: Phaser.GameObjects.Image;
   private lightPulses: { x: number; y: number; life: number; max: number; size: number; tint?: number }[] = [];
   private recoil = 0;
@@ -394,8 +394,9 @@ export class GameScene extends Phaser.Scene {
   private crosshair?: Phaser.GameObjects.Graphics; // desktop: drawn reticle replaces the OS cursor
   private casings: Phaser.GameObjects.Rectangle[] = []; // pooled brass
   // warm additive light drawn OVER the darkness: flashlight pools + muzzle/explosion flares
-  private warmCones: Phaser.GameObjects.Image[] = [];
-  private warmGlows: Phaser.GameObjects.Image[] = [];
+  private lightRig!: LightRig; // lamps + occluded flashlights (src/game/lightrig.ts)
+  private clutterKeys = new Set<string>(); // "x,y,w,h" of the low cover blocks (props, not rock)
+  private worldCamScreen = new Set<Phaser.GameObjects.GameObject>(); // screen-space but drawn by the world camera
   private warmFlares: Phaser.GameObjects.Image[] = [];
   private routed = new WeakSet<Phaser.GameObjects.GameObject>();
   private fpsText?: Phaser.GameObjects.Text;
@@ -590,6 +591,8 @@ export class GameScene extends Phaser.Scene {
     if (at.length === 2 && at.every(Number.isFinite)) {
       this.state.player.pos = { x: at[0], y: at[1] };
     }
+    if (qs.has('power')) this.state.powerOn = true; // ?power — lights on from the start
+    if (qs.has('open')) for (const d of this.state.doors) d.open = true; // ?open — every door open
     const debugWave = Number(qs.get('wave'));
     if (debugWave > 0) {
       this.state.wave.index = debugWave;
@@ -661,18 +664,31 @@ export class GameScene extends Phaser.Scene {
     this.mapW = map.width;
     this.mapH = map.height;
 
-    // Floor + per-room tint patches + walls from tiling textures; doors as switchable sprites.
+    // Floor: the corridors' concrete, then each room's own floor over it (src/game/decor.ts).
     this.add
       .tileSprite(map.width / 2, map.height / 2, map.width, map.height, 'floor')
       .setTileScale(0.5)
       .setDepth(DEPTH_FLOOR);
-    for (const r of ROOM_TINTS) {
+    for (const r of ROOMS) {
       this.add
-        .rectangle(r.x + r.w / 2, r.y + r.h / 2, r.w, r.h, r.color, r.alpha)
-        .setDepth(DEPTH_FLOOR + 0.1);
+        .tileSprite(r.x + r.w / 2, r.y + r.h / 2, r.w, r.h, r.floor)
+        .setTileScale(r.tileScale)
+        .setTilePosition(r.x * 0.37, r.y * 0.61) // de-align the repeats room to room
+        .setDepth(DEPTH_FLOOR + 0.05);
     }
+    // set dressing: papers, glass, blood trails, puddles … (seeded → identical every run)
+    const keepClear = [map.playerStart, ...map.interactables, ...map.spawnZones];
+    for (const d of scatterDecals(map.walls, keepClear)) {
+      const img = this.add.image(d.x, d.y, d.key).setRotation(d.rot).setAlpha(d.alpha).setDepth(DEPTH_FLOOR + 0.2);
+      const k = d.len / Math.max(img.width, img.height);
+      img.setDisplaySize(img.width * k, img.height * k);
+    }
+    // Rock: tiling rubble with a crisp edge. Cover blocks are real objects instead.
+    const clutterKey = (r: { x: number; y: number; w: number; h: number }): string => `${r.x},${r.y},${r.w},${r.h}`;
+    this.clutterKeys = new Set(map.clutter.map(clutterKey));
     const edges = this.add.graphics().setDepth(DEPTH_FLOOR + 0.5);
     for (const w of this.state.walls) {
+      if (this.clutterKeys.has(clutterKey(w))) continue;
       this.add.tileSprite(w.x + w.w / 2, w.y + w.h / 2, w.w, w.h, 'wall').setTileScale(0.36).setTilePosition(w.x * 1.7, w.y * 1.3);
       // crisp boundary: dark outer stroke + lit inner top/left bevel, so walls
       // read as solid edges even at the dim edge of the flashlight.
@@ -684,6 +700,21 @@ export class GameScene extends Phaser.Scene {
       edges.lineTo(w.x + 1.5, w.y + 1.5);
       edges.lineTo(w.x + w.w - 1.5, w.y + 1.5);
       edges.strokePath();
+    }
+    for (const c of map.clutter) {
+      const key = PROP_KEY[c.kind];
+      const tex = this.textures.get(key).getSourceImage() as { width: number; height: number };
+      const fit = propFit(c, tex.width, tex.height);
+      const cx = c.x + c.w / 2;
+      const cy = c.y + c.h / 2;
+      // soft contact shadow so the object sits ON the floor
+      this.add
+        .image(cx + 6, cy + 8, 'light_glow')
+        .setTint(0x000000)
+        .setAlpha(0.75)
+        .setDisplaySize(c.w * 1.6, c.h * 1.6)
+        .setDepth(DEPTH_FLOOR + 0.3);
+      this.add.image(cx, cy, key).setRotation(fit.rot).setDisplaySize(fit.w, fit.h).setDepth(DEPTH_FLOOR + 0.4);
     }
     this.doorSprites = this.state.doors.map((d) => {
       const img = this.add.image(d.x + d.w / 2, d.y + d.h / 2, 'door_closed');
@@ -712,8 +743,8 @@ export class GameScene extends Phaser.Scene {
       .setDepth(DEPTH_DARK);
     this.tracerG = this.add.graphics().setDepth(DEPTH_DARK + 0.3).setBlendMode(Phaser.BlendModes.ADD);
     this.reloadG = this.add.graphics().setDepth(DEPTH_DARK + 0.4);
-    this.coneImg = this.make.image({ key: 'light_cone', add: false }).setOrigin(0.028, 0.5);
     this.glowImg = this.make.image({ key: 'light_glow', add: false });
+    this.lightRig = new LightRig(this, this.darkRT, DEPTH_DARK + 0.2, (o) => this.worldCamScreen.add(o));
 
     // Camera: follow the player across the building (lerp + deadzone per the
     // Phaser top-down recipe; roundPixels kills sub-pixel shimmer).
@@ -1306,7 +1337,7 @@ export class GameScene extends Phaser.Scene {
       if (this.routed.has(o)) continue;
       this.routed.add(o);
       const sf = (o as unknown as { scrollFactorX?: number }).scrollFactorX;
-      o.cameraFilter = sf === 0 && o !== this.darkRT ? main : ui; // the camera(s) that must NOT draw it
+      o.cameraFilter = sf === 0 && o !== this.darkRT && !this.worldCamScreen.has(o) ? main : ui; // the camera(s) that must NOT draw it
     }
   }
 
@@ -1335,6 +1366,7 @@ export class GameScene extends Phaser.Scene {
     for (const r of this.fullRects) r.setPosition(this.lay.cx, this.lay.cy).setSize(w, h);
     this.draftDim?.setSize(w, h);
     if (this.darkRT && (this.darkRT.width !== w || this.darkRT.height !== h)) this.darkRT.resize(w, h);
+    this.lightRig?.resize(w, h);
     this.touch?.relayout(this.lay, cssW / w);
   }
 
@@ -2721,7 +2753,7 @@ export class GameScene extends Phaser.Scene {
     const flicker = 1 + Math.sin(this.state.time * 13) * 0.012 + Math.sin(this.state.time * 47) * 0.008;
     const coneLen = FLASHLIGHT_RANGE * 1.12 * flicker;
     this.darkRT.clear();
-    this.darkRT.fill(0x04060c, 0.94); // a hair bluer: the grade turns it into a cold night
+    this.darkRT.fill(0x04060c, DARKNESS_ALPHA); // a hair bluer: the grade turns it into a cold night
     const warm = (pool: Phaser.GameObjects.Image[], i: number, key: string, ox0: number): Phaser.GameObjects.Image => {
       let img = pool[i];
       if (!img) {
@@ -2730,39 +2762,30 @@ export class GameScene extends Phaser.Scene {
       }
       return img;
     };
-    this.warmCones.forEach((c) => c.setVisible(false));
-    this.warmGlows.forEach((g) => g.setVisible(false));
     this.warmFlares.forEach((f) => f.setVisible(false));
+    // the building's own lamps (baked with wall shadows; re-baked when a door opens)
+    const tall: LightRect[] = [];
+    const lowSolids: LightRect[] = [];
+    for (const w of this.state.walls) (this.clutterKeys.has(`${w.x},${w.y},${w.w},${w.h}`) ? lowSolids : tall).push(w);
+    for (const d of this.state.doors) if (!d.open) tall.push(d);
+    this.lightRig.setSolids(tall, lowSolids);
+    const lampView = { x: ox, y: oy, w: cam.width / cam.zoom, h: cam.height / cam.zoom };
+    this.lightRig.drawLamps(this.state.time, dt, this.state.powerOn, ox, oy, lampView);
+    // every standing survivor's flashlight + halo, occluded by walls / clutter / doors
+    // (+ placed barricades, which are low objects too)
+    const lowAll = lowSolids.slice();
+    for (const dp of this.state.deployables)
+      if (dp.kind === 'barricade' && (dp.hp ?? 0) > 0) lowAll.push({ x: dp.x - BARRICADE_SIZE / 2, y: dp.y - BARRICADE_SIZE / 2, w: BARRICADE_SIZE, h: BARRICADE_SIZE });
+    const lit = new Set<number>();
     players.forEach((pl, i) => {
       if (!pl.alive) return;
       const src = srcOf(i, pl);
       const { x: px, y: py } = posOf(i, pl);
-      this.glowImg.setPosition(px - ox, py - oy).setDisplaySize(AMBIENT_RADIUS * 2.9, AMBIENT_RADIUS * 2.9).setAlpha(1);
-      this.darkRT.erase(this.glowImg);
-      // warm halo around the survivor (felt more than seen)
-      warm(this.warmGlows, i, 'light_glow', 0.5)
-        .setPosition(px, py)
-        .setDisplaySize(AMBIENT_RADIUS * 2.4, AMBIENT_RADIUS * 2.4)
-        .setTint(0xffd8a8)
-        .setAlpha(0.07)
-        .setVisible(true);
-      if (!src.downed) {
-        const coneW = 2 * Math.tan(FLASHLIGHT_HALF_ANGLE) * coneLen * 1.35;
-        this.coneImg
-          .setPosition(px - ox, py - oy)
-          .setRotation(src.aimAngle)
-          .setDisplaySize(coneLen, coneW);
-        this.darkRT.erase(this.coneImg);
-        // the beam itself: a warm, faintly volumetric pool of light over the floor
-        warm(this.warmCones, i, 'light_cone', 0.028)
-          .setPosition(px, py)
-          .setRotation(src.aimAngle)
-          .setDisplaySize(coneLen, coneW)
-          .setTint(0xffcf8f)
-          .setAlpha(0.13 * flicker)
-          .setVisible(true);
-      }
+      const coneW = 2 * Math.tan(FLASHLIGHT_HALF_ANGLE) * coneLen * 1.35;
+      this.lightRig.flashlight(i, px, py, src.downed ? null : src.aimAngle, coneLen, coneW, AMBIENT_RADIUS, tall, lowAll, ox, oy, 0.13 * flicker);
+      lit.add(i);
     });
+    this.lightRig.endFrame(lit);
     let fi = 0;
     for (const pulse of this.lightPulses) {
       pulse.life -= dt;
