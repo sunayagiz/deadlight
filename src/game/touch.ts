@@ -443,6 +443,20 @@ export class TouchControls {
     return Number.isFinite(x) ? x : this.scene.scale.width;
   }
 
+  /**
+   * Safety net: if the OS swallowed a touchend (app switch, notification, edge gesture),
+   * a stick would stay "held" — and a held right stick means firing. Release any stick
+   * whose finger Phaser no longer reports as down.
+   */
+  private releaseLostTouches(): void {
+    const pointers = this.scene.input.manager.pointers;
+    for (const id of [this.rightId, this.leftId]) {
+      if (id === null) continue;
+      const ptr = pointers.find((q) => q.id === id);
+      if (!ptr || !ptr.isDown) this.onUp(ptr ?? ({ id } as Phaser.Input.Pointer));
+    }
+  }
+
   /** True while the right stick is held. */
   get aiming(): boolean {
     return this.rightId !== null;
@@ -455,6 +469,7 @@ export class TouchControls {
    */
   apply(input: PlayerInput, playerPos: { x: number; y: number }): void {
     if (!this.enabled) return;
+    this.releaseLostTouches();
     this.lastPlayer = { x: playerPos.x, y: playerPos.y };
     const building = this.input.buildKind() !== null;
     if (this.moveX !== 0 || this.moveY !== 0) {

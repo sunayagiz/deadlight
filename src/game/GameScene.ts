@@ -60,7 +60,7 @@ const ASSET_BASE = import.meta.env.BASE_URL;
  * screen-space HUD object renders through a separate, unzoomed UI camera (see
  * routeCameras), so text/buttons stay crisp and the HUD never shakes with the world.
  */
-const WORLD_ZOOM = 1.12;
+const WORLD_ZOOM = 1.0;
 /** Anything with screen-space bounds + visibility (text, shapes, containers) — a tap target. */
 type Bounded = { getBounds(): Phaser.Geom.Rectangle; visible: boolean };
 import type { GuestNet, HostNet } from '../net/net';
@@ -1055,6 +1055,13 @@ export class GameScene extends Phaser.Scene {
       renderer: this.game.renderer.type === Phaser.WEBGL ? 'webgl' : 'canvas',
     };
     console.log('BENCH ' + JSON.stringify(out));
+    // also persist it: over a wireless device connection the JS console isn't streamed,
+    // but the app container's WebKit localStorage can be pulled with devicectl
+    try {
+      localStorage.setItem('deadlight.bench', JSON.stringify({ ...out, at: new Date().toISOString() }));
+    } catch {
+      /* storage blocked — the console line still has it */
+    }
     this.banner(`BENCH ${out.avgFps} FPS`, '#7dffa0');
   }
 

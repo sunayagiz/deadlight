@@ -210,3 +210,12 @@ a slightly slower game and "no firing unless the right thumb is down".
   rendered top-down into a 16-frame walk cycle + a death-pose corpse; floor, wall,
   doors, props, weapons and FX regenerated with gpt-image (Meshy nano-banana for the
   few the OpenAI filter refused). Pipeline: `tools/art/README.md`.
+- **Follow-up (same day):** Patron found the camera too close → `WORLD_ZOOM` 1.12 → 1.0.
+  The "still firing" report came from the auto-playing bench build; as a safety net the
+  touch layer now also releases any stick whose finger Phaser no longer reports as down
+  (a swallowed touchend can never leave the right stick "held" = firing).
+- **Wireless device bench:** the JS console isn't streamed over a Wi-Fi devicectl
+  connection, so `?bench` also stores its result in localStorage (`deadlight.bench`),
+  pulled from the app container with `devicectl device copy from --domain-type
+  appDataContainer`. iPhone 18 Pro Max with all the new art: 60 fps, p99 16.9 ms,
+  worst 17.2 ms, 33 zombies (wave 12).
