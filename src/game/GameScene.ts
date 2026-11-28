@@ -162,6 +162,16 @@ const PING_KIND_LABEL: Record<string, string> = { enemy: 'ENEMY', loot: 'LOOT', 
 const DEPTH_FLOOR = -3;
 const DEPTH_BLOOD = -2;
 const DEPTH_DARK = 10;
+/** Camera look-ahead toward the aim (world px; wider than tall — the screen is landscape). */
+const LOOK_X = 95;
+const LOOK_Y = 48;
+/** Kill hitstop (solo only — in co-op a freeze would stall everyone's sim). */
+const HITSTOP = 0.032;
+const HITSTOP_BIG = 0.075;
+const HITSTOP_CD = 0.22;
+/** Wave-clear slow motion (solo) — real seconds, and the slowest speed reached. */
+const SLOWMO_LEN = 1.15;
+const SLOWMO_MIN = 0.22;
 /** How much of the world the darkness hides outside any light (lamps + flashlights cut it). */
 const DARKNESS_ALPHA = 0.86;
 const DEPTH_HUD = 20;
@@ -195,6 +205,8 @@ const SOUNDS = [
   // real CC0 gunshot recordings, 2-3 variants per gun (tools/art/pack_sfx.py)
   'pistol_a', 'pistol_b', 'pistol_c', 'smg_a', 'smg_b', 'shotgun_a', 'shotgun_b', 'shotgun_c',
   'mg_a', 'mg_b', 'mini_a', 'mini_b', 'rpg_boom', 'ray', 'wunder',
+  // bullet impacts on rock (synth, tools/art/pack_sfx.py)
+  'impact', 'ricochet',
   // reloads + headshot
   'reload_out', 'reload_in', 'rifle_out', 'rifle_in', 'shell', 'pump', 'rpg_load', 'dryfire', 'headshot',
   'explosion', 'squelch', 'whoosh', 'hurt', 'door', 'heartbeat',
@@ -396,6 +408,13 @@ export class GameScene extends Phaser.Scene {
   // warm additive light drawn OVER the darkness: flashlight pools + muzzle/explosion flares
   private lightRig!: LightRig; // lamps + occluded flashlights (src/game/lightrig.ts)
   private clutterKeys = new Set<string>(); // "x,y,w,h" of the low cover blocks (props, not rock)
+  private bulletLast = new Map<number, { x: number; y: number; vx: number; vy: number; w?: string; splash: number }>(); // last frame's player rounds → wall impacts
+  private impactSfxCd = 0;
+  private hitstopT = 0; // >0: sim frozen (kill punch)
+  private hitstopCd = 0;
+  private slowmoT = 0; // >0: wave-clear slow motion
+  private lookX = 0; // eased camera look-ahead offset
+  private lookY = 0;
   private worldCamScreen = new Set<Phaser.GameObjects.GameObject>(); // screen-space but drawn by the world camera
   private warmFlares: Phaser.GameObjects.Image[] = [];
   private routed = new WeakSet<Phaser.GameObjects.GameObject>();
@@ -1987,6 +2006,7 @@ export class GameScene extends Phaser.Scene {
     // A10: overlay virtual-stick + button state onto the sampled input (no-op on
     // desktop). Right stick: held = auto-target, dragged = aim (+assist) — see touch.ts.
     this.frameSolids = null;
+    this.impactSfxCd -= dt;
     this.touch.setContext({
       use: this.touchUse,
       zedReady: this.state.zedCharge >= 1 && !(this.state.zedTime > 0),
@@ -2041,7 +2061,7 @@ export class GameScene extends Phaser.Scene {
       // frame that runs no step, cleared after the first step that consumes them
       mergeEdges(input, this.edgeCarry);
       let steps = 0;
-      alpha = this.loop.tick(dt * GAME_SPEED, () => {
+      alpha = this.loop.tick(dt * GAME_SPEED * this.timeFx(dt), () => {
         stepSim(this.state, inputs, SIM_DT, this.simRng);
         steps++;
         for (const inp of inputs) if (inp) clearEdges(inp);
@@ -2237,6 +2257,7 @@ export class GameScene extends Phaser.Scene {
       } else {
         this.banner('WAVE CLEARED', '#7a9c6a');
         haptic('success');
+        if (this.prevWavePhase === 'active' && !this.state.gameOver) this.onWaveCleared();
       }
       this.prevWavePhase = phase;
     }
@@ -2642,7 +2663,13 @@ export class GameScene extends Phaser.Scene {
     this.recoil = Math.max(0, this.recoil - dt * 60);
     const lx = this.role === 'guest' ? renderLocal.pos.x : lerp(this.prevPlayerPos.x, lp.pos.x, alpha);
     const ly = this.role === 'guest' ? renderLocal.pos.y : lerp(this.prevPlayerPos.y, lp.pos.y, alpha);
-    this.camTarget.setPosition(lx, ly);
+    // look-ahead: the camera leans the way you aim, so you see more of what's coming
+    const lookSrc = this.role === 'guest' ? renderLocal : lp;
+    const lookOn = isUp(lookSrc) ? 1 : 0;
+    const ease = 1 - Math.exp(-dt * 3.2);
+    this.lookX += (Math.cos(lookSrc.aimAngle) * LOOK_X * lookOn - this.lookX) * ease;
+    this.lookY += (Math.sin(lookSrc.aimAngle) * LOOK_Y * lookOn - this.lookY) * ease;
+    this.camTarget.setPosition(lx + this.lookX, ly + this.lookY);
     this.drawReload(lx, ly);
     const posOf = (i: number, pl: PlayerState) => {
       if (i === this.localIndex) return { x: lx, y: ly };
@@ -2902,6 +2929,8 @@ export class GameScene extends Phaser.Scene {
       }),
       (lastX, lastY, id, img) => {
         this.tweens.killTweensOf(img); // stop any in-flight impact-punch before the sprite dies
+        const bigKill = ['brute', 'bloater', 'screamer', 'armored'].includes(img.texture.key) || this.state.crits.some((c) => c.kill && Math.hypot(c.x - lastX, c.y - lastY) < 40);
+        this.killPunch(bigKill);
         this.enemyPhase.delete(id);
         const key = img.texture.key;
         if (key === 'boomer' || this.volatileIds.has(id)) this.boomerExplode(lastX, lastY); // detonates on death
@@ -3308,9 +3337,118 @@ export class GameScene extends Phaser.Scene {
    * gun bullets → a hot tracer streak + bright head; Ray Gun → green energy bolt,
    * Wunderwaffe → blue; Dragon's Breath → fire pellets; enemy acid → green globs.
    */
+  /**
+   * Sim time multiplier for this frame: 0 during a kill hitstop, a slow ease back to
+   * full speed after a wave clear, else 1. Solo only (callers' guard) — the host's
+   * sim is everyone's sim.
+   */
+  private timeFx(dt: number): number {
+    this.hitstopCd -= dt;
+    if (this.hitstopT > 0) {
+      this.hitstopT -= dt;
+      return 0;
+    }
+    if (this.slowmoT > 0) {
+      this.slowmoT -= dt;
+      const k = Math.max(0, this.slowmoT / SLOWMO_LEN); // 1 → 0
+      return SLOWMO_MIN + (1 - SLOWMO_MIN) * (1 - k) * (1 - k);
+    }
+    return 1;
+  }
+
+  /** A kill lands: a few frames of freeze (solo), longer for big ones / headshot kills. */
+  private killPunch(big: boolean): void {
+    if (this.role !== 'solo' || this.hitstopCd > 0 || this.slowmoT > 0) return;
+    this.hitstopT = big ? HITSTOP_BIG : HITSTOP;
+    this.hitstopCd = HITSTOP_CD;
+  }
+
+  /** Last zombie of the wave: slow motion (solo) + a slow camera push-in for everyone. */
+  private onWaveCleared(): void {
+    if (this.role === 'solo') {
+      this.slowmoT = SLOWMO_LEN;
+      this.hitstopT = 0;
+    }
+    const cam = this.cameras.main;
+    this.tweens.killTweensOf(cam);
+    cam.setZoom(WORLD_ZOOM);
+    this.tweens.add({ targets: cam, zoom: WORLD_ZOOM * 1.07, duration: 420, ease: 'Sine.easeOut', yoyo: true, hold: 260 });
+  }
+
+  /**
+   * A round that vanished: if its next step was inside rock / cover / a door, it hit
+   * the wall — sparks bounce off the face, a dust puff hangs in the light, a tiny flash.
+   * Returns true when it drew an impact.
+   */
+  private wallImpact(b: { x: number; y: number; vx: number; vy: number; w?: string; splash: number }): boolean {
+    if (b.splash > 0) return false; // rockets explode on their own
+    const sp = Math.hypot(b.vx, b.vy);
+    if (sp < 1) return false;
+    const dx = b.vx / sp;
+    const dy = b.vy / sp;
+    // an enemy right there took it (blood is drawn elsewhere)
+    if (this.state.enemies.some((e) => Math.hypot(e.pos.x - b.x, e.pos.y - b.y) < ZOMBIES[e.type].radius + 22)) return false;
+    const solids = (this.frameSolids ??= mapSolids(this.state));
+    const reach = sp / 60 + 26;
+    let hit: { x: number; y: number; w: number; h: number } | undefined;
+    let cx = b.x;
+    let cy = b.y;
+    for (let t = 0; t <= reach; t += 4) {
+      const px = b.x + dx * t;
+      const py = b.y + dy * t;
+      hit = solids.find((r) => px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h);
+      if (hit) break;
+      cx = px;
+      cy = py;
+    }
+    if (!hit) return false;
+    // which face: the axis we're closest to leaving through
+    const pen = [Math.abs(cx - hit.x), Math.abs(hit.x + hit.w - cx), Math.abs(cy - hit.y), Math.abs(hit.y + hit.h - cy)];
+    const face = pen.indexOf(Math.min(...pen));
+    const nx = face === 0 ? -1 : face === 1 ? 1 : 0;
+    const ny = face === 2 ? -1 : face === 3 ? 1 : 0;
+    // reflect the travel direction off the face
+    const dot = dx * nx + dy * ny;
+    const rx = dx - 2 * dot * nx;
+    const ry = dy - 2 * dot * ny;
+    const energy = b.w === 'raygun' ? 0x6dff7a : b.w === 'wunderwaffe' ? 0x6ac8ff : b.w === 'dragonsbreath' ? 0xff8a3a : 0;
+    const n = energy ? 8 : 6;
+    for (let i = 0; i < n; i++) {
+      const a = Math.atan2(ry, rx) + (Math.random() - 0.5) * 1.6;
+      const d = 22 + Math.random() * 42;
+      const col = energy || (Math.random() < 0.55 ? 0xffd77a : 0xfff4d0);
+      const spk = this.getCircle(cx, cy, 1.3 + Math.random() * 1.5, col, 1, DEPTH_DARK + 0.35);
+      this.tweens.add({ targets: spk, x: cx + Math.cos(a) * d, y: cy + Math.sin(a) * d, scale: 0.4, alpha: 0, duration: 150 + Math.random() * 150, ease: 'Quad.easeOut', onComplete: () => this.freeCircle(spk) });
+    }
+    // the hit itself: a hot pinpoint that pops and dies
+    const pop = this.getCircle(cx, cy, energy ? 7 : 4.5, energy || 0xfff1c8, 0.95, DEPTH_DARK + 0.36);
+    this.tweens.add({ targets: pop, scale: 1.8, alpha: 0, duration: 90, onComplete: () => this.freeCircle(pop) });
+    if (!energy) {
+      // concrete dust: lit only where light falls (it sits under the darkness)
+      const dust = this.getCircle(cx + nx * 4, cy + ny * 4, 5, 0xb9b3a4, 0.5, DEPTH_DARK - 0.5);
+      this.tweens.add({ targets: dust, scale: 2.6, alpha: 0, x: dust.x + nx * 10, y: dust.y + ny * 10, duration: 340, ease: 'Quad.easeOut', onComplete: () => this.freeCircle(dust) });
+    }
+    this.lightPulses.push({ x: cx, y: cy, life: 0.05, max: 0.05, size: energy ? 90 : 46, tint: energy || 0xffc070 });
+    // a quiet ricochet / thud near you (rate-limited; minigun streams don't machine-gun the mixer)
+    const cam = this.cameras.main;
+    if (this.impactSfxCd <= 0 && cam.worldView.contains(cx, cy)) {
+      this.impactSfxCd = 0.07;
+      if (!energy) this.sfx(Math.random() < 0.3 ? 'ricochet' : 'impact', Math.random() < 0.3 ? 0.18 : 0.22, 0.9 + Math.random() * 0.25);
+    }
+    return true;
+  }
+
   private drawProjectiles(): void {
     const g = this.tracerG;
     g.clear();
+    // rounds that vanished since last frame: the ones that stopped against rock spark
+    const seen = new Set<number>();
+    for (const b of this.state.bullets) if (!b.hostile) seen.add(b.id);
+    let impacts = 0;
+    for (const [id, b] of this.bulletLast) if (!seen.has(id) && impacts < 10 && this.wallImpact(b)) impacts++;
+    this.bulletLast.clear();
+    for (const b of this.state.bullets)
+      if (!b.hostile) this.bulletLast.set(b.id, { x: b.pos.x, y: b.pos.y, vx: b.vel.x, vy: b.vel.y, w: b.wpn, splash: b.splashRadius });
     for (const b of this.state.bullets) {
       const vx = b.vel.x;
       const vy = b.vel.y;
