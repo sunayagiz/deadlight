@@ -2,6 +2,7 @@ import { ARMOR_MELEE_BONUS, PAP_TIER_DMG } from '../config';
 import { ZOMBIES } from './enemies';
 import { applyLifesteal, damageMult } from './perks';
 import { WEAPONS, type WeaponDef } from './weapons';
+import { hitProp, propSize, statsOf } from './props';
 import type { GameState, PlayerInput, PlayerState } from './types';
 
 const HIT_FLASH = 0.08;
@@ -17,6 +18,17 @@ function angleDiff(a: number, b: number): number {
 
 /** Damage every enemy inside the weapon's reach and swing arc, centered on aim. */
 function hitArc(state: GameState, p: PlayerState, def: WeaponDef, damage: number): void {
+  const slot = state.players.indexOf(p);
+  // crates and barrels in the swing take the hit too (smash a crate with the bat)
+  for (const pr of state.props) {
+    if (pr.hp <= 0) continue;
+    const dx = pr.x - p.pos.x;
+    const dy = pr.y - p.pos.y;
+    const reach = (def.range ?? 0) + propSize(pr.kind) / 2;
+    if (dx * dx + dy * dy > reach * reach) continue;
+    if (Math.abs(angleDiff(Math.atan2(dy, dx), p.aimAngle)) > (def.arc ?? 0)) continue;
+    hitProp(state, pr, damage, slot);
+  }
   for (const e of state.enemies) {
     const dx = e.pos.x - p.pos.x;
     const dy = e.pos.y - p.pos.y;
@@ -27,6 +39,10 @@ function hitArc(state: GameState, p: PlayerState, def: WeaponDef, damage: number
     const dmg = damage * (ZOMBIES[e.type].bulletResist ? ARMOR_MELEE_BONUS : 1);
     e.hp -= dmg;
     e.hitFlash = HIT_FLASH;
+    if (slot >= 0) {
+      e.lh = slot;
+      statsOf(p).dealt += dmg;
+    }
     applyLifesteal(state, p, dmg); // leech perk credit
   }
 }

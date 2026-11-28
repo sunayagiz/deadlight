@@ -27,6 +27,8 @@ SPRITES = {
     "prop_counter": 440, "prop_barrels": 280, "prop_genunit": 400, "prop_firebarrel": 200,
     "decal_bloodtrail": 360, "decal_papers": 200, "decal_glass": 200, "decal_puddle": 260, "decal_oil": 220,
     "decal_debris": 200, "decal_bones": 220, "decal_cables": 200, "decal_grate": 160, "decal_hazard": 360,
+    # feel pack (#33): breakable props + lasting blood / scorch decals
+    "prop_xbarrel": 128, "prop_wcrate": 128, "prop_wcrate_broken": 160, "decal_splat": 192, "decal_scorch": 256,
 }
 
 

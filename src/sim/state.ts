@@ -1,3 +1,4 @@
+import { makeProps, newStats, type PropSpot } from './props';
 import { GENERATOR_HP, PLAYER_MAX_HP, SELF_REVIVE_CHARGES, WAVE_INTERMISSION } from '../config';
 import type { Door, GameMode, GameState, Interactable, PlayerInput, PlayerState, SpawnZone, Wall } from './types';
 
@@ -24,6 +25,7 @@ export function createPlayer(x: number, y: number): PlayerState {
     reload: 0,
     reloadW: '',
     sinceFire: 99,
+    stats: newStats(),
   };
 }
 
@@ -38,6 +40,7 @@ export function createGameState(
   interactables: Interactable[] = [],
   mode: GameMode = 'endless', // A8: run objective; endless keeps every existing entry point unchanged
   generatorPoint: { x: number; y: number } = playerStart, // A8: defend-mode generator location
+  props: PropSpot[] = [], // #33: breakable crates + explosive barrels
 ): GameState {
   // fan the co-op squad out slightly around the start so they don't stack
   const players = Array.from({ length: Math.max(1, numPlayers) }, (_, i) => {
@@ -106,6 +109,7 @@ export function createGameState(
     boxReveal: null,
     deployables: [],
     nextDeployableId: 1,
+    props: makeProps(props),
     lagHistory: { frames: [] }, // B10: host-only rolling enemy-position buffer (never serialized)
   };
 }

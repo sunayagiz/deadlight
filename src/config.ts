@@ -193,6 +193,17 @@ export const DOG_ROUND_EVERY = 5; // roughly every Nth wave after that
 export const NOTICE_TIME = 2.6; // seconds an announcer line stays on screen
 
 // --- A7: buildable barricades + placeable traps (spend points on space control) ---
+// ── Breakable props (#33 feel pack) ──
+export const CRATE_SIZE = 46; // px: solid square footprint of a supply crate
+export const BARREL_SIZE = 40; // px: solid square footprint of a red barrel
+export const CRATE_HP = 45;
+export const BARREL_HP = 30;
+export const CRATE_LOOT_MULT = 3.2; // × LOOT_DROP_CHANCE when a crate breaks (≈70% something spills out)
+export const CRATE_CASH = 40; // cash for smashing one
+export const BARREL_BLAST_RADIUS = 170; // px
+export const BARREL_BLAST_DMG = 170; // to enemies in the blast (armor still resists)
+export const BARREL_PLAYER_DMG = 34; // to players caught in it (dash dodges)
+export const EXPLOSION_PUSH = 44; // px shove on a standard-radius enemy at the blast centre
 export const BARRICADE_SIZE = 46; // px: side of the square barricade footprint (its solid AABB)
 export const BARRICADE_HP = 500; // structure hp; enemies chew this down at their contactDamage
 export const BARRICADE_ATTACK_REACH = 8; // px past the enemy radius at which it can claw an adjacent barricade

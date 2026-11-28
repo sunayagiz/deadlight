@@ -156,7 +156,7 @@ export function getFlowField(state: GameState, solids: Wall[]): FlowField {
   if (gen) sources.push({ x: gen.x, y: gen.y });
   // include a barricade signature so placing/destroying one (A7) reroutes the horde
   const bar = state.deployables.map((d) => (d.kind === 'barricade' && (d.hp ?? 0) > 0 ? `${d.id}` : '')).join('');
-  const key = `${sources.map((s) => `${Math.floor(s.x / FLOW_CELL)},${Math.floor(s.y / FLOW_CELL)}`).join(';')}|${state.doors.map((d) => (d.open ? 1 : 0)).join('')}|${bar}|${state.mapW}x${state.mapH}`;
+  const key = `${sources.map((s) => `${Math.floor(s.x / FLOW_CELL)},${Math.floor(s.y / FLOW_CELL)}`).join(';')}|${state.doors.map((d) => (d.open ? 1 : 0)).join('')}|${bar}|${state.props.map((p) => (p.hp > 0 ? 1 : 0)).join('')}|${state.mapW}x${state.mapH}`;
   if (key !== cacheKey || !cacheField) {
     cacheField = computeFlowField(state.mapW, state.mapH, solids, sources);
     cacheKey = key;

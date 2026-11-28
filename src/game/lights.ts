@@ -146,6 +146,17 @@ export function flickerAt(kind: LightFlicker, t: number, seed: number): number {
 }
 
 /** Does the rect overlap the light's reach box? */
+/**
+ * #33 — a lamp with the horde close by starts to struggle: slow, smooth dips (no
+ * strobe — under ~1.5 Hz, eased) that deepen with `stress` 0..1. Multiplier 0.55..1.
+ */
+export function hordeFlicker(stress: number, t: number, seed: number): number {
+  if (stress <= 0) return 1;
+  const a = 0.5 + 0.5 * Math.sin(t * 2 * Math.PI * 1.25 + seed * 7.1);
+  const b = 0.5 + 0.5 * Math.sin(t * 2 * Math.PI * 0.37 + seed * 3.3);
+  return 1 - Math.min(1, stress) * 0.45 * a * b;
+}
+
 export function rectNear(r: Rect, x: number, y: number, reach: number): boolean {
   return r.x < x + reach && r.x + r.w > x - reach && r.y < y + reach && r.y + r.h > y - reach;
 }

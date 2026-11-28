@@ -11,7 +11,7 @@
  *    through rock any more.
  */
 import Phaser from 'phaser';
-import { flickerAt, lightOn, rectNear, shadowQuads, worldLights, type Rect, type WorldLight } from './lights';
+import { flickerAt, hordeFlicker, lightOn, rectNear, shadowQuads, worldLights, type Rect, type WorldLight } from './lights';
 
 /** Lamp textures are baked at 1/LAMP_Q of world resolution (soft light, cheap memory). */
 const LAMP_Q = 4;
@@ -40,6 +40,7 @@ interface Lamp {
   color: Phaser.GameObjects.Image | null;
   baked: string; // the solids signature it was baked with
   seed: number;
+  stress: number; // #33 eased horde pressure 0..1
 }
 
 interface Flash {
@@ -67,7 +68,7 @@ export class LightRig {
     this.shadowG = scene.make.graphics({}, false);
     this.glow = scene.make.image({ key: 'light_glow', add: false });
     this.cone = scene.make.image({ key: 'light_cone', add: false }).setOrigin(0.028, 0.5);
-    worldLights().forEach((l, i) => this.lamps.push({ l, rt: null, color: null, baked: '', seed: (i * 2.399) % 6.283 }));
+    worldLights().forEach((l, i) => this.lamps.push({ l, rt: null, color: null, baked: '', seed: (i * 2.399) % 6.283, stress: 0 }));
   }
 
   /** Make (and bake) a lamp's textures on demand. */
@@ -155,7 +156,7 @@ export class LightRig {
    * Cut the lit lamps out of the darkness (call right after the darkness fill) and
    * place their colour passes. `view` is the visible world rect.
    */
-  drawLamps(t: number, dt: number, powerOn: boolean, ox: number, oy: number, view: Rect): void {
+  drawLamps(t: number, dt: number, powerOn: boolean, ox: number, oy: number, view: Rect, stressAt?: (x: number, y: number) => number): void {
     if (this.wasPowered === false && powerOn) this.powerSeqT = 0;
     this.wasPowered = powerOn;
     this.powerSeqT += dt;
@@ -177,6 +178,12 @@ export class LightRig {
         k = u < 0 ? 0 : u < 0.5 ? (Math.floor(u * 6) % 2 === 0 ? 0.85 : 0.25) : Math.min(1, 0.85 + (u - 0.5));
       }
       const near = rectNear(view, l.x, l.y, l.r);
+      // #33: the horde closing in makes the lamp struggle (eased so it never snaps)
+      if (stressAt && near) {
+        const target = stressAt(l.x, l.y);
+        lamp.stress += (target - lamp.stress) * (1 - Math.exp(-dt / 0.6));
+        k *= hordeFlicker(lamp.stress, t, lamp.seed);
+      }
       if (k <= 0 || !near) {
         lamp.color?.setVisible(false);
         continue;
