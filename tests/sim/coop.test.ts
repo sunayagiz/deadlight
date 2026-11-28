@@ -22,7 +22,7 @@ describe('co-op', () => {
     s.players[0].hp = 1;
     s.players[1].pos = { x: 1500, y: 1500 }; // too far to revive
     spawnEnemy(s, 'brute', { x: 100, y: 100 });
-    for (let i = 0; i < 10; i++) updateCombat(s, SIM_DT);
+    for (let i = 0; i < 10; i++) updateCombat(s, SIM_DT, () => 0.99);
     expect(s.players[0].downed).toBe(true);
     expect(s.players[0].alive).toBe(true); // still bleeding out, not dead
     expect(s.players[0].bleedout).toBeGreaterThan(0);

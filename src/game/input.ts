@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { RES } from './res';
 import type { DeployableKind, PlayerInput } from '../sim/types';
 
 interface Keys {
@@ -111,7 +112,7 @@ export class InputCollector {
 
   sample(): PlayerInput {
     const pointer = this.scene.input.activePointer;
-    const world = this.scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    const world = this.scene.cameras.main.getWorldPoint(pointer.x * RES, pointer.y * RES); // pointer is in design units
     const slot = this.pendingSlot;
     const cycle = this.pendingCycle;
     const buy = this.pendingBuy;

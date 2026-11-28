@@ -1,0 +1,232 @@
+{
+  "styles": {
+    "tile": "Seamless tileable game texture, perfectly flat orthographic top-down view looking straight down, edge to edge, no perspective, no vignette, no objects, no characters, no text, even diffuse lighting with no cast shadows, gritty realistic survival-horror art direction, high detail.",
+    "top": "Single game sprite seen from directly above (strict top-down orthographic view), centered, fully inside the frame with margin, transparent background, no drop shadow, no text, no logo, gritty realistic survival-horror art direction, high detail PBR look, crisp readable silhouette.",
+    "side": "Single game weapon sprite, strict side view, pointing to the RIGHT (muzzle or tip on the right side), horizontal, centered and filling most of the frame width with a small margin, transparent background, no drop shadow, no hands, no text, no logo, realistic AAA game weapon render, worn dark gunmetal with subtle scratches and edge wear, soft studio rim light, crisp readable silhouette."
+  },
+  "items": [
+    {
+      "name": "floor_lobby",
+      "style": "tile",
+      "size": "1024x1024",
+      "out": "art-src/props/floor_lobby.png",
+      "prompt": "SUBJECT: the floor of an abandoned office-building lobby: large dark grey-green terrazzo / polished stone tiles in a regular grid, cracked, chipped corners, grime in the grout, faint dried mud footprints and dust. Mid-dark value overall (the game lights it only with a flashlight and a few lamps), muted desaturated colours."
+    },
+    {
+      "name": "floor_hall",
+      "style": "tile",
+      "size": "1024x1024",
+      "out": "art-src/props/floor_hall.png",
+      "prompt": "SUBJECT: an old grand hall floor of dark worn oak parquet in a herringbone pattern, scuffed, water-damaged and warped boards, dust and grime, a few dark stains. Mid-dark value overall (the game lights it only with a flashlight and a few lamps), muted desaturated colours."
+    },
+    {
+      "name": "floor_west",
+      "style": "tile",
+      "size": "1024x1024",
+      "out": "art-src/props/floor_west.png",
+      "prompt": "SUBJECT: an abandoned laboratory floor: square sickly grey-green vinyl linoleum tiles in a grid, peeling corners, chemical stains, scuff marks and grime. Mid-dark value overall (the game lights it only with a flashlight and a few lamps), muted desaturated colours."
+    },
+    {
+      "name": "floor_east",
+      "style": "tile",
+      "size": "1024x1024",
+      "out": "art-src/props/floor_east.png",
+      "prompt": "SUBJECT: an abandoned hospital ward floor: small square off-white ceramic tiles with dark dirty grout in a grid, cracked tiles, grime, faint rust-brown stains. Keep it mid-grey, not bright. Mid-dark value overall (the game lights it only with a flashlight and a few lamps), muted desaturated colours."
+    },
+    {
+      "name": "floor_parking",
+      "style": "tile",
+      "size": "1024x1024",
+      "out": "art-src/props/floor_parking.png",
+      "prompt": "SUBJECT: underground parking garage floor: dark rough asphalt and concrete, black oil stains, tyre skid marks, cracks, small puddle stains, faded flecks of yellow paint. No full painted lines. Mid-dark value overall (the game lights it only with a flashlight and a few lamps), muted desaturated colours."
+    },
+    {
+      "name": "floor_warehouse",
+      "style": "tile",
+      "size": "1024x1024",
+      "out": "art-src/props/floor_warehouse.png",
+      "prompt": "SUBJECT: an industrial warehouse floor: smooth stained grey concrete with saw-cut expansion joints in a large grid, forklift tyre marks, oil spots, dust. Mid-dark value overall (the game lights it only with a flashlight and a few lamps), muted desaturated colours."
+    },
+    {
+      "name": "floor_sewer",
+      "style": "tile",
+      "size": "1024x1024",
+      "out": "art-src/props/floor_sewer.png",
+      "prompt": "SUBJECT: the floor of an old sewer tunnel: wet dark stone bricks and cobbles, slimy green-black algae in the joints, shallow murky puddles, grime. Mid-dark value overall (the game lights it only with a flashlight and a few lamps), muted desaturated colours."
+    },
+    {
+      "name": "floor_cave",
+      "style": "tile",
+      "size": "1024x1024",
+      "out": "art-src/props/floor_cave.png",
+      "prompt": "SUBJECT: the floor of a collapsed cave: packed dark brown earth and loose gravel, small stones, cracked rock patches, a few thin dead roots. Mid-dark value overall (the game lights it only with a flashlight and a few lamps), muted desaturated colours."
+    },
+    {
+      "name": "floor_generator",
+      "style": "tile",
+      "size": "1024x1024",
+      "out": "art-src/props/floor_generator.png",
+      "prompt": "SUBJECT: an industrial generator-room floor: worn dark steel diamond-plate (checker plate) panels with bolted seams, rust patches, oil stains and grime. Mid-dark value overall (the game lights it only with a flashlight and a few lamps), muted desaturated colours."
+    },
+    {
+      "name": "prop_car",
+      "style": "top",
+      "size": "1536x1024",
+      "transparent": true,
+      "out": "art-src/props/prop_car.png",
+      "prompt": "SUBJECT: a burned-out abandoned sedan car seen from directly above, lying horizontally (front of the car pointing right), roof dented, windows shattered, scorched paint and rust, one door missing."
+    },
+    {
+      "name": "prop_crates",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/prop_crates.png",
+      "prompt": "SUBJECT: a square cluster of four stacked wooden shipping crates on a wooden pallet, seen from directly above, worn planks, metal corner brackets, a torn tarp strap across them."
+    },
+    {
+      "name": "prop_desk",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/prop_desk.png",
+      "prompt": "SUBJECT: an abandoned square laboratory workbench seen from directly above, cluttered with broken glassware, scattered papers and a cracked monitor, stained metal top."
+    },
+    {
+      "name": "prop_bed",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/prop_bed.png",
+      "prompt": "SUBJECT: an abandoned hospital gurney bed seen from directly above, metal frame, a stained crumpled white sheet, a tipped IV pole beside it, square-ish composition."
+    },
+    {
+      "name": "prop_planter",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/prop_planter.png",
+      "prompt": "SUBJECT: a broken square stone planter seen from directly above, cracked marble rim, dead dry soil and a withered dead shrub, rubble chips around it."
+    },
+    {
+      "name": "prop_counter",
+      "style": "top",
+      "size": "1536x1024",
+      "transparent": true,
+      "out": "art-src/props/prop_counter.png",
+      "prompt": "SUBJECT: a long abandoned reception counter seen from directly above, lying horizontally, dark wood top with a cracked marble edge, scattered papers, a knocked-over lamp and an old telephone."
+    },
+    {
+      "name": "prop_barrels",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/prop_barrels.png",
+      "prompt": "SUBJECT: a cluster of five rusty steel oil drums seen from directly above (circular tops), dented, one tipped over leaking black sludge, hazard labels faded."
+    },
+    {
+      "name": "prop_genunit",
+      "style": "top",
+      "size": "1024x1536",
+      "transparent": true,
+      "out": "art-src/props/prop_genunit.png",
+      "prompt": "SUBJECT: a large industrial diesel generator unit seen from directly above, lying vertically, olive-drab steel housing with vents, bolts, warning stickers, thick black cables and pipes coming out of it."
+    },
+    {
+      "name": "prop_pillar",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/prop_pillar.png",
+      "prompt": "SUBJECT: the top of a massive square reinforced concrete support pillar seen from directly above, cracked edges, chipped corners exposing rusty rebar, dust."
+    },
+    {
+      "name": "prop_firebarrel",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/prop_firebarrel.png",
+      "prompt": "SUBJECT: a rusty steel burn barrel seen from directly above (circular), glowing orange embers and burning wood inside, soot around the rim."
+    },
+    {
+      "name": "decal_bloodtrail",
+      "style": "top",
+      "size": "1536x1024",
+      "transparent": true,
+      "out": "art-src/props/decal_bloodtrail.png",
+      "prompt": "SUBJECT: a long horizontal smear of dried dark red blood on the ground, as if a body was dragged, streaky with hand smudges, irregular edges. Only the stain itself."
+    },
+    {
+      "name": "decal_papers",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/decal_papers.png",
+      "prompt": "SUBJECT: scattered loose sheets of paper, torn documents and an open file folder lying flat on the ground, dirty and crumpled. Only the papers."
+    },
+    {
+      "name": "decal_glass",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/decal_glass.png",
+      "prompt": "SUBJECT: a spray of shattered glass shards and splinters lying flat on the ground, glinting. Only the glass pieces."
+    },
+    {
+      "name": "decal_puddle",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/decal_puddle.png",
+      "prompt": "SUBJECT: a dark murky water puddle with an irregular organic outline, subtle reflections and ripples, semi-transparent edges. Only the puddle."
+    },
+    {
+      "name": "decal_oil",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/decal_oil.png",
+      "prompt": "SUBJECT: a black oil spill stain with an irregular splashy outline and a faint rainbow sheen. Only the stain."
+    },
+    {
+      "name": "decal_debris",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/decal_debris.png",
+      "prompt": "SUBJECT: a small scattered pile of broken concrete chunks, dust, plaster pieces and a bent rebar rod lying on the ground. Only the debris."
+    },
+    {
+      "name": "decal_bones",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/decal_bones.png",
+      "prompt": "SUBJECT: scattered old bones, a torn dirty jacket and a cracked helmet lying flat on the ground, horror game set dressing. Only these objects."
+    },
+    {
+      "name": "decal_cables",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/decal_cables.png",
+      "prompt": "SUBJECT: tangled thick black electrical cables and a broken orange extension cord lying flat on the ground. Only the cables."
+    },
+    {
+      "name": "decal_grate",
+      "style": "top",
+      "size": "1024x1024",
+      "transparent": true,
+      "out": "art-src/props/decal_grate.png",
+      "prompt": "SUBJECT: a square rusty iron floor drain grate with bars, seen from directly above, dark gap beneath, grime around the frame."
+    },
+    {
+      "name": "decal_hazard",
+      "style": "top",
+      "size": "1536x1024",
+      "transparent": true,
+      "out": "art-src/props/decal_hazard.png",
+      "prompt": "SUBJECT: a worn faded yellow-and-black diagonal hazard stripe band painted on the floor, horizontal, scuffed and chipped paint. Only the painted band."
+    }
+  ]
+}

@@ -40,6 +40,18 @@ above.
 - It packs each character into a power-of-two sheet, so the game can use mipmaps.
 - It saves the death pose as `<name>_dead.png` at the same scale.
 
+**Attack and death.** Zombies also get an attack loop and the fall:
+
+- `meshy_char.py --attack [name ...]` adds one attack clip to each existing rig
+  (`attack.glb`, no re-model). Action ids come from `GET /openapi/v1/animations/library`;
+  some listed ids are retired (464), so check the response.
+- The renderer locks the attack frames' facing (hands) and root motion every frame, so a
+  twisting or leaping clip never spins or drifts on screen.
+- The death clip is rendered from where the hips drop (`fallStart`) to where they settle;
+  its last frame is the corpse.
+- `pack_sprites.py` writes `<name>_attack.png` and `<name>_death.png` (4Ã—2 strips) and
+  their scale relative to a walk frame into `charArt.gen.ts`.
+
 **In the game.** `src/game/charanim.ts` handles sizing and timing:
 
 - Each sheet is sized so that the body matches the sim collision radius.
@@ -59,6 +71,9 @@ python3 tools/art/pack_props.py                                 # trim/resize â†
 
 - The game sizes each held weapon by its length (the `WEAPON_LEN` table in `GameScene.ts`).
 - The HUD shows each weapon as a light silhouette.
+
+**Rooms.** `world.json` holds the per-room floors, the cover props (one per clutter kind)
+and the floor decals. Run it through `gen_images.py`, then `pack_props.py`.
 
 **Fallback.** OpenAI's safety filter sometimes refuses weapon or explosion props. Generate
 those few with `meshy_image.py` instead.

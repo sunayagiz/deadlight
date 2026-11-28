@@ -1,10 +1,15 @@
 import { BARRICADE_SIZE, DOOR_OPEN_RADIUS } from '../config';
 import type { Door, GameState, Interactable, SpawnZone, Wall } from './types';
 
+/** What a solid cover block is (the render layer draws the matching prop over it). */
+export type ClutterKind = 'car' | 'crates' | 'bench' | 'gurney' | 'planter' | 'counter' | 'barrels' | 'generator' | 'firebarrel';
+
 export interface MapDef {
   width: number;
   height: number;
   walls: Wall[];
+  /** the free-standing cover blocks (also inside `walls`): low objects, not rock */
+  clutter: (Wall & { kind: ClutterKind })[];
   doors: Door[];
   spawnZones: SpawnZone[];
   playerStart: { x: number; y: number };
@@ -128,15 +133,18 @@ export function buildMap(): MapDef {
   // cave + generator open directly into the sewer (organic mouths, no doors)
 
   // ── clutter (solid cover, de-boxes the rooms) ───────────────────────────────
-  const clutter: [number, number, number, number][] = [
-    [8, 8, 10, 10], [14, 6, 16, 8], [9, 15, 11, 17], // parking cars
-    [126, 8, 128, 10], [132, 14, 134, 16], [137, 7, 139, 9], // warehouse crates
-    [12, 27, 14, 29], [20, 33, 22, 35], [30, 26, 32, 28], [40, 36, 42, 38], // west wing
-    [104, 27, 106, 29], [114, 33, 116, 35], [124, 26, 126, 28], [134, 36, 136, 38], // east wing
-    [50, 8, 52, 10], [94, 8, 96, 10], [70, 14, 74, 16], // hall
-    [66, 29, 68, 31], [76, 34, 78, 36], // lobby
-    [46, 48, 48, 50], [72, 48, 74, 50], [108, 48, 110, 50], // sewer (clear of spawn zones)
-    [122, 55, 124, 58], [134, 55, 136, 58], // generator
+  // Each block is a real object the render layer draws over it (wrecked cars, crate
+  // stacks, lab benches, gurneys …); its footprint follows the object's shape.
+  const clutter: [number, number, number, number, ClutterKind][] = [
+    [8, 8, 11, 10, 'car'], [14, 5, 16, 8, 'car'], [9, 15, 12, 17, 'car'], // parking
+    [126, 8, 128, 10, 'crates'], [132, 14, 134, 16, 'crates'], [137, 7, 139, 9, 'crates'], // warehouse
+    [12, 27, 14, 29, 'bench'], [20, 33, 22, 35, 'bench'], [30, 26, 32, 28, 'bench'], [40, 36, 42, 38, 'bench'], // west wing (lab)
+    [104, 27, 106, 30, 'gurney'], [114, 33, 116, 36, 'gurney'], [124, 26, 126, 29, 'gurney'], [134, 36, 136, 39, 'gurney'], // east wing (ward)
+    [50, 8, 52, 10, 'planter'], [94, 8, 96, 10, 'planter'], [70, 14, 74, 16, 'counter'], // hall
+    [66, 29, 68, 31, 'planter'], [76, 34, 78, 36, 'crates'], // lobby
+    [46, 48, 48, 50, 'barrels'], [72, 48, 74, 50, 'barrels'], [108, 48, 110, 50, 'barrels'], // sewer (clear of spawn zones)
+    [122, 55, 124, 58, 'generator'], [134, 55, 136, 58, 'generator'], // generator
+    [66, 17, 67, 18, 'firebarrel'], [19, 13, 20, 14, 'firebarrel'], [17, 58, 18, 59, 'firebarrel'], // burn barrels (lit)
   ];
   for (const [a, b, d, e] of clutter) c.fill(a, b, d, e);
 
@@ -144,6 +152,7 @@ export function buildMap(): MapDef {
     width: COLS * CELL,
     height: ROWS * CELL,
     walls: c.toWalls(),
+    clutter: clutter.map(([a, b, d, e, kind]) => ({ x: px(a), y: px(b), w: px(d - a), h: px(e - b), kind })),
     doors,
     spawnZones: [
       { x: px(64) + 30, y: px(27) + 30, minWave: 1 }, // lobby

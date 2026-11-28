@@ -41,7 +41,7 @@ describe('lag compensation (B10)', () => {
     // A bullet at the START position would MISS the enemy's CURRENT position…
     const lag = 4; // rewind to tick 0 (currentTick 4 - 4)
     s.bullets = [bullet(startX, 100, 25, lag)];
-    updateCombat(s, SIM_DT);
+    updateCombat(s, SIM_DT, () => 0.99);
     expect(e.hp).toBe(ZOMBIES.shambler.hp - 25); // …but with rewind it lands
     expect(s.bullets).toHaveLength(0); // consumed
   });
@@ -51,14 +51,14 @@ describe('lag compensation (B10)', () => {
     const a = walkingEnemy(5);
     // At the OLD position, lag=0 MISSES (current pos is far away) → bullet survives.
     a.s.bullets = [bullet(a.startX, 100, 25, 0)];
-    updateCombat(a.s, SIM_DT);
+    updateCombat(a.s, SIM_DT, () => 0.99);
     expect(a.s.enemies[0].hp).toBe(ZOMBIES.shambler.hp); // untouched
     expect(a.s.bullets).toHaveLength(1); // survived (a clean miss)
 
     // At the CURRENT position, lag=0 HITS — identical to pre-B10 behaviour.
     const b = walkingEnemy(5);
     b.s.bullets = [bullet(b.endX, 100, 25, 0)];
-    updateCombat(b.s, SIM_DT);
+    updateCombat(b.s, SIM_DT, () => 0.99);
     expect(b.s.enemies[0].hp).toBe(ZOMBIES.shambler.hp - 25);
     expect(b.s.bullets).toHaveLength(0);
   });

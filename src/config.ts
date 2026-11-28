@@ -96,6 +96,13 @@ export const AMBIENT_RADIUS = 100; // px of dim light around the player regardle
 
 // --- Spawning (L4D-style: never in the player's face) ---
 export const SPAWN_MIN_DIST = 300; // px: never spawn closer than this to a player
+/**
+ * Spawn distance band (walking px to the nearest player): zones in the band are
+ * preferred, so the horde arrives within ~10-30 s instead of trekking 50-100 s from
+ * the far end of the building (research 2026-11-28; L4D "spawn just out of sight").
+ */
+export const SPAWN_BAND_MIN = 550;
+export const SPAWN_BAND_MAX = 1600;
 export const SPAWN_SIGHT_DIST = 1.27; // × FLASHLIGHT_RANGE (≈546px, unchanged when the beam grew): inside this + in cone + clear LOS = rejected
 export const SPAWN_RETRY = 0.2; // s before retrying when no valid zone exists
 

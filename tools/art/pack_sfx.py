@@ -133,6 +133,10 @@ def main():
     # Ray Gun: a bright descending zap with a wobble; Wunderwaffe: deeper, crackling
     synth("ray", "0.8*sin(2*PI*(1900*t-2600*t*t))*exp(-7*t)*(1+0.35*sin(2*PI*38*t))+0.25*sin(2*PI*(950*t-1300*t*t))*exp(-9*t)", 0.32)
     synth("wunder", "0.7*sin(2*PI*(700*t-600*t*t))*exp(-4*t)+0.35*(random(0)*2-1)*exp(-14*t)+0.3*sin(2*PI*(1400*t-900*t*t))*exp(-6*t)*(0.5+0.5*sin(2*PI*55*t))", 0.55)
+    # bullet on concrete: a gritty filtered crack + a short low thud
+    synth("impact", "0.7*(random(0)*2-1)*exp(-55*t)*(0.6+0.4*sin(2*PI*1800*t))+0.5*sin(2*PI*140*t)*exp(-30*t)", 0.16, -3)
+    # ricochet: the click of the hit + a falling whine
+    synth("ricochet", "0.5*(random(0)*2-1)*exp(-90*t)+0.55*sin(2*PI*(3400*t-2600*t*t))*exp(-6*t)", 0.42, -4)
     # headshot: a hard tick + a short bony crack + low thump
     synth("headshot", "0.55*sin(2*PI*2350*t)*exp(-38*t)+0.5*(random(0)*2-1)*exp(-70*t)+0.6*sin(2*PI*95*t)*exp(-22*t)", 0.22, -2)
 

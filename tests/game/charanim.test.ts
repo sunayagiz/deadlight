@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { CHAR_ART, charFrameSize, frameAt, seedPhase, stepPhase } from '../../src/game/charanim';
 
-const art = { frame: 128, frames: 16, cols: 4, loopSec: 1, lat: 0.5, len: 0.8, hand: null, deadW: 100, deadH: 60 };
+const art = { frame: 128, frames: 16, cols: 4, loopSec: 1, lat: 0.5, len: 0.8, hand: null, deadW: 100, deadH: 60, attack: null, death: null };
 
 describe('charFrameSize', () => {
   it('sizes the frame so the body width is k × radius', () => {

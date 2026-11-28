@@ -13,6 +13,8 @@ import {
   SPAWN_JITTER,
   SPAWN_MIN_DIST,
   SPAWN_RETRY,
+  SPAWN_BAND_MAX,
+  SPAWN_BAND_MIN,
   SPAWN_SIGHT_DIST,
   WAVE_BUDGET_BASE,
   WAVE_BUDGET_GROWTH,
@@ -23,7 +25,7 @@ import { rollAffix } from './affix';
 import { setNotice } from './cod';
 import { directorCapMult, directorIntervalMult } from './director';
 import { ZOMBIES, maxAlive, spawnEnemy } from './enemies';
-import { sampleFlow, type FlowField } from './flowfield';
+import { pathDistance, sampleFlow, type FlowField } from './flowfield';
 import { mapSolids } from './map';
 import { rollDraft } from './perks';
 import { segmentClear } from './vision';
@@ -167,16 +169,31 @@ export function zoneValid(state: GameState, z: SpawnZone, flow?: FlowField): boo
 }
 
 /**
- * A valid zone, round-robined across all currently-valid zones so the horde
- * enters from many points instead of stacking on one. Null when every zone is
- * watched/locked (caller retries).
+ * A valid zone, round-robined so the horde enters from several points instead of
+ * stacking on one — but only among zones a short WALK away (the spawn band), so
+ * nobody waits a minute for zombies trekking in from the far end of the building.
+ * No zone in the band → the nearest ones (within 35% of the closest). Null when
+ * every zone is watched/locked (caller retries).
  */
 function pickZone(state: GameState, flow?: FlowField): SpawnZone | null {
   const valid = state.spawnZones.filter((z) => zoneValid(state, z, flow));
   if (valid.length === 0) return state.spawnZones.length === 0 ? { x: 24, y: 24 } : null;
-  const idx = state.wave.spawnCursor % valid.length;
+  let pool = valid;
+  if (flow) {
+    const d = valid.map((z) => {
+      const p = pathDistance(flow, z.x, z.y);
+      return p < 0 ? Infinity : p;
+    });
+    const inBand = valid.filter((_, i) => d[i] >= SPAWN_BAND_MIN && d[i] <= SPAWN_BAND_MAX);
+    if (inBand.length > 0) pool = inBand;
+    else {
+      const best = Math.min(...d);
+      if (Number.isFinite(best)) pool = valid.filter((_, i) => d[i] <= best * 1.35 + 1);
+    }
+  }
+  const idx = state.wave.spawnCursor % pool.length;
   state.wave.spawnCursor = (state.wave.spawnCursor + 1) % 1_000_000;
-  return valid[idx];
+  return pool[idx];
 }
 
 /** Least-bad zone for a boss entrance: reachable, unlocked, farthest from the squad's centroid. */

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deadlight — turn the generated props (art-src/props/*.png) into game assets.
 
-Usage: pack_props.py [name ...]
+Usage: pack_props.py [name ...]   (sources: props.json + world.json)
 - floor / wall: made seamlessly tileable (half-offset cross-fade) and downsized;
 - everything else: trimmed to its opaque bounds and scaled to a sensible size.
 Writes public/assets/<name>.png (same keys the game already loads).
@@ -14,12 +14,19 @@ SRC = os.path.join(ROOT, "art-src", "props")
 DST = os.path.join(ROOT, "public", "assets")
 
 TILES = {"floor": 512, "wall": 512}
+# per-room floors (world.json) — same treatment as the base floor
+TILES.update({f"floor_{r}": 512 for r in ("lobby", "hall", "west", "east", "parking", "warehouse", "sewer", "cave", "generator")})
 # name -> max output dimension (px) after trimming
 SPRITES = {
     "door_closed": 512, "door_open": 512, "crate": 128, "ammo": 96, "health": 96, "blood": 160,
     "explosion": 256, "muzzle": 128, "rocket": 96,
     "wpn_pistol": 160, "wpn_smg": 200, "wpn_shotgun": 220, "wpn_machinegun": 240, "wpn_minigun": 240,
     "wpn_rpg": 240, "wpn_katana": 240, "wpn_bat": 220, "wpn_chainsaw": 220, "wpn_raygun": 180,
+    # room clutter props (drawn over the solid cover blocks) + floor decals (world.json)
+    "prop_car": 400, "prop_crates": 280, "prop_desk": 280, "prop_bed": 320, "prop_planter": 280,
+    "prop_counter": 440, "prop_barrels": 280, "prop_genunit": 400, "prop_firebarrel": 200,
+    "decal_bloodtrail": 360, "decal_papers": 200, "decal_glass": 200, "decal_puddle": 260, "decal_oil": 220,
+    "decal_debris": 200, "decal_bones": 220, "decal_cables": 200, "decal_grate": 160, "decal_hazard": 360,
 }
 
 
