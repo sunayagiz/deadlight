@@ -196,6 +196,8 @@ export function showLobby(): Promise<GameConfig> {
             <button id="cap">${s.captions ? 'ON' : 'OFF'}</button></div>
           <div class="set"><span class="sname">High contrast</span>
             <button id="hc">${s.highContrast ? 'ON' : 'OFF'}</button></div>
+          <div class="set"><span class="sname">Cinematic filter</span>
+            <button id="cine">${s.cinematic ? 'ON' : 'OFF'}</button></div>
           <div class="set"><span class="sname">FPS counter</span>
             <button id="fps">${s.showFps ? 'ON' : 'OFF'}</button></div>
           ${hapticsAvailable() ? `<div class="set"><span class="sname">Haptics</span>
@@ -218,6 +220,10 @@ export function showLobby(): Promise<GameConfig> {
         });
         root.querySelector('#hc')!.addEventListener('click', () => {
           setSettings({ highContrast: !getSettings().highContrast });
+          render();
+        });
+        root.querySelector('#cine')!.addEventListener('click', () => {
+          setSettings({ cinematic: !getSettings().cinematic });
           render();
         });
         root.querySelector('#fps')!.addEventListener('click', () => {

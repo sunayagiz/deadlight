@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { GameScene } from './game/GameScene';
+import { CinematicFX } from './game/cinematic';
 import { todayYYYYMMDD } from './game/scores';
 import { showLobby } from './net/lobby';
 import { setSession } from './net/session';
@@ -42,6 +43,7 @@ function launch(): Phaser.Game {
       autoCenter: Phaser.Scale.CENTER_BOTH,
     },
     scene: [GameScene],
+    pipeline: { [CinematicFX.KEY]: CinematicFX } as unknown as Phaser.Types.Core.PipelineConfig,
   });
 }
 

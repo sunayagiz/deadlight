@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { MONO } from './fonts';
+import { CinematicFX } from './cinematic';
 import {
   AMBIENT_RADIUS,
   BANISH_COST,
@@ -50,6 +51,12 @@ import { isUp, type AffixId, type Door, type EnemyType, type GameState, type Pla
 
 /** Static base for runtime asset URLs so the build works under any deploy path. */
 const ASSET_BASE = import.meta.env.BASE_URL;
+/**
+ * World camera zoom. The world renders through the zoomed main camera; every
+ * screen-space HUD object renders through a separate, unzoomed UI camera (see
+ * routeCameras), so text/buttons stay crisp and the HUD never shakes with the world.
+ */
+const WORLD_ZOOM = 1.12;
 /** Anything with screen-space bounds + visibility (text, shapes, containers) — a tap target. */
 type Bounded = { getBounds(): Phaser.Geom.Rectangle; visible: boolean };
 import type { GuestNet, HostNet } from '../net/net';
@@ -251,7 +258,7 @@ export class GameScene extends Phaser.Scene {
   private hurtOverlay!: Phaser.GameObjects.Rectangle;
   // Accessibility settings (render-layer, localStorage). Loaded once in create()
   // — they change only in the lobby, never mid-run, so no netcode/determinism risk.
-  private settings: Settings = { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false };
+  private settings: Settings = { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false, cinematic: true };
   // Captions: a small pooled stack of fading lines under the HUD for key audio cues.
   private captionRoot!: Phaser.GameObjects.Container;
   private captionLines: { t: Phaser.GameObjects.Text; life: number; max: number }[] = [];
@@ -307,6 +314,12 @@ export class GameScene extends Phaser.Scene {
   private tapTargets: { obj: Bounded; onTap: () => void; pad: number; modal: boolean }[] = [];
   private shopPanelRect: Rect | null = null; // base coords
   private paused = false;
+  private uiCam!: Phaser.Cameras.Scene2D.Camera; // unzoomed camera for screen-space HUD
+  // warm additive light drawn OVER the darkness: flashlight pools + muzzle/explosion flares
+  private warmCones: Phaser.GameObjects.Image[] = [];
+  private warmGlows: Phaser.GameObjects.Image[] = [];
+  private warmFlares: Phaser.GameObjects.Image[] = [];
+  private routed = new WeakSet<Phaser.GameObjects.GameObject>();
   private fpsText?: Phaser.GameObjects.Text;
   private fpsAcc = 0;
   private bench?: { t: number; frames: number[]; done: boolean };
@@ -608,6 +621,11 @@ export class GameScene extends Phaser.Scene {
     this.cameras.main.setBounds(0, 0, map.width, map.height);
     this.cameras.main.startFollow(this.camTarget, true, 0.1, 0.1);
     this.cameras.main.setDeadzone(120, 80);
+    this.cameras.main.setZoom(WORLD_ZOOM);
+    // cinematic grade/vignette/grain on the WORLD only (WebGL); the HUD camera stays clean
+    if (this.settings.cinematic && this.game.renderer.type === Phaser.WEBGL) this.cameras.main.setPostPipeline(CinematicFX.KEY);
+    this.uiCam = this.cameras.add(0, 0, this.scale.width, this.scale.height, false, 'ui');
+    this.events.on(Phaser.Scenes.Events.PRE_RENDER, this.routeCameras, this);
     // Weapon switching is handled inside InputCollector (netcode-safe via PlayerInput).
 
     // HUD.
@@ -1067,6 +1085,24 @@ export class GameScene extends Phaser.Scene {
     window.location.href = window.location.pathname; // strip debug params → lobby
   }
 
+  /**
+   * Split rendering between the two cameras, once per new object: screen-space objects
+   * (scrollFactor 0) draw only on the unzoomed UI camera; everything in the world draws
+   * only on the zoomed main camera. The darkness RT is the exception — it is screen-space
+   * but must zoom with the world, because its light holes are cut in world units.
+   */
+  private routeCameras(): void {
+    if (!this.uiCam) return;
+    const main = this.cameras.main.id;
+    const ui = this.uiCam.id;
+    for (const o of this.children.list) {
+      if (this.routed.has(o)) continue;
+      this.routed.add(o);
+      const sf = (o as unknown as { scrollFactorX?: number }).scrollFactorX;
+      o.cameraFilter = sf === 0 && o !== this.darkRT ? main : ui; // the camera(s) that must NOT draw it
+    }
+  }
+
   /** Screen point → base (960×540) coords of the centre-pinned overlays (shop/draft). */
   private toBase(sx: number, sy: number): { x: number; y: number } {
     const o = anchorOffset(this.lay, 'mc');
@@ -1084,6 +1120,7 @@ export class GameScene extends Phaser.Scene {
     const cssW = this.game.canvas?.getBoundingClientRect().width ?? w;
     this.lay = makeLayout(w, h, cssInsetsToGame(readSafeInsetsCss(), cssW, w));
     this.cameras.main.setSize(w, h);
+    this.uiCam?.setSize(w, h);
     for (const p of this.pinned) {
       const q = place(this.lay, p.a, p.bx, p.by);
       p.obj.setPosition(q.x, q.y);
@@ -2387,26 +2424,64 @@ export class GameScene extends Phaser.Scene {
     const flicker = 1 + Math.sin(this.state.time * 13) * 0.012 + Math.sin(this.state.time * 47) * 0.008;
     const coneLen = FLASHLIGHT_RANGE * 1.12 * flicker;
     this.darkRT.clear();
-    this.darkRT.fill(0x05060a, 0.94);
+    this.darkRT.fill(0x04060c, 0.94); // a hair bluer: the grade turns it into a cold night
+    const warm = (pool: Phaser.GameObjects.Image[], i: number, key: string, ox0: number): Phaser.GameObjects.Image => {
+      let img = pool[i];
+      if (!img) {
+        img = this.add.image(0, 0, key).setOrigin(ox0, 0.5).setBlendMode(Phaser.BlendModes.ADD).setDepth(DEPTH_DARK + 0.2);
+        pool[i] = img;
+      }
+      return img;
+    };
+    this.warmCones.forEach((c) => c.setVisible(false));
+    this.warmGlows.forEach((g) => g.setVisible(false));
+    this.warmFlares.forEach((f) => f.setVisible(false));
     players.forEach((pl, i) => {
       if (!pl.alive) return;
       const src = srcOf(i, pl);
       const { x: px, y: py } = posOf(i, pl);
       this.glowImg.setPosition(px - ox, py - oy).setDisplaySize(AMBIENT_RADIUS * 2.9, AMBIENT_RADIUS * 2.9).setAlpha(1);
       this.darkRT.erase(this.glowImg);
+      // warm halo around the survivor (felt more than seen)
+      warm(this.warmGlows, i, 'light_glow', 0.5)
+        .setPosition(px, py)
+        .setDisplaySize(AMBIENT_RADIUS * 2.4, AMBIENT_RADIUS * 2.4)
+        .setTint(0xffd8a8)
+        .setAlpha(0.07)
+        .setVisible(true);
       if (!src.downed) {
+        const coneW = 2 * Math.tan(FLASHLIGHT_HALF_ANGLE) * coneLen * 1.35;
         this.coneImg
           .setPosition(px - ox, py - oy)
           .setRotation(src.aimAngle)
-          .setDisplaySize(coneLen, 2 * Math.tan(FLASHLIGHT_HALF_ANGLE) * coneLen * 1.35);
+          .setDisplaySize(coneLen, coneW);
         this.darkRT.erase(this.coneImg);
+        // the beam itself: a warm, faintly volumetric pool of light over the floor
+        warm(this.warmCones, i, 'light_cone', 0.028)
+          .setPosition(px, py)
+          .setRotation(src.aimAngle)
+          .setDisplaySize(coneLen, coneW)
+          .setTint(0xffcf8f)
+          .setAlpha(0.13 * flicker)
+          .setVisible(true);
       }
     });
+    let fi = 0;
     for (const pulse of this.lightPulses) {
       pulse.life -= dt;
-      const s = pulse.size * (0.6 + 0.4 * (pulse.life / pulse.max));
-      this.glowImg.setPosition(pulse.x - ox, pulse.y - oy).setDisplaySize(s, s).setAlpha(Math.max(0, pulse.life / pulse.max));
+      const k = Math.max(0, pulse.life / pulse.max);
+      const s = pulse.size * (0.6 + 0.4 * k);
+      this.glowImg.setPosition(pulse.x - ox, pulse.y - oy).setDisplaySize(s, s).setAlpha(k);
       this.darkRT.erase(this.glowImg);
+      // muzzle flashes / explosions flare warm over the dark (a cheap stand-in for bloom)
+      if (fi < 10) {
+        warm(this.warmFlares, fi++, 'light_glow', 0.5)
+          .setPosition(pulse.x, pulse.y)
+          .setDisplaySize(s * 0.9, s * 0.9)
+          .setTint(0xffa850)
+          .setAlpha(0.32 * k)
+          .setVisible(true);
+      }
     }
     this.lightPulses = this.lightPulses.filter((f) => f.life > 0);
     const x = lx;
