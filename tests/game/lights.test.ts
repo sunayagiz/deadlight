@@ -90,3 +90,13 @@ describe('grazing shadows', () => {
     expect(inside).toBe(true);
   });
 });
+
+describe('photosensitive-safe flicker', () => {
+  it('no lamp ever jumps in brightness between frames (no strobe)', () => {
+    for (const k of ['tube', 'fire', 'pulse'] as const)
+      for (let t = 0; t < 30; t += 1 / 60) {
+        const d = Math.abs(flickerAt(k, t + 1 / 60, 0.7) - flickerAt(k, t, 0.7));
+        expect(d, `${k} at ${t.toFixed(2)}s`).toBeLessThan(0.12);
+      }
+  });
+});

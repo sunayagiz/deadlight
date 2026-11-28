@@ -165,9 +165,8 @@ const DEPTH_FLOOR = -3;
 const DEPTH_BLOOD = -2;
 const DEPTH_DARK = 10;
 /** Kill hitstop (solo only — in co-op a freeze would stall everyone's sim). */
-const HITSTOP = 0.032;
-const HITSTOP_BIG = 0.075;
-const HITSTOP_CD = 0.22;
+const HITSTOP_BIG = 0.06;
+const HITSTOP_CD = 0.6;
 /** Wave-clear slow motion (solo) — real seconds, and the slowest speed reached. */
 const SLOWMO_LEN = 1.15;
 const SLOWMO_MIN = 0.22;
@@ -325,7 +324,11 @@ export class GameScene extends Phaser.Scene {
   private recoil = 0;
   private dashGhostCd = 0;
   private hurtFx = 0;
-  private hurtOverlay!: Phaser.GameObjects.Rectangle;
+  private hurtOverlay!: Phaser.GameObjects.Image; // red EDGE vignette (clear centre) on hits
+  private hurtPopCd = 0; // ≤ 3 hit pops a second (photosensitive-safe)
+  private hurtShown = 0; // eased vignette level actually drawn
+  private perfMs: number[] = []; // passive frame-time log (perfSample)
+  private perfZeds = 0;
   // Accessibility settings (render-layer, localStorage). Loaded once in create()
   // — they change only in the lobby, never mid-run, so no netcode/determinism risk.
   private settings: Settings = { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false, cinematic: true };
@@ -881,11 +884,15 @@ export class GameScene extends Phaser.Scene {
     this.pin(this.bossLabel, 'tc');
 
     // Damage vignette (flashes red as you take hits).
+    // A real vignette: the screen EDGES redden, the centre (where you look) stays clear.
+    // It used to be a flat full-screen red fill — with a horde clawing at you the whole
+    // screen strobed red.
     this.hurtOverlay = this.add
-      .rectangle(480, 270, 960, 540, 0x8a0f14, 0)
+      .image(480, 270, this.vignetteTexture())
+      .setTint(0xff1a1a)
+      .setAlpha(0)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD - 1);
-    this.fullRects.push(this.hurtOverlay);
     // Downed vignette: a dark, desaturated overlay while the local player is on the ground.
     this.downOverlay = this.add
       .rectangle(480, 270, 960, 540, 0x120204, 0)
@@ -1373,6 +1380,51 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /**
+   * Passive frame-time log for real play (no bench build needed): while a wave is on,
+   * every ~40 s of play the stats land in localStorage `deadlight.perf` (read off the
+   * device with devicectl). Costs one array push per frame.
+   */
+  private perfSample(deltaMs: number): void {
+    if (this.state.wave.phase !== 'active' || this.state.gameOver || this.paused) return;
+    this.perfMs.push(deltaMs);
+    this.perfZeds = Math.max(this.perfZeds, this.state.enemies.length);
+    if (this.perfMs.length < 2400) return;
+    const ms = this.perfMs.slice().sort((a, b) => a - b);
+    const q = (f: number): number => Math.round(ms[Math.min(ms.length - 1, Math.floor(ms.length * f))] * 10) / 10;
+    const avg = ms.reduce((a, b) => a + b, 0) / ms.length;
+    try {
+      localStorage.setItem('deadlight.perf', JSON.stringify({ frames: ms.length, avgFps: Math.round(1000 / avg), p95FrameMs: q(0.95), p99FrameMs: q(0.99), worstFrameMs: q(1), zeds: this.perfZeds, wave: this.state.wave.index, view: `${this.scale.width}x${this.scale.height}`, at: new Date().toISOString() }));
+    } catch {
+      /* storage unavailable */
+    }
+    this.perfMs = [];
+    this.perfZeds = 0;
+  }
+
+  /** White edge vignette (alpha 0 in the middle → 1 at the rim), made once; tint it per use. */
+  private vignetteTexture(): string {
+    const key = 'fx_vignette';
+    if (this.textures.exists(key)) return key;
+    const W = 256;
+    const H = 144;
+    const tex = this.textures.createCanvas(key, W, H);
+    if (!tex) return key;
+    const ctx = tex.getContext();
+    // elliptical: draw a circular gradient into a squashed context
+    ctx.save();
+    ctx.scale(1, H / W);
+    const g = ctx.createRadialGradient(W / 2, W / 2, W * 0.28, W / 2, W / 2, W * 0.62);
+    g.addColorStop(0, 'rgba(255,255,255,0)');
+    g.addColorStop(0.55, 'rgba(255,255,255,0.35)');
+    g.addColorStop(1, 'rgba(255,255,255,1)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, W);
+    ctx.restore();
+    tex.refresh();
+    return key;
+  }
+
   /** The darkness overlay: screen-pinned, drawn by the (zoomed) world camera — see routeCameras. */
   private makeDarkRT(w: number, h: number): Phaser.GameObjects.RenderTexture {
     return this.add.renderTexture(0, 0, w, h).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_DARK);
@@ -1405,6 +1457,7 @@ export class GameScene extends Phaser.Scene {
       p.obj.setPosition(q.x, q.y);
     }
     for (const r of this.fullRects) r.setPosition(this.lay.cx, this.lay.cy).setSize(w, h);
+    this.hurtOverlay?.setPosition(this.lay.cx, this.lay.cy).setDisplaySize(w, h);
     this.draftDim?.setSize(w, h);
     // the darkness is pinned to the screen but zooms with the world: size it for the
     // widest the camera ever gets, centred, so it always covers the view
@@ -2070,6 +2123,7 @@ export class GameScene extends Phaser.Scene {
     this.updateCrosshair(hit);
     this.updateFps(dt);
     if (this.bench) this.benchTick(input, deltaMs);
+    else this.perfSample(deltaMs);
     // don't fire the weapon when clicking a shop button or picking a perk
     if (this.pointerOverUI) {
       input.fire = false;
@@ -2246,10 +2300,16 @@ export class GameScene extends Phaser.Scene {
     const p = this.local();
 
     // took damage → bright red screen flash + shake + grunt (clear "I'm hit" feedback)
+    this.hurtPopCd -= dt;
     if (p.hp < this.prevHp - 0.01) {
       const lost = this.prevHp - p.hp;
-      this.hurtFx = Math.min(1, this.hurtFx + lost * 0.08);
-      if (lost > 1) this.hurtFx = Math.max(this.hurtFx, 0.5); // any real hit pops clearly
+      this.hurtFx = Math.min(1, this.hurtFx + lost * 0.05);
+      // a real hit pops clearly — but at most ~3 times a second, so a horde clawing at
+      // you reads as a building red edge, never a strobe
+      if (lost > 1 && this.hurtPopCd <= 0) {
+        this.hurtFx = Math.max(this.hurtFx, 0.6);
+        this.hurtPopCd = 0.34;
+      }
       if (lost > 2) {
         this.shakeCam(110, 0.005);
         this.sfx('hurt', 0.55);
@@ -2258,9 +2318,12 @@ export class GameScene extends Phaser.Scene {
       }
     }
     this.prevHp = p.hp;
-    this.hurtFx = Math.max(0, this.hurtFx - dt * 2.0);
-    // Red damage vignette, scaled by the flash setting (0 = no red flash — photosensitivity).
-    this.hurtOverlay.setFillStyle(0xff1414, scaledFlash(this.hurtFx * 0.5, this.settings));
+    this.hurtFx = Math.max(0, this.hurtFx - dt * 1.4);
+    // the shown level EASES toward the target (~0.1 s rise): a hit reads as a red pulse
+    // swelling at the edges, never a hard flash
+    this.hurtShown += (this.hurtFx - this.hurtShown) * smoothK(dt, this.hurtFx > this.hurtShown ? 0.07 : 0.2);
+    // Red edge vignette, scaled by the flash setting (0 = none — photosensitivity).
+    this.hurtOverlay.setAlpha(scaledFlash(this.hurtShown * 0.6, this.settings));
 
     // A9: Zed-Time — cool-blue slow-mo vignette + a one-shot pop on activation.
     const zedActive = this.state.zedTime > 0;
@@ -3485,8 +3548,10 @@ export class GameScene extends Phaser.Scene {
 
   /** A kill lands: a few frames of freeze (solo), longer for big ones / headshot kills. */
   private killPunch(big: boolean): void {
-    if (this.role !== 'solo' || this.hitstopCd > 0 || this.slowmoT > 0) return;
-    this.hitstopT = big ? HITSTOP_BIG : HITSTOP;
+    // only the kills that deserve a beat (brutes, bosses, headshot kills): freezing on
+    // every kill turned a horde fight into a stutter
+    if (!big || this.role !== 'solo' || this.hitstopCd > 0 || this.slowmoT > 0) return;
+    this.hitstopT = HITSTOP_BIG;
     this.hitstopCd = HITSTOP_CD;
   }
 

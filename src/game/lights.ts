@@ -134,9 +134,10 @@ export function flickerAt(kind: LightFlicker, t: number, seed: number): number {
     case 'pulse':
       return 0.55 + 0.45 * Math.max(0, Math.sin(t * 2.2 + seed));
     case 'tube': {
-      // mostly on, with short stuttering drop-outs every few seconds
-      const cycle = (t + seed * 1.7) % 4.3;
-      if (cycle < 0.35) return Math.sin(cycle * 90) > 0 ? 0.15 : 0.9;
+      // a failing tube: mostly on, now and then two slow dips (never a strobe —
+      // at most ~3 changes a second, the photosensitive-safe limit)
+      const cycle = (t + seed * 1.7) % 5.5;
+      if (cycle < 0.7) return 0.62 + 0.33 * Math.cos(cycle * Math.PI * 2 * 2.8) ** 2;
       return 0.95;
     }
     default:

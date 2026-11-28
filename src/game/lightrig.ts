@@ -135,7 +135,9 @@ export class LightRig {
       // power just came on: the new banks stutter alive one after another
       if (k > 0 && l.when === 'power' && seq < POWER_ON_SEQ) {
         const start = lamp.seed * 0.12;
-        k = seq < start ? 0 : seq < start + 0.45 ? (Math.sin((seq - start) * 70) > 0.2 ? 1 : 0.1) : 1;
+        // two slow blinks then on (≤ 3 flashes a second — photosensitive-safe)
+        const u = seq - start;
+        k = u < 0 ? 0 : u < 0.5 ? (Math.floor(u * 6) % 2 === 0 ? 0.85 : 0.25) : Math.min(1, 0.85 + (u - 0.5));
       }
       const near = rectNear(view, l.x, l.y, l.r);
       if (k <= 0 || !near) {
