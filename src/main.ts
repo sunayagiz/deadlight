@@ -14,7 +14,10 @@ function launch(): void {
     height: 540,
     backgroundColor: '#0a0a0f',
     scale: {
-      mode: Phaser.Scale.FIT, // fill the window, keep 16:9
+      // EXPAND: 960×540 is the MINIMUM logical view; wider phones / taller tablets grow
+      // the view instead of letterboxing (no black bars). HUD re-anchors via layout.ts;
+      // at exactly 16:9 it is identical to the old FIT layout.
+      mode: Phaser.Scale.EXPAND,
       autoCenter: Phaser.Scale.CENTER_BOTH,
     },
     scene: [GameScene],

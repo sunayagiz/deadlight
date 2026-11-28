@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import type { PlayerInput } from '../sim/types';
 import type { InputCollector } from './input';
+import { place, type Layout } from './layout';
 
 /**
  * Pure helper: turn a raw thumb offset (dx,dy from the stick origin) into a unit
@@ -13,7 +14,8 @@ export function stickVector(dx: number, dy: number, radius: number): { x: number
   return { x: dx / len, y: dy / len, mag: Math.min(1, len / radius) };
 }
 
-// Screen-space layout (base 960×540; Scale.FIT maps pointer coords into this space).
+// Screen-space layout, authored on the base 960×540 view. The buttons are pinned to the
+// bottom-right (inside the safe area) and the stick split follows the view centre — see relayout().
 const HALF_W = 480;
 const DEPTH = 30; // above every HUD element (DEPTH_HUD = 20)
 const STICK_RADIUS = 70; // left move stick travel
@@ -80,6 +82,7 @@ export class TouchControls {
   private rightBase!: Phaser.GameObjects.Arc;
   private rightKnob!: Phaser.GameObjects.Arc;
   private buttonNodes: ButtonNode[] = [];
+  private splitX = HALF_W; // left half = move stick, right half = aim stick
 
   constructor(
     private scene: Phaser.Scene,
@@ -109,6 +112,16 @@ export class TouchControls {
     scene.input.on('pointermove', this.onMove, this);
     scene.input.on('pointerup', this.onUp, this);
     scene.input.on('pointerupoutside', this.onUp, this);
+  }
+
+  /** Re-anchor the button cluster to the bottom-right of the live view (safe-area aware). */
+  relayout(lay: Layout): void {
+    this.splitX = lay.cx;
+    for (const b of this.buttonNodes) {
+      const q = place(lay, 'br', b.def.x, b.def.y);
+      b.circle.setPosition(q.x, q.y);
+      b.text.setPosition(q.x, q.y);
+    }
   }
 
   /** True once touch is engaged (device heuristic or first touch) — drives visibility. */
@@ -141,14 +154,14 @@ export class TouchControls {
     }
     // Buttons win over the sticks (any finger), so a tap in the aim zone still fires them.
     for (const b of this.buttonNodes) {
-      const dx = p.x - b.def.x;
-      const dy = p.y - b.def.y;
+      const dx = p.x - b.circle.x;
+      const dy = p.y - b.circle.y;
       if (dx * dx + dy * dy <= (BTN_R + 6) * (BTN_R + 6)) {
         this.pressButton(b);
         return;
       }
     }
-    if (p.x < HALF_W && this.leftId === null) {
+    if (p.x < this.splitX && this.leftId === null) {
       this.leftId = p.id;
       this.leftOrigin = { x: p.x, y: p.y };
       this.moveX = 0;
@@ -156,7 +169,7 @@ export class TouchControls {
       this.sprint = false;
       this.leftBase.setPosition(p.x, p.y).setVisible(true);
       this.leftKnob.setPosition(p.x, p.y).setVisible(true);
-    } else if (p.x >= HALF_W && this.rightId === null) {
+    } else if (p.x >= this.splitX && this.rightId === null) {
       this.rightId = p.id;
       this.rightOrigin = { x: p.x, y: p.y };
       this.aimActive = true; // auto-fire begins; direction holds until the thumb slides

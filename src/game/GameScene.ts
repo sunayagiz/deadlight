@@ -53,6 +53,7 @@ import { applySnapshot, snapshot } from '../net/protocol';
 import { getSession } from '../net/session';
 import { InputCollector } from './input';
 import { TouchControls } from './touch';
+import { BASE_H, BASE_W, anchorOffset, cssInsetsToGame, makeLayout, place, readSafeInsetsCss, type Anchor, type Layout } from './layout';
 import { FixedLoop } from './loop';
 
 /** Per-slot accent so teammates are distinguishable. */
@@ -287,6 +288,12 @@ export class GameScene extends Phaser.Scene {
   private bossBarFill!: Phaser.GameObjects.Rectangle;
   private bossLabel!: Phaser.GameObjects.Text;
   private overlay?: Phaser.GameObjects.Text;
+  // Screen-space layout (Scale.EXPAND): live view size + safe area, and every HUD
+  // element pinned to the screen edge it hugs (authored at 960×540, re-placed on resize).
+  private lay: Layout = makeLayout(BASE_W, BASE_H);
+  private pinned: { obj: Phaser.GameObjects.Components.Transform; a: Anchor; bx: number; by: number }[] = [];
+  private fullRects: Phaser.GameObjects.Rectangle[] = []; // full-screen vignettes, sized to the view
+  private draftDim?: Phaser.GameObjects.Rectangle;
   private cashHud!: Phaser.GameObjects.Text;
   // B9 — onboarding: contextual just-in-time tips. A pure queue (one tip at a time)
   // + an in-memory mirror of the localStorage "seen" set so first-time detection runs
@@ -353,8 +360,13 @@ export class GameScene extends Phaser.Scene {
   private buildPreviewBox!: Phaser.GameObjects.Rectangle; // barricade footprint preview at the aim point
   private buildPreviewRing!: Phaser.GameObjects.Arc; // trap radius preview at the aim point
 
-  constructor() {
-    super('game');
+  // Each run (and each restart) gets a FRESH scene instance under a new key —
+  // see restartRun(). Reusing one instance via scene.restart() kept every per-run
+  // field (object pools, hit-rect arrays, the game-over overlay ref) stale.
+  private static runSeq = 0;
+
+  constructor(key = 'game') {
+    super(key);
   }
 
   preload(): void {
@@ -368,8 +380,10 @@ export class GameScene extends Phaser.Scene {
     for (const key of SOUNDS) this.load.audio(key, `${ASSET_BASE}assets/audio/${key}.wav`);
     this.load.audio('music', `${ASSET_BASE}assets/audio/music.wav`);
     const startMusic = () => {
-      if (this.sound.locked || !this.cache.audio.exists('music') || this.sound.get('music')) return;
-      this.sound.play('music', { loop: true, volume: BED_BASE });
+      if (this.sound.locked || !this.cache.audio.exists('music')) return;
+      // The bed is global and survives a run restart; the per-run tension layer is torn
+      // down on shutdown/destroy, so (re)create it even when the bed is already playing.
+      if (!this.sound.get('music')) this.sound.play('music', { loop: true, volume: BED_BASE });
       // B5 — start the tension LAYER looping in sync with the bed, silent to begin
       // (near-0 intensity), then faded up per frame by updateDynamicMusic. Created
       // once and kept persistent (guarded like the bed so it never double-starts).
@@ -543,7 +557,7 @@ export class GameScene extends Phaser.Scene {
     // -relative scales to any map size. (RenderTexture.erase works identically on
     // WebGL and Canvas; geometry-mask invertAlpha silently fails on Canvas.)
     this.darkRT = this.add
-      .renderTexture(0, 0, 960, 540)
+      .renderTexture(0, 0, this.scale.width, this.scale.height)
       .setOrigin(0, 0)
       .setScrollFactor(0)
       .setDepth(DEPTH_DARK);
@@ -558,25 +572,29 @@ export class GameScene extends Phaser.Scene {
     // Weapon switching is handled inside InputCollector (netcode-safe via PlayerInput).
 
     // HUD.
-    this.add.rectangle(16, 16, 200, 14, COLORS.hpBack).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD);
-    this.hpFill = this.add.rectangle(16, 16, 200, 14, COLORS.hpFill).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD);
+    this.pin(this.add.rectangle(16, 16, 200, 14, COLORS.hpBack).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD), 'tl');
+    this.hpFill = this.pin(this.add.rectangle(16, 16, 200, 14, COLORS.hpFill).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD), 'tl');
     this.hud = this.add
       .text(16, 36, '', { fontFamily: 'monospace', fontSize: '14px', color: '#cfd2d6' })
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
+    this.pin(this.hud, 'tl');
     this.weaponIcon = this.add
       .image(34, 500, 'wpn_pistol')
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
+    this.pin(this.weaponIcon, 'bl');
     this.setSpriteHeight(this.weaponIcon, 34);
     this.weaponHud = this.add
       .text(58, 492, '', { fontFamily: 'monospace', fontSize: '14px', color: '#f2c14e' })
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
+    this.pin(this.weaponHud, 'bl');
     this.cashHud = this.add
       .text(16, 470, '', { fontFamily: 'monospace', fontSize: '15px', color: '#7dffa0', fontStyle: 'bold' })
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
+    this.pin(this.cashHud, 'bl');
     // Daily "seed of the day" + live score strip (only on a seeded run).
     if (this.seed) {
       this.dailyHud = this.add
@@ -584,57 +602,65 @@ export class GameScene extends Phaser.Scene {
         .setOrigin(0.5)
         .setScrollFactor(0)
         .setDepth(DEPTH_HUD);
+      this.pin(this.dailyHud, 'bc');
     }
 
-    this.bossBarBack = this.add.rectangle(480, 26, 380, 12, COLORS.bossBarBack).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false);
+    this.bossBarBack = this.pin(this.add.rectangle(480, 26, 380, 12, COLORS.bossBarBack).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
     this.bossBarFill = this.add
       .rectangle(480 - 190, 26, 380, 12, COLORS.bossBarFill)
       .setOrigin(0, 0.5)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD)
       .setVisible(false);
+    this.pin(this.bossBarFill, 'tc');
     this.bossLabel = this.add
       .text(480, 38, '', { fontFamily: 'monospace', fontSize: '12px', color: '#e8b0bd' })
       .setOrigin(0.5, 0)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD)
       .setVisible(false);
+    this.pin(this.bossLabel, 'tc');
 
     // Damage vignette (flashes red as you take hits).
     this.hurtOverlay = this.add
       .rectangle(480, 270, 960, 540, 0x8a0f14, 0)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD - 1);
+    this.fullRects.push(this.hurtOverlay);
     // Downed vignette: a dark, desaturated overlay while the local player is on the ground.
     this.downOverlay = this.add
       .rectangle(480, 270, 960, 540, 0x120204, 0)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD - 1);
+    this.fullRects.push(this.downOverlay);
     this.downedHud = this.add
       .text(480, 300, '', { fontFamily: 'monospace', fontSize: '18px', color: '#ff6b80', fontStyle: 'bold', align: 'center' })
       .setOrigin(0.5)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD)
       .setVisible(false);
+    this.pin(this.downedHud, 'mc');
     // A9: Zed-Time — a cool-blue slow-mo vignette (reuses the hurt-vignette pattern)
     // plus a charge meter under the HP bar that glows [X] READY when full.
     this.zedOverlay = this.add
       .rectangle(480, 270, 960, 540, 0x2b6bff, 0)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD - 1);
-    this.zedMeterBack = this.add.rectangle(16, 454, 200, 7, 0x0a1626).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD);
-    this.zedMeterFill = this.add.rectangle(16, 454, 0, 7, 0x2b6bff).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD);
+    this.fullRects.push(this.zedOverlay);
+    this.zedMeterBack = this.pin(this.add.rectangle(16, 454, 200, 7, 0x0a1626).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD), 'bl');
+    this.zedMeterFill = this.pin(this.add.rectangle(16, 454, 0, 7, 0x2b6bff).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD), 'bl');
     this.zedMeterLabel = this.add
       .text(16, 440, '', { fontFamily: 'monospace', fontSize: '11px', color: '#6f9fd0', fontStyle: 'bold' })
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
+    this.pin(this.zedMeterLabel, 'bl');
 
     this.prevHp = this.local().hp;
     this.prevWavePhase = this.state.wave.phase;
 
     // Minimap (top-right): fogged — only explored areas show; player dot on top.
-    this.minimapG = this.add.graphics().setScrollFactor(0).setDepth(DEPTH_HUD);
-    this.minimapDot = this.add.graphics().setScrollFactor(0).setDepth(DEPTH_HUD);
+    this.minimapG = this.pin(this.add.graphics().setScrollFactor(0).setDepth(DEPTH_HUD), 'tr');
+    this.minimapDot = this.pin(this.add.graphics().setScrollFactor(0).setDepth(DEPTH_HUD), 'tr');
     this.explored.clear(); // fresh fog on (re)start
     this.minimapDirty = true;
 
@@ -642,9 +668,9 @@ export class GameScene extends Phaser.Scene {
     // Placed below the boss bar (the final wave is also a boss wave) so the two never collide.
     this.extractBeacon = this.add.circle(0, 0, EXTRACT_RADIUS, 0x2effa0, 0.08).setStrokeStyle(3, 0x38ffb0, 0.8).setDepth(DEPTH_FLOOR + 0.6).setVisible(false);
     this.extractArrow = this.add.triangle(480, 118, 0, 16, 22, 16, 11, 0, 0x38ffb0, 0.9).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false);
-    this.extractBarBack = this.add.rectangle(480, 96, 360, 14, 0x0c221a).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false);
-    this.extractBarFill = this.add.rectangle(480 - 180, 96, 360, 14, 0x38ffb0).setOrigin(0, 0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false);
-    this.extractLabel = this.add.text(480, 74, '', { fontFamily: 'monospace', fontSize: '14px', color: '#8affbf', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false);
+    this.extractBarBack = this.pin(this.add.rectangle(480, 96, 360, 14, 0x0c221a).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
+    this.extractBarFill = this.pin(this.add.rectangle(480 - 180, 96, 360, 14, 0x38ffb0).setOrigin(0, 0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
+    this.extractLabel = this.pin(this.add.text(480, 74, '', { fontFamily: 'monospace', fontSize: '14px', color: '#8affbf', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
 
     // A8 defend: the generator (world space) — a glowing amber core the squad
     // protects, with an HP bar floating over it and a DEFEND status line up top.
@@ -653,11 +679,11 @@ export class GameScene extends Phaser.Scene {
     this.genBody = this.add.rectangle(gp.x, gp.y, GENERATOR_RADIUS * 2, GENERATOR_RADIUS * 2, 0x3a2c10).setStrokeStyle(3, 0xffb020, 0.9).setDepth(DEPTH_FLOOR + 0.6).setVisible(false);
     this.genBarBack = this.add.rectangle(gp.x, gp.y - GENERATOR_RADIUS - 14, 78, 8, 0x2a1c06).setDepth(DEPTH_HUD - 1).setVisible(false);
     this.genBarFill = this.add.rectangle(gp.x - 39, gp.y - GENERATOR_RADIUS - 14, 78, 8, 0xffc94a).setOrigin(0, 0.5).setDepth(DEPTH_HUD - 1).setVisible(false);
-    this.genHud = this.add.text(480, 74, '', { fontFamily: 'monospace', fontSize: '14px', color: '#ffc94a', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false);
+    this.genHud = this.pin(this.add.text(480, 74, '', { fontFamily: 'monospace', fontSize: '14px', color: '#ffc94a', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
 
     // Captions: a bottom-centre stack of fading lines (built even when off; the
     // caption() call is gated so nothing is added unless the setting is on).
-    this.captionRoot = this.add.container(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD + 2);
+    this.captionRoot = this.pin(this.add.container(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD + 2), 'bc');
 
     // B9 — onboarding tip toast (upper-centre, under the boss bar / above the
     // announcer): a small dark panel with mono amber text, hidden until a tip fires.
@@ -670,6 +696,7 @@ export class GameScene extends Phaser.Scene {
       .setDepth(DEPTH_HUD + 2)
       .setPadding(10, 6, 10, 6)
       .setVisible(false);
+    this.pin(this.tipText, 'tc');
 
     this.buildShopUI();
     this.buildDraftUI();
@@ -691,18 +718,32 @@ export class GameScene extends Phaser.Scene {
 
     // R restarts after death.
     this.input.keyboard!.on('keydown-R', () => {
-      if (this.state.gameOver) this.scene.restart();
+      if (this.state.gameOver) this.restartRun();
     });
 
     // B5 — clean up the persistent tension layer on scene shutdown/restart so it
     // never leaks a second looping instance (startMusic recreates it next create()).
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+    const cleanup = (): void => {
       if (this.tensionMusic) {
         this.tensionMusic.stop();
         this.tensionMusic.destroy();
         this.tensionMusic = undefined;
       }
-    });
+      if (this.heartbeat) {
+        this.heartbeat.stop();
+        this.heartbeat.destroy();
+        this.heartbeat = undefined;
+      }
+      this.scale.off(Phaser.Scale.Events.RESIZE, this.relayout, this);
+    };
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, cleanup);
+    this.events.once(Phaser.Scenes.Events.DESTROY, cleanup);
+
+    // Fill-the-screen layout: place the HUD now, on every resize, and once more after
+    // boot (iOS reports safe-area insets a beat late after launch/rotation).
+    this.relayout();
+    this.scale.on(Phaser.Scale.Events.RESIZE, this.relayout, this);
+    this.time.delayedCall(350, () => this.relayout());
 
     // Shop/perk clicks: hit-test the pointer in SCREEN space ourselves. Phaser's
     // input mis-tests a scrollFactor-0 container once the camera scrolls, so the
@@ -712,6 +753,49 @@ export class GameScene extends Phaser.Scene {
 
   private static hit(px: number, py: number, r: { x0: number; y0: number; x1: number; y1: number }): boolean {
     return px >= r.x0 && px <= r.x1 && py >= r.y0 && py <= r.y1;
+  }
+
+  /** Pin a screen-space object to a view edge; its current x/y is the 960×540-authored base. */
+  private pin<T extends Phaser.GameObjects.Components.Transform>(obj: T, a: Anchor): T {
+    this.pinned.push({ obj, a, bx: obj.x, by: obj.y });
+    return obj;
+  }
+
+  /** Screen point → base (960×540) coords of the centre-pinned overlays (shop/draft). */
+  private toBase(sx: number, sy: number): { x: number; y: number } {
+    const o = anchorOffset(this.lay, 'mc');
+    return { x: sx - o.dx, y: sy - o.dy };
+  }
+
+  /**
+   * Re-read the view size + device safe area and re-place every pinned HUD element.
+   * Runs at create, on every Scale RESIZE (window resize / rotation), and once more
+   * shortly after boot (iOS can report safe-area insets a beat late).
+   */
+  private relayout(): void {
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const cssW = this.game.canvas?.getBoundingClientRect().width ?? w;
+    this.lay = makeLayout(w, h, cssInsetsToGame(readSafeInsetsCss(), cssW, w));
+    this.cameras.main.setSize(w, h);
+    for (const p of this.pinned) {
+      const q = place(this.lay, p.a, p.bx, p.by);
+      p.obj.setPosition(q.x, q.y);
+    }
+    for (const r of this.fullRects) r.setPosition(this.lay.cx, this.lay.cy).setSize(w, h);
+    this.draftDim?.setSize(w, h);
+    if (this.darkRT && (this.darkRT.width !== w || this.darkRT.height !== h)) this.darkRT.resize(w, h);
+    this.touch?.relayout(this.lay);
+  }
+
+  /**
+   * Start a fresh run with the same session (solo seed / co-op net / mode). Uses a
+   * brand-new scene instance so no per-run field (pools, hit rects, overlay) leaks.
+   */
+  private restartRun(): void {
+    const next = new GameScene(`game-${++GameScene.runSeq}`);
+    this.game.scene.remove(this.scene.key);
+    this.game.scene.add(next.sys.settings.key, next, true);
   }
 
   /**
@@ -799,8 +883,10 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Route a click to a shop row or a perk card (screen-space). */
-  private handleUiClick(px: number, py: number): void {
+  private handleUiClick(sx: number, sy: number): void {
     if (this.state.gameOver) return;
+    // shop/draft hit rects are authored in base 960×540 coords inside 'mc'-pinned containers
+    const { x: px, y: py } = this.toBase(sx, sy);
     if (this.state.perkDraft) {
       // banish ✕ sits inside its card, so test it before the card-pick rects
       const canBanish = this.state.cash >= BANISH_COST;
@@ -854,7 +940,7 @@ export class GameScene extends Phaser.Scene {
     const rowH = 30;
     const x0 = 480 - w / 2;
     const y0 = 300;
-    this.shopRoot = this.add.container(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD + 2).setVisible(false);
+    this.shopRoot = this.pin(this.add.container(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD + 2).setVisible(false), 'mc');
     const panel = this.add.rectangle(480, y0 + (SHOP.length * rowH) / 2 + 6, w + 20, SHOP.length * rowH + 52, 0x06100b, 0.92).setStrokeStyle(1, 0x2b4a34);
     const title = this.add.text(480, y0 - 30, 'SHOP  ·  between waves', { fontFamily: 'monospace', fontSize: '14px', color: '#8fef9f' }).setOrigin(0.5);
     this.shopRoot.add([panel, title]);
@@ -872,8 +958,10 @@ export class GameScene extends Phaser.Scene {
 
   // ── perk draft overlay ──────────────────────────────────────────────────────
   private buildDraftUI(): void {
-    this.draftRoot = this.add.container(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD + 3).setVisible(false);
+    this.draftRoot = this.pin(this.add.container(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD + 3).setVisible(false), 'mc');
+    // dim stays centred at local (480,270) under the 'mc' pin; relayout() sizes it to the full view
     const dim = this.add.rectangle(480, 270, 960, 540, 0x02040a, 0.62);
+    this.draftDim = dim;
     const title = this.add.text(480, 150, 'CHOOSE A PERK', { fontFamily: 'monospace', fontSize: '26px', color: '#ffd45e', fontStyle: 'bold' }).setOrigin(0.5);
     this.draftRoot.add([dim, title]);
     const cw = 220;
@@ -925,12 +1013,15 @@ export class GameScene extends Phaser.Scene {
     this.codPrompt = this.add
       .text(480, 424, '', { fontFamily: 'monospace', fontSize: '16px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#000a' })
       .setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setPadding(7, 4, 7, 4).setVisible(false);
+    this.pin(this.codPrompt, 'bc');
     this.codNotice = this.add
       .text(480, 120, '', { fontFamily: 'monospace', fontSize: '30px', color: '#ffcf4e', fontStyle: 'bold' })
       .setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setVisible(false);
+    this.pin(this.codNotice, 'tc');
     this.codStatus = this.add
       .text(228, 16, '', { fontFamily: 'monospace', fontSize: '13px', color: '#8affbf', fontStyle: 'bold' })
       .setScrollFactor(0).setDepth(DEPTH_HUD);
+    this.pin(this.codStatus, 'tl');
   }
 
   // ── A7 build bar + placement preview ────────────────────────────────────────
@@ -943,6 +1034,7 @@ export class GameScene extends Phaser.Scene {
       .setDepth(DEPTH_HUD + 1)
       .setPadding(8, 5, 8, 5)
       .setVisible(false);
+    this.pin(this.buildBar, 'bc');
     // world-space translucent previews (one for each kind); coloured by validity
     this.buildPreviewBox = this.add
       .rectangle(0, 0, BARRICADE_SIZE, BARRICADE_SIZE, 0x8a5a2a, 0.35)
@@ -1603,7 +1695,7 @@ export class GameScene extends Phaser.Scene {
 
   private banner(text: string, color: string): void {
     const t = this.add
-      .text(480, 190, text, { fontFamily: 'monospace', fontSize: '42px', color, fontStyle: 'bold' })
+      .text(this.lay.cx, place(this.lay, 'mc', 480, 190).y, text, { fontFamily: 'monospace', fontSize: '42px', color, fontStyle: 'bold' })
       .setOrigin(0.5)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD)
@@ -1779,8 +1871,10 @@ export class GameScene extends Phaser.Scene {
     for (const e of threats) {
       seen.add(e.id);
       const ang = Math.atan2(e.pos.y - lp.pos.y, e.pos.x - lp.pos.x);
-      const ax = 480 + Math.cos(ang) * 430;
-      const ay = 270 + Math.sin(ang) * 235;
+      // ring inset from the view edge (430×235 on the authored 960×540), inside the safe area
+      const L = this.lay;
+      const ax = L.cx + Math.cos(ang) * (L.w / 2 - 50 - Math.max(L.safe.left, L.safe.right));
+      const ay = L.cy + Math.sin(ang) * (L.h / 2 - 35 - Math.max(L.safe.top, L.safe.bottom) / 2);
       const color = e.boss ? 0xff8a3a : 0xff5a5a;
       let arrow = this.threatArrows.get(e.id);
       if (!arrow) {
@@ -2168,6 +2262,8 @@ export class GameScene extends Phaser.Scene {
         .setOrigin(0.5)
         .setScrollFactor(0)
         .setDepth(DEPTH_HUD);
+      this.pin(this.overlay, 'mc');
+      this.relayout();
       if (seeded) {
         // click-to-copy the seed string so players can share/challenge a run
         const copy = this.add
@@ -2176,6 +2272,8 @@ export class GameScene extends Phaser.Scene {
           .setScrollFactor(0)
           .setDepth(DEPTH_HUD)
           .setInteractive({ useHandCursor: true });
+        this.pin(copy, 'mc');
+        this.relayout();
         copy.on('pointerdown', () => {
           void navigator.clipboard?.writeText(this.seed!);
           copy.setText('✓ seed copied');
@@ -2192,7 +2290,7 @@ export class GameScene extends Phaser.Scene {
     const open = this.state.wave.phase === 'intermission' && !this.state.perkDraft && !this.state.gameOver;
     this.shopRoot.setVisible(open);
     if (!open) return;
-    const ptr = this.input.activePointer;
+    const ptr = this.toBase(this.input.activePointer.x, this.input.activePointer.y);
     for (const b of this.shopButtons) {
       const item = SHOP[b.item];
       const afford = this.state.cash >= item.cost;
@@ -2209,7 +2307,7 @@ export class GameScene extends Phaser.Scene {
     const open = !!draft && !this.state.gameOver;
     this.draftRoot.setVisible(open);
     if (!open || !draft) return;
-    const ptr = this.input.activePointer;
+    const ptr = this.toBase(this.input.activePointer.x, this.input.activePointer.y);
     const canBanish = this.state.cash >= BANISH_COST;
     // B6 rarity tint: common grey/green, rare blue, legendary gold (border + title + label)
     const RARITY = {
@@ -2266,7 +2364,8 @@ export class GameScene extends Phaser.Scene {
     if (!onScreen) {
       const lp = this.local();
       const ang = Math.atan2(ex.y - lp.pos.y, ex.x - lp.pos.x);
-      this.extractArrow.setPosition(480 + Math.cos(ang) * 150, 118 + Math.sin(ang) * 26).setRotation(ang + Math.PI / 2);
+      const at = place(this.lay, 'tc', 480 + Math.cos(ang) * 150, 118 + Math.sin(ang) * 26);
+      this.extractArrow.setPosition(at.x, at.y).setRotation(ang + Math.PI / 2);
     }
     this.extractLabel.setText(
       frac >= 1 ? 'ESCAPING…' : onScreen ? `HOLD THE EXIT  ${Math.floor(frac * 100)}%` : 'REACH THE EXIT — follow the arrow',
