@@ -37,3 +37,11 @@ npm run dev        # dev server with HMR
 Both players open the site → **HOST GAME** shows a 4-char code → the other picks
 **JOIN GAME** and enters it → **START**. Same network connects over STUN;
 cross-country falls back to the bundled TURN relays (works through CGNAT).
+
+## iOS (native app)
+
+See the **iOS app** section of the README. Short version:
+1. Run `npm run ios:device -- <coredevice-id>`. It does the web build, `cap sync`,
+   a signed Release build, then install and launch.
+2. App Store / TestFlight is not set up yet. That is a joint decision; see
+   `docs/specs/ios-mobile.md` → Out of scope.

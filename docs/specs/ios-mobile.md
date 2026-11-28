@@ -1,7 +1,7 @@
 # iOS Mobile Spec: native iPhone build
 
 **GitHub issue:** #22 · **Branch:** `feat/ios-mobile`
-**Status:** Draft (2026-11-28)
+**Status:** Done (2026-11-28). Shipped on `feat/ios-mobile`; see plan → Results.
 **Depends on:** A10 twin-stick touch controls (already on `main`)
 **Decision:** This lifts the design-spec §5 v1 non-goal "No mobile/touch
 support". A10 already started down that path, and on 2026-11-28 Patron decided
