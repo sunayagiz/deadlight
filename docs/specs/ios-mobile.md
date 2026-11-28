@@ -192,3 +192,21 @@ Patron asked for simpler mobile play with fewer buttons. Six always-on buttons
   cost/cap/range rules still apply.
 - Onboarding tips and the ZED label use touch wording on touch devices.
 - Keyboard/mouse play is unchanged. `src/sim/` is untouched.
+
+### 2026-11-28: new art, bigger flashlight, slower pace, right-thumb-only fire
+Patron asked for redrawn characters (Meshy or ChatGPT), a larger flashlight area,
+a slightly slower game and "no firing unless the right thumb is down".
+- **Fire rule (bug fix):** touch input used to read Phaser's `activePointer.isDown`,
+  so the LEFT thumb (or tapping DASH) also fired and aimed at that finger. Touch now
+  overrides it: `fire` is true only while the right thumb is held; with the right
+  thumb up the gun/flashlight turn smoothly toward the walk direction.
+- **Pace:** `GAME_SPEED = 0.85` scales the wall time fed into the fixed loop (and the
+  guest's prediction), so every sim step is still exactly `SIM_DT` — seeded runs stay
+  deterministic and balance is unchanged (everything is uniformly 15% slower).
+- **Flashlight:** range 340 → 430 px, half-angle 0.62 → 0.74 rad, ambient 70 → 100 px.
+  `SPAWN_SIGHT_DIST` was lowered (1.6 → 1.27) so the no-spawn-in-view distance
+  stays ≈ 546 px.
+- **Art:** every character is a Meshy model (gpt-image concept → rig → walk clip)
+  rendered top-down into a 16-frame walk cycle + a death-pose corpse; floor, wall,
+  doors, props, weapons and FX regenerated with gpt-image (Meshy nano-banana for the
+  few the OpenAI filter refused). Pipeline: `tools/art/README.md`.

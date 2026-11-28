@@ -1,0 +1,211 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Deadlight sprite renderer</title>
+<script type="importmap">
+{ "imports": {
+  "three": "/art-src/renderdeps/node_modules/three/build/three.module.js",
+  "three/addons/": "/art-src/renderdeps/node_modules/three/examples/jsm/"
+} }
+</script>
+<style>body{margin:0;background:#222}</style>
+</head>
+<body>
+<script type="module">
+/*
+ * Top-down sprite renderer (driven by tools/art/render_sprites.mjs).
+ * Loads a Meshy anims.glb, rotates the character so it faces +X (sprite "east"),
+ * renders it with an orthographic camera looking straight down, and returns frames
+ * as PNG data URLs on a transparent background.
+ */
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setClearColor(0x000000, 0);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.55;
+// mostly overhead light (the sprite rotates in-game, so the baked light must not have a strong side)
+const key = new THREE.DirectionalLight(0xfff2e0, 2.4);
+key.position.set(0.25, 10, -0.15);
+scene.add(key);
+const hemi = new THREE.HemisphereLight(0xdfe8ff, 0x1a1410, 0.9);
+scene.add(hemi);
+
+const loader = new GLTFLoader();
+let current = null;
+
+window.loadChar = async (url) => {
+  if (current) scene.remove(current.root);
+  const gltf = await loader.loadAsync(url);
+  const root = new THREE.Group();
+  const model = gltf.scene;
+  model.rotation.y = Math.PI / 2; // glTF forward (+Z) -> +X = sprite east
+  root.add(model);
+  scene.add(root);
+  model.traverse((o) => {
+    if (o.isMesh) {
+      o.frustumCulled = false;
+      const m = o.material;
+      if (m) {
+        m.side = THREE.FrontSide;
+        if (m.metalness !== undefined) m.metalness = Math.min(m.metalness, 0.6);
+      }
+    }
+  });
+  const mixer = new THREE.AnimationMixer(model);
+  const box = new THREE.Box3().setFromObject(model);
+  const size = box.getSize(new THREE.Vector3());
+  current = { root, model, mixer, clips: gltf.animations, height: size.y };
+  return { clips: gltf.animations.map((c) => ({ name: c.name, duration: c.duration })), height: size.y, size: size.toArray() };
+};
+
+const bonePos = (name) => {
+  const b = current.model.getObjectByName(name);
+  return b ? b.getWorldPosition(new THREE.Vector3()) : null;
+};
+const UP = new THREE.Vector3(0, 1, 0);
+
+/** Facing angle (radians, atan2(z, x) in the sprite plane) of the current pose. */
+function facingNow(mode) {
+  let f = null;
+  if (mode === 'quad') {
+    const h = bonePos('head') ?? bonePos('neck1');
+    const hp = bonePos('hips');
+    if (h && hp) f = h.sub(hp);
+  } else if (mode === 'hands') {
+    const l = bonePos('LeftHand');
+    const r = bonePos('RightHand');
+    const hp = bonePos('Hips');
+    if (l && r && hp) f = l.add(r).multiplyScalar(0.5).sub(hp);
+  } else {
+    const l = bonePos('LeftUpLeg');
+    const r = bonePos('RightUpLeg');
+    if (l && r) f = l.sub(r).cross(UP);
+  }
+  return f ? Math.atan2(f.z, f.x) : 0;
+}
+
+function poseVec(mode) {
+  const names = mode === 'quad'
+    ? ['frontFootL', 'frontFootR', 'rearFootL', 'rearFootR']
+    : ['LeftFoot', 'RightFoot', 'LeftToeBase', 'RightToeBase'];
+  const root = bonePos(mode === 'quad' ? 'hips' : 'Hips') ?? new THREE.Vector3();
+  const v = [];
+  for (const n of names) {
+    const p = bonePos(n);
+    if (p) v.push(p.x - root.x, p.y - root.y, p.z - root.z);
+  }
+  return v;
+}
+
+/**
+ * Analyse clip `ci`: the gait period (one full cycle, so 16 frames cover exactly one
+ * stride instead of a 4 s multi-stride clip) and the mean facing over that cycle.
+ */
+window.analyze = (ci, mode) => {
+  const { mixer, clips, model } = current;
+  model.rotation.y = Math.PI / 2;
+  mixer.stopAllAction();
+  const clip = clips[ci];
+  mixer.clipAction(clip).reset().play();
+  const fps = 60;
+  const n = Math.max(2, Math.floor(clip.duration * fps));
+  const vs = [];
+  const fa = [];
+  for (let i = 0; i < n; i++) {
+    mixer.setTime(i / fps);
+    model.updateMatrixWorld(true);
+    vs.push(poseVec(mode));
+    fa.push(facingNow(mode));
+  }
+  let period = clip.duration;
+  if (clip.duration > 1.0) {
+    const err = (lag) => {
+      let s = 0;
+      let c = 0;
+      for (let i = 0; i + lag < n; i++) {
+        const a = vs[i];
+        const b = vs[i + lag];
+        for (let k = 0; k < a.length; k++) s += (a[k] - b[k]) ** 2;
+        c++;
+      }
+      return c ? s / c : Infinity;
+    };
+    const lo = Math.round(0.35 * fps);
+    const hi = n - Math.round(0.25 * fps);
+    const errs = [];
+    for (let lag = lo; lag <= hi; lag++) errs.push([lag, err(lag)]);
+    if (errs.length) {
+      const min = Math.min(...errs.map((e) => e[1]));
+      window.__dbg = errs.filter((e, k) => k % 6 === 0).map((e) => `${(e[0] / fps).toFixed(2)}:${(e[1] / (min || 1)).toFixed(1)}`).join(' ');
+      // smallest lag that is a local minimum and nearly as good as the best → one stride
+      for (let k = 1; k < errs.length - 1; k++) {
+        const [lag, e] = errs[k];
+        if (e <= errs[k - 1][1] && e <= errs[k + 1][1] && e <= min * 1.6 + 1e-5) {
+          period = lag / fps;
+          break;
+        }
+      }
+    }
+  }
+  const m = Math.round(period * fps);
+  let sx = 0;
+  let sz = 0;
+  for (let i = 0; i < Math.min(m, fa.length); i++) (sx += Math.cos(fa[i])), (sz += Math.sin(fa[i]));
+  const mean = Math.atan2(sz, sx);
+  let spread = 0;
+  for (let i = 0; i < Math.min(m, fa.length); i++) spread = Math.max(spread, Math.abs(Math.atan2(Math.sin(fa[i] - mean), Math.cos(fa[i] - mean))));
+  return { duration: clip.duration, period, facing: mean, spread, dbg: window.__dbg };
+};
+
+/**
+ * Render `count` frames of clip `ci` over [0, span) seconds (span defaults to the clip),
+ * or one frame at fraction `at` of the clip (at=1 → final pose). `turn` re-aims the
+ * model so the clip's measured facing lands exactly on sprite east.
+ */
+window.renderClip = (ci, count, px, extent, at = null, scale = 1, span = null, turn = 0) => {
+  const { mixer, clips, model } = current;
+  model.rotation.y = Math.PI / 2 + turn;
+  renderer.setSize(px, px, false);
+  const cam = new THREE.OrthographicCamera(-extent / 2, extent / 2, extent / 2, -extent / 2, 0.1, 50);
+  cam.position.set(0, 20, 0);
+  cam.up.set(0, 0, -1);
+  cam.lookAt(0, 0, 0);
+  model.scale.setScalar(scale);
+  mixer.stopAllAction();
+  const clip = clips[ci];
+  const action = mixer.clipAction(clip);
+  action.reset().play();
+  const out = [];
+  const hands = [];
+  for (let i = 0; i < count; i++) {
+    const len = span ?? clip.duration;
+    const t = at !== null ? at * clip.duration : (i / count) * len;
+    mixer.setTime(Math.min(t, clip.duration - 1e-4));
+    model.updateMatrixWorld(true);
+    renderer.render(scene, cam);
+    out.push(renderer.domElement.toDataURL('image/png'));
+    const l = bonePos('LeftHand');
+    const r = bonePos('RightHand');
+    if (l && r) {
+      const h = l.add(r).multiplyScalar(0.5);
+      hands.push([h.x / extent, h.z / extent]); // fraction of the frame from its centre (x right, y down)
+    }
+  }
+  window.lastHands = hands.length ? [hands.reduce((a, h) => a + h[0], 0) / hands.length, hands.reduce((a, h) => a + h[1], 0) / hands.length] : null;
+  return out;
+};
+window.ready = true;
+</script>
+</body>
+</html>

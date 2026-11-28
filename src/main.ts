@@ -48,6 +48,9 @@ function launch(): Phaser.Game {
       mode: Phaser.Scale.EXPAND,
       autoCenter: Phaser.Scale.CENTER_BOTH,
     },
+    // Mipmaps for the power-of-two art (character sheets, floor/wall tiles): the Meshy
+    // renders are drawn ~2× smaller than their source, so this keeps them crisp, not shimmery.
+    render: { mipmapFilter: 'LINEAR_MIPMAP_LINEAR' },
     scene: [GameScene],
     pipeline: { [CinematicFX.KEY]: CinematicFX } as unknown as Phaser.Types.Core.PipelineConfig,
   });
