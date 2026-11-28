@@ -44,10 +44,15 @@ import { recordScore } from './scores';
 import { tipText, createTipQueue, enqueueTip, loadSeenTips, markTipSeen, tickTipQueue, type TipId, type TipQueueState } from './tips';
 import { affixTint, getSettings, powerupColor, scaledFlash, scaledShake, type Settings } from './settings';
 import { BED_BASE, bedVolume, lerpTo, tensionVolume } from './music';
+import { SoundEngine, type VoiceGroup, type WebAudioHost } from './audio';
+import { lowHpMuffle } from './audiomix';
+import { Soundscape, footfall } from './soundscape';
+import { KillChain, chainLabel, chainTier, runAwards, soloSummary } from './moments';
 import { applyLoadout } from './loadouts';
 import { addCurrency, runReward } from './profile';
 import { lerp } from '../sim/vec';
 import { segmentClear } from '../sim/vision';
+import { propAt, propRect, propSize } from '../sim/props';
 import { loadedRounds, magSize, updateAim } from '../sim/weapons';
 import { updateDash, updateMovement } from '../sim/movement';
 import { WEAPONS } from '../sim/weapons';
@@ -72,7 +77,7 @@ import { uiClaims, inRect, sizedRect, type Rect } from './uihit';
 import { BASE_H, BASE_W, anchorOffset, cssInsetsToGame, makeLayout, place, readSafeInsetsCss, type Anchor, type Layout } from './layout';
 import { FixedLoop } from './loop';
 import { onAppHidden } from '../platform/lifecycle';
-import { haptic, setHapticsEnabled } from '../platform/haptics';
+import { haptic, setHapticsEnabled, type HapticKind } from '../platform/haptics';
 import { emptyInput } from '../sim/state';
 import { clearEdges, mergeEdges } from '../sim/inputEdges';
 import { LightRig } from './lightrig';
@@ -197,6 +202,8 @@ const ASSETS = [
   'prop_genunit', 'prop_firebarrel',
   'decal_bloodtrail', 'decal_papers', 'decal_glass', 'decal_puddle', 'decal_oil', 'decal_debris',
   'decal_bones', 'decal_cables', 'decal_grate', 'decal_hazard',
+  // #33: breakable props + lasting blood / scorch
+  'prop_xbarrel', 'prop_wcrate', 'prop_wcrate_broken', 'decal_splat', 'decal_scorch',
 ] as const;
 
 const SOUNDS = [
@@ -214,6 +221,16 @@ const SOUNDS = [
   // `music_tension` is loaded here but driven as a persistent looping LAYER (see
   // loadAudioDeferred / updateDynamicMusic), not fired via sfx().
   'sting_boss', 'music_tension',
+  // #33 feel pack (tools/art/pack_sfx.py FX): footsteps per floor, zombie voices, world
+  'step_con_1', 'step_con_2', 'step_con_3', 'step_con_4', 'step_wood_1', 'step_wood_2', 'step_wood_3',
+  'step_tile_1', 'step_tile_2', 'step_tile_3', 'step_metal_1', 'step_metal_2', 'step_metal_3',
+  'step_water_1', 'step_water_2', 'step_water_3', 'step_grav_1', 'step_grav_2', 'step_grav_3', 'thud_1', 'thud_2',
+  'zv_moan_1', 'zv_moan_2', 'zv_moan_3', 'zv_moan_4', 'zv_moan_5', 'zv_snarl_1', 'zv_snarl_2', 'zv_snarl_3',
+  'zv_brute_1', 'zv_brute_2', 'zv_brute_3', 'zv_shriek_1', 'zv_shriek_2', 'zv_gurgle_1', 'zv_gurgle_2', 'zv_gurgle_3',
+  'zv_spit_1', 'zv_hiss_1', 'zv_hiss_2', 'zv_armor_1', 'zv_armor_2', 'zv_attack_1', 'zv_attack_2', 'zv_attack_3',
+  'zv_death_1', 'zv_death_2', 'zv_death_3', 'zv_death_4',
+  'crate_hit_1', 'crate_hit_2', 'crate_break_1', 'crate_break_2', 'barrel_hit_1', 'barrel_hit_2', 'debris',
+  'glass_1', 'glass_2', 'steam_1', 'steam_2', 'splat_1', 'splat_2', 'slam', 'mk_sting', 'drips', 'gen_hum',
 ] as const;
 
 type SoundKey = (typeof SOUNDS)[number];
@@ -233,6 +250,12 @@ const GUN_VOICE: Record<string, { keys: SoundKey[]; vol: number; rate?: number }
   rpg: { keys: ['rpg_boom'], vol: 0.55 },
   raygun: { keys: ['ray'], vol: 0.42 },
   wunderwaffe: { keys: ['wunder'], vol: 0.55 },
+};
+
+/** #33: how each gun kicks in the hand (Taptic). The gate in haptics.ts keeps full-auto from mushing. */
+const FIRE_HAPTIC: Partial<Record<WeaponId, HapticKind>> = {
+  pistol: 'light', smg: 'tick', shotgun: 'heavy', dragonsbreath: 'heavy', machinegun: 'light',
+  minigun: 'tick', deathmachine: 'tick', rpg: 'heavy', raygun: 'medium', wunderwaffe: 'heavy',
 };
 
 /** Reload voice per weapon: [start, finish]; tube-fed guns add a shell per round + a pump. */
@@ -367,6 +390,34 @@ export class GameScene extends Phaser.Scene {
   private prevDogRound = false; // rising-edge detect for the hellhound-round stinger
   private stingerCd = 0; // shared cooldown so mood stingers can't spam
   private growlCd = 2;
+  private eng: SoundEngine | null = null; // #33 spatial voice engine (null without WebAudio)
+  private scape: Soundscape | null = null;
+  private tallWalls: { x: number; y: number; w: number; h: number }[] = []; // rock walls (not clutter) for sound occlusion
+  private audioSolids: { x: number; y: number; w: number; h: number }[] = [];
+  private earPos = { x: 0, y: 0 };
+  private attackingIds = new Set<number>();
+  private barkCd = 0;
+  private remoteFireCd = new Map<number, number>();
+  private propSprites: Phaser.GameObjects.Image[] = []; // #33 breakable crates / barrels (index = state.props)
+  private propShadows: Phaser.GameObjects.Image[] = [];
+  private propPrevHp: number[] = [];
+  private propHitT = new Map<number, number>(); // prop index → shake seconds left
+  private smokePool: Phaser.GameObjects.Image[] = [];
+  private stagger = new Map<number, { x: number; y: number; r: number }>(); // #33 hit stagger (render offset)
+  private dmgArrows: { a: number; life: number }[] = []; // #33 damage-direction markers
+  private dmgArrowG!: Phaser.GameObjects.Graphics;
+  private motesG!: Phaser.GameObjects.Graphics;
+  private ripples: Phaser.GameObjects.Arc[] = [];
+  private rippleCd = 0;
+  private genSpots: { x: number; y: number; cd: number }[] = [];
+  private chain = new KillChain(); // #33 multi-kill callouts
+  private awardH = 0;
+  private prevKills = 0;
+  private chainText?: Phaser.GameObjects.Text;
+  private chainTierShown = 0;
+  private chainHideAt = 0;
+  private bossFocus: { id: number; t: number } | null = null; // #33 boss intro camera
+  private bossCard?: Phaser.GameObjects.Container;
   private ambientCd = 8;
   private minimapG!: Phaser.GameObjects.Graphics; // static part: walls/doors/fog
   private minimapDot!: Phaser.GameObjects.Graphics; // per-frame player dot
@@ -560,21 +611,29 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** One-shot sound. `jitter` (± fraction) varies the pitch every play so repeats never sound looped. */
-  private sfx(key: SoundKey, volume = 0.5, rate = 1, jitter = 0.04): void {
+  private sfx(key: SoundKey, volume = 0.5, rate = 1, jitter = 0.04, at?: { x: number; y: number }, group: VoiceGroup = 'world', reverb = 1): void {
+    // #33: positioned through the spatial engine (pan / distance / walls / room reverb)
+    if (this.eng) {
+      this.eng.play(key, { vol: volume, rate, jitter, at, group, reverb });
+      return;
+    }
     if (!this.cache.audio.exists(key)) return; // skip until loaded
-    this.sound.play(key, { volume, rate: rate * (1 - jitter + Math.random() * 2 * jitter) });
+    let v = volume;
+    if (at) v *= Math.max(0, 1 - Math.hypot(at.x - this.earPos.x, at.y - this.earPos.y) / 1150);
+    if (v > 0.01) this.sound.play(key, { volume: v, rate: rate * (1 - jitter + Math.random() * 2 * jitter) });
   }
 
   private lastGunKey = '';
   /** One shot of a weapon's voice: a random recording (not the last one) with pitch/level jitter. */
-  private playGun(weapon: string): void {
+  private playGun(weapon: string, at?: { x: number; y: number }): void {
     const v = GUN_VOICE[weapon];
-    if (!v) return this.sfx('shot', 0.42);
+    if (!v) return this.sfx('shot', 0.42, 1, 0.04, at, 'gun');
     let k = v.keys[Math.floor(Math.random() * v.keys.length)];
     if (k === this.lastGunKey && v.keys.length > 1) k = v.keys[(v.keys.indexOf(k) + 1) % v.keys.length];
     this.lastGunKey = k;
-    this.sfx(k, v.vol * (0.9 + Math.random() * 0.15), v.rate ?? 1, 0.05);
-    if (weapon === 'rpg') this.sfx('rpglaunch', 0.3); // the rocket motor whoosh on top of the blast
+    // your own gun rings around the room you're in (a sewer shot echoes down the tunnel)
+    this.sfx(k, v.vol * (0.9 + Math.random() * 0.15), v.rate ?? 1, 0.05, at, 'gun', 1.35);
+    if (weapon === 'rpg') this.sfx('rpglaunch', 0.3, 1, 0.04, at, 'gun'); // the rocket motor whoosh on top of the blast
   }
 
   create(): void {
@@ -613,6 +672,7 @@ export class GameScene extends Phaser.Scene {
       map.interactables,
       mode,
       map.generatorPoint,
+      map.props,
     );
     if (session.role === 'guest') this.state.players.forEach((p, i) => (p.alive = i === this.localIndex));
 
@@ -758,6 +818,17 @@ export class GameScene extends Phaser.Scene {
         .setDepth(DEPTH_FLOOR + 0.3);
       this.add.image(cx, cy, key).setRotation(fit.rot).setDisplaySize(fit.w, fit.h).setDepth(DEPTH_FLOOR + 0.4);
     }
+    // #33: breakable crates + red barrels (sim props; the sprite follows their hp)
+    this.state.props.forEach((pr, i) => {
+      const sz = propSize(pr.kind);
+      this.propShadows[i] = this.add.image(pr.x + 5, pr.y + 7, 'light_glow').setTint(0x000000).setAlpha(0.7).setDisplaySize(sz * 1.7, sz * 1.7).setDepth(DEPTH_FLOOR + 0.3);
+      this.propSprites[i] = this.add
+        .image(pr.x, pr.y, pr.kind === 'crate' ? 'prop_wcrate' : 'prop_xbarrel')
+        .setRotation(pr.kind === 'crate' ? ((i * 1.7) % 0.5) - 0.25 : i * 2.3)
+        .setDisplaySize(sz * 1.12, sz * 1.12)
+        .setDepth(DEPTH_FLOOR + 0.45);
+      this.propPrevHp[i] = pr.hp;
+    });
     this.doorSprites = this.state.doors.map((d) => {
       const img = this.add.image(d.x + d.w / 2, d.y + d.h / 2, 'door_closed');
       this.sizeDoor(img, d);
@@ -781,6 +852,9 @@ export class GameScene extends Phaser.Scene {
     this.darkRT = this.makeDarkRT(this.scale.width, this.scale.height); // re-made at its real size in relayout
     this.tracerG = this.add.graphics().setDepth(DEPTH_DARK + 0.3).setBlendMode(Phaser.BlendModes.ADD);
     this.reloadG = this.add.graphics().setDepth(DEPTH_DARK + 0.4);
+    this.motesG = this.add.graphics().setDepth(DEPTH_DARK + 0.25).setBlendMode(Phaser.BlendModes.ADD); // #33 dust in the beam
+    this.dmgArrowG = this.add.graphics().setScrollFactor(0).setDepth(DEPTH_HUD - 1); // #33 where the hit came from
+    this.genSpots = map.clutter.filter((c) => c.kind === 'generator').map((c) => ({ x: c.x + c.w / 2, y: c.y + 6, cd: 1 + Math.random() * 2 }));
     this.glowImg = this.make.image({ key: 'light_glow', add: false });
     this.lightRig = new LightRig(this, this.darkRT, DEPTH_DARK + 0.2, (o) => this.worldCamScreen.add(o));
 
@@ -984,6 +1058,18 @@ export class GameScene extends Phaser.Scene {
 
     // All sound (SFX + music) loads in the background now that the scene is up.
     this.loadAudioDeferred();
+    // #33: our own spatial voice engine on Phaser's AudioContext (WebAudio only)
+    const host = this.sound as unknown as Partial<WebAudioHost>;
+    if (host.context && host.masterVolumeNode && host.destination) {
+      this.eng = SoundEngine.for(host as WebAudioHost, (k) => {
+        const b = this.cache.audio.get(k);
+        return typeof AudioBuffer !== 'undefined' && b instanceof AudioBuffer ? b : null;
+      });
+      this.scape = new Soundscape(this.eng);
+      const clutter = new Set(map.clutter.map((c) => `${c.x},${c.y},${c.w},${c.h}`));
+      this.tallWalls = map.walls.filter((w) => !clutter.has(`${w.x},${w.y},${w.w},${w.h}`));
+      this.eng.setOcclusion((x, y) => !segmentClear(this.earPos, { x, y }, this.audioSolids));
+    }
     // Robust autoplay unlock: the first click/key resumes a suspended AudioContext
     // (some browsers hold it suspended even after the lobby gesture).
     const unlock = (): void => {
@@ -1014,6 +1100,9 @@ export class GameScene extends Phaser.Scene {
       }
       this.scale.off(Phaser.Scale.Events.RESIZE, this.relayout, this);
       offHidden();
+      this.scape?.stopLoops();
+      this.eng?.stopAll();
+      this.eng?.setMuffle(0);
     };
     const offHidden = onAppHidden(() => this.onAppHidden());
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, cleanup);
@@ -1253,10 +1342,12 @@ export class GameScene extends Phaser.Scene {
     if (on === this.paused) return;
     this.paused = on;
     this.pauseUi?.show(on);
+    if (on) this.scape?.ambience(0, this.earPos.x, this.earPos.y, this.state.powerOn, true); // room tone hushes
     this.touch.reset();
     if (this.role === 'solo') {
       if (on) this.sound.pauseAll();
       else this.sound.resumeAll();
+      if (on) this.eng?.stopAll();
     }
   }
 
@@ -2202,7 +2293,8 @@ export class GameScene extends Phaser.Scene {
       this.recoil = 5 * kick; // sprite shoved back along aim, decays fast in renderState
       this.lightPulses.push({ x: fx, y: fy, life: 0.09, max: 0.09, size: 110 + 60 * dmgFeel, tint: mtint });
       this.playGun(now.weapon);
-      haptic(kick >= 2 ? 'medium' : 'tick'); // heavy guns thump, the rest tick (rate-limited)
+      this.muzzleSmoke(fx, fy, now.aimAngle, kick);
+      haptic(FIRE_HAPTIC[now.weapon] ?? (kick >= 2 ? 'medium' : 'tick')); // each gun has its own kick in the hand
     }
     this.reloadAudio(input.fire, dt);
     // headshots (host log → every client): cue each new one once
@@ -2213,6 +2305,7 @@ export class GameScene extends Phaser.Scene {
         this.onCrit(c);
       }
     }
+    this.updateAudio(dt);
     this.gameFeelEvents(dt);
     this.updateTips(dt);
     this.renderState(this.role === 'guest' ? 1 : alpha, dt);
@@ -2295,7 +2388,9 @@ export class GameScene extends Phaser.Scene {
     const intensity = Math.max(0, Math.min(1, this.state.intensity ?? 0));
     let tensionTarget = tensionVolume(intensity);
     if (this.heartbeat) tensionTarget *= 0.6; // duck under the heartbeat when near death
-    const bedTarget = bedVolume(intensity);
+    const duck = 1 - 0.5 * (this.eng?.muffle ?? 0); // #33: blasts / near-death pull the music back
+    tensionTarget *= duck;
+    const bedTarget = bedVolume(intensity) * duck;
     // Frame-rate-independent ease toward the targets (~0.7 s settle — musical, no pops).
     this.tensionVol = lerpTo(this.tensionVol, tensionTarget, dt, 0.7);
     this.bedVol = lerpTo(this.bedVol, bedTarget, dt, 0.7);
@@ -2303,6 +2398,27 @@ export class GameScene extends Phaser.Scene {
     if (tension && tension.isPlaying && tension.setVolume) tension.setVolume(this.tensionVol);
     const bed = this.sound.get('music') as (Phaser.Sound.BaseSound & { setVolume?: (v: number) => void }) | null;
     if (bed && bed.isPlaying && bed.setVolume) bed.setVolume(this.bedVol);
+  }
+
+  /**
+   * #33 — per-frame audio: the listener rides the local player, walls/closed doors
+   * occlude, the room picks the reverb, low HP (or being downed) muffles the mix,
+   * and the building's room tone + distant noises tick along.
+   */
+  private updateAudio(dt: number): void {
+    const lp = this.local();
+    const src = this.role === 'guest' && this.predicted ? this.predicted : lp;
+    this.earPos.x = src.pos.x;
+    this.earPos.y = src.pos.y;
+    if (!this.eng) return;
+    this.audioSolids = this.tallWalls.slice();
+    for (const d of this.state.doors) if (!d.open) this.audioSolids.push(d);
+    this.eng.setListener(src.pos.x, src.pos.y);
+    this.eng.setMuffle(lp.downed ? 0.7 : isUp(lp) && !this.state.gameOver ? lowHpMuffle(lp.hp, effectiveMaxHp(this.state)) : 0);
+    this.eng.update(dt);
+    this.barkCd = Math.max(0, this.barkCd - dt);
+    const cap = this.scape?.ambience(dt, src.pos.x, src.pos.y, this.state.powerOn, false);
+    if (cap) this.caption(cap);
   }
 
   /** Sound + feedback triggers derived from sim-state transitions (local player). */
@@ -2320,6 +2436,16 @@ export class GameScene extends Phaser.Scene {
         this.hurtFx = Math.max(this.hurtFx, 0.6);
         this.hurtPopCd = 0.34;
       }
+      // #33: mark where it came from (the nearest enemy that could have done it)
+      if (lost > 0.5) {
+        let src: { x: number; y: number } | undefined;
+        let sd = 700 * 700;
+        for (const e of this.state.enemies) {
+          const k = (e.pos.x - p.pos.x) ** 2 + (e.pos.y - p.pos.y) ** 2;
+          if (k < sd) (sd = k), (src = e.pos);
+        }
+        if (src) this.addDmgArrow(Math.atan2(src.y - p.pos.y, src.x - p.pos.x));
+      }
       if (lost > 2) {
         this.shakeCam(110, 0.005);
         this.sfx('hurt', 0.55);
@@ -2334,6 +2460,19 @@ export class GameScene extends Phaser.Scene {
     this.hurtShown += (this.hurtFx - this.hurtShown) * smoothK(dt, this.hurtFx > this.hurtShown ? 0.07 : 0.2);
     // Red edge vignette, scaled by the flash setting (0 = none — photosensitivity).
     this.hurtOverlay.setAlpha(scaledFlash(this.hurtShown * 0.6, this.settings));
+
+    // #33: multi-kill chains (the sim credits each kill to its shooter)
+    const kills = p.stats?.kills ?? 0;
+    if (kills > this.prevKills) {
+      const n = this.chain.add(kills - this.prevKills, this.state.time);
+      if (n >= 2) this.showChain(n);
+    }
+    this.prevKills = kills;
+    if (this.chainText && this.time.now > this.chainHideAt && this.chainText.alpha > 0) {
+      this.chainText.setAlpha(Math.max(0, this.chainText.alpha - dt * 3));
+      if (this.chainText.alpha <= 0) this.chainTierShown = 0;
+    }
+    this.drawDmgArrows(dt);
 
     // A9: Zed-Time — cool-blue slow-mo vignette + a one-shot pop on activation.
     const zedActive = this.state.zedTime > 0;
@@ -2385,6 +2524,7 @@ export class GameScene extends Phaser.Scene {
     if (bossCount > this.prevBossCount) {
       const b = this.state.enemies.find((e) => e.boss);
       this.caption(b ? `[${ZOMBIES[b.type].name.toUpperCase()} INCOMING]` : '[boss incoming]');
+      if (b) this.bossIntro(b.id, ZOMBIES[b.type].name);
       this.stinger('sting_boss', 0.6); // dread hit under the boss bar reveal
       haptic('warn');
     }
@@ -2402,16 +2542,29 @@ export class GameScene extends Phaser.Scene {
     // doors opening → creak + minimap update
     const open = this.state.doors.filter((d) => d.open).length;
     if (open > this.prevOpenDoors) {
-      this.sfx('door', 0.6);
-      this.sfx('creak', 0.5, 0.9 + Math.random() * 0.3);
+      // the door that just swung (nearest open one to you) — heard where it is
+      let dp: { x: number; y: number } | undefined;
+      let dd = Infinity;
+      for (const d of this.state.doors) {
+        if (!d.open) continue;
+        const c = { x: d.x + d.w / 2, y: d.y + d.h / 2 };
+        const k = (c.x - p.pos.x) ** 2 + (c.y - p.pos.y) ** 2;
+        if (k < dd) (dd = k), (dp = c);
+      }
+      this.sfx('door', 0.6, 1, 0.04, dp);
+      this.sfx('creak', 0.5, 0.9 + Math.random() * 0.3, 0.04, dp);
       this.caption('[door opens]');
       this.minimapDirty = true;
     }
     this.prevOpenDoors = open;
 
-    // zombie growls from whatever's near the player — volume falls off with distance
+    // the horde's voices: each type its own, positioned (soundscape); old mono growl as fallback
+    if (this.scape) {
+      const cap = this.scape.vocalize(dt, this.state.time, this.state.enemies, p.pos.x, p.pos.y);
+      if (cap) this.caption(cap);
+    }
     this.growlCd -= dt;
-    if (this.growlCd <= 0 && this.state.enemies.length > 0) {
+    if (!this.scape && this.growlCd <= 0 && this.state.enemies.length > 0) {
       const near = this.state.enemies.reduce((a, b) =>
         (a.pos.x - p.pos.x) ** 2 + (a.pos.y - p.pos.y) ** 2 <= (b.pos.x - p.pos.x) ** 2 + (b.pos.y - p.pos.y) ** 2 ? a : b,
       );
@@ -2429,9 +2582,12 @@ export class GameScene extends Phaser.Scene {
     this.ambientCd -= dt;
     if (this.ambientCd <= 0 && !this.state.gameOver) {
       const pick = Math.random();
-      if (pick < 0.4) { this.sfx('creak', 0.4, 0.8 + Math.random() * 0.4); this.caption('[creak]'); }
-      else if (pick < 0.72) { this.sfx('knock', 0.5, 0.9 + Math.random() * 0.2); this.caption('[door knock]'); }
-      else { this.sfx('baby', 0.32, 0.92 + Math.random() * 0.16); this.caption('[baby crying]'); }
+      // somewhere else in the building: off to one side, often behind a wall
+      const a = Math.random() * Math.PI * 2;
+      const far = { x: p.pos.x + Math.cos(a) * (420 + Math.random() * 380), y: p.pos.y + Math.sin(a) * (420 + Math.random() * 380) };
+      if (pick < 0.4) { this.sfx('creak', 0.55, 0.8 + Math.random() * 0.4, 0.04, far, 'world', 1.6); this.caption('[creak]'); }
+      else if (pick < 0.72) { this.sfx('knock', 0.65, 0.9 + Math.random() * 0.2, 0.04, far, 'world', 1.6); this.caption('[door knock]'); }
+      else { this.sfx('baby', 0.42, 0.92 + Math.random() * 0.16, 0.04, far, 'world', 1.8); this.caption('[baby crying]'); }
       this.ambientCd = 11 + Math.random() * 17;
     }
 
@@ -2463,7 +2619,27 @@ export class GameScene extends Phaser.Scene {
           this.tweens.add({ targets: img, scale: base * 1.18, duration: 34, yoyo: true, ease: 'Quad.easeOut' });
         }
         hitKick = Math.max(hitKick, Math.min(0.0022, 0.0011 * dmgFeel));
-        const dir = Math.atan2(e.vel.y, e.vel.x) + Math.PI; // roughly away from the shot
+        // the shot came from the nearest standing survivor: blood + stagger go AWAY from them
+        let shooter: PlayerState | undefined;
+        let sd = Infinity;
+        for (const q of this.state.players) {
+          if (!isUp(q)) continue;
+          const k = (q.pos.x - e.pos.x) ** 2 + (q.pos.y - e.pos.y) ** 2;
+          if (k < sd) (sd = k), (shooter = q);
+        }
+        const dir = shooter ? Math.atan2(e.pos.y - shooter.pos.y, e.pos.x - shooter.pos.x) : Math.atan2(e.vel.y, e.vel.x) + Math.PI;
+        // #33 stagger: the body rocks back along the shot (heavier bodies, bosses budge less)
+        {
+          const push = Math.min(16, (5 + 6 * dmgFeel) * (13 / ZOMBIES[e.type].radius)) * (e.boss ? 0.25 : e.type === 'armored' ? 0.4 : 1);
+          const st = this.stagger.get(e.id) ?? { x: 0, y: 0, r: 0 };
+          st.x += Math.cos(dir) * push;
+          st.y += Math.sin(dir) * push;
+          const m = Math.hypot(st.x, st.y);
+          if (m > 18) (st.x *= 18 / m), (st.y *= 18 / m);
+          st.r = (Math.random() < 0.5 ? -1 : 1) * 0.2 * Math.min(1, push / 10);
+          this.stagger.set(e.id, st);
+        }
+        if (this.local().weapon && WEAPONS[this.local().weapon].kind === 'melee' && shooter === this.local()) haptic('medium');
         if (e.type === 'armored') {
           // metallic sparks — a clear "guns barely work, melee it" cue
           for (let i = 0; i < 5; i++) {
@@ -2475,13 +2651,16 @@ export class GameScene extends Phaser.Scene {
           continue;
         }
         if (!squelched) {
-          this.sfx('squelch', 0.5, 0.9 + Math.random() * 0.3);
+          this.sfx('squelch', 0.5, 0.9 + Math.random() * 0.3, 0.04, e.pos, 'impact');
           squelched = true;
         }
         const drops = Math.min(11, Math.round(6 * dmgFeel)); // bigger guns → bigger spray (capped for perf)
+        // #33: a lasting splatter on the floor behind it, and on the wall if one is close behind
+        if (Math.random() < 0.55) this.bloodSplat(e.pos.x + Math.cos(dir) * 16, e.pos.y + Math.sin(dir) * 16, dir, 34 + 22 * dmgFeel);
+        if (Math.random() < 0.5) this.wallSplat(e.pos.x, e.pos.y, dir, dmgFeel);
         for (let i = 0; i < drops; i++) {
-          const a = dir + (Math.random() - 0.5) * 2.4;
-          const dist = (20 + Math.random() * 44) * (0.85 + 0.35 * dmgFeel);
+          const a = dir + (Math.random() - 0.5) * 1.1; // a cone out the far side, not a ring
+          const dist = (24 + Math.random() * 52) * (0.85 + 0.35 * dmgFeel);
           const drop = this.getCircle(e.pos.x, e.pos.y, 1.6 + Math.random() * 2.4, 0x8a1414, 0.92, 1);
           this.tweens.add({
             targets: drop,
@@ -2506,6 +2685,350 @@ export class GameScene extends Phaser.Scene {
     const s = this.add.circle(x, y, r, 0x5a0e10, 0.7).setDepth(DEPTH_BLOOD);
     this.bloodDecals.push(s as unknown as Phaser.GameObjects.Image);
     if (this.bloodDecals.length > 160) this.bloodDecals.shift()!.destroy();
+  }
+
+  /** #33: a "you were hit from there" marker around the player (merges with one already pointing that way). */
+  private addDmgArrow(a: number): void {
+    for (const d of this.dmgArrows) {
+      let diff = Math.abs(d.a - a) % (Math.PI * 2);
+      if (diff > Math.PI) diff = Math.PI * 2 - diff;
+      if (diff < 0.45) {
+        d.a = a;
+        d.life = 1;
+        return;
+      }
+    }
+    if (this.dmgArrows.length >= 4) this.dmgArrows.shift();
+    this.dmgArrows.push({ a, life: 1 });
+  }
+
+  private drawDmgArrows(dt: number): void {
+    const g = this.dmgArrowG;
+    g.clear();
+    if (!this.dmgArrows.length) return;
+    const cam = this.cameras.main;
+    const lp = this.role === 'guest' && this.predicted ? this.predicted : this.local();
+    const sx = ((lp.pos.x - cam.worldView.x) * cam.zoom) / RES;
+    const sy = ((lp.pos.y - cam.worldView.y) * cam.zoom) / RES;
+    const R = 62;
+    for (const d of this.dmgArrows) {
+      d.life -= dt / 1.1;
+      if (d.life <= 0) continue;
+      const al = Math.min(1, d.life * 1.6) * 0.85;
+      g.lineStyle(5, 0xff3b30, al);
+      g.beginPath();
+      g.arc(sx, sy, R, d.a - 0.38, d.a + 0.38, false);
+      g.strokePath();
+      // a chevron pointing out toward the attacker
+      const tx = sx + Math.cos(d.a) * (R + 14);
+      const ty = sy + Math.sin(d.a) * (R + 14);
+      const bx = sx + Math.cos(d.a) * (R + 4);
+      const by = sy + Math.sin(d.a) * (R + 4);
+      const px = -Math.sin(d.a) * 8;
+      const py = Math.cos(d.a) * 8;
+      g.fillStyle(0xff3b30, al);
+      g.fillTriangle(tx, ty, bx + px, by + py, bx - px, by - py);
+    }
+    this.dmgArrows = this.dmgArrows.filter((d) => d.life > 0);
+  }
+
+  /** #33: the spent mag drops out of the gun and stays on the floor a while. */
+  private dropMag(x: number, y: number, aim: number): void {
+    const side = aim - Math.PI / 2 + (Math.random() - 0.5) * 0.5;
+    const m = this.add.rectangle(x + Math.cos(aim) * 8, y + Math.sin(aim) * 8, 9, 4, 0x2b2d30).setStrokeStyle(1, 0x5a5d62, 0.9).setRotation(aim).setDepth(DEPTH_FLOOR + 0.8);
+    this.tweens.add({ targets: m, x: m.x + Math.cos(side) * 16, y: m.y + Math.sin(side) * 16, rotation: aim + 2 + Math.random() * 2, duration: 240, ease: 'Quad.easeOut' });
+    this.tweens.add({ targets: m, alpha: 0, delay: 4000, duration: 1200, onComplete: () => m.destroy() });
+  }
+
+  /** #33: a callout for a chain of quick kills — one label that upgrades in place. */
+  private showChain(n: number): void {
+    const label = chainLabel(n);
+    if (!label) return;
+    if (!this.chainText) {
+      this.chainText = this.add
+        .text(480, 352, '', { fontFamily: DISPLAY, fontSize: '30px', color: '#ffcf7a', fontStyle: 'bold', stroke: '#000000', strokeThickness: 5 })
+        .setLetterSpacing(6)
+        .setOrigin(0.5)
+        .setScrollFactor(0)
+        .setDepth(DEPTH_HUD)
+        .setAlpha(0);
+      this.pin(this.chainText, 'mc');
+      this.relayout();
+    }
+    const tier = chainTier(n);
+    const t = this.chainText;
+    t.setText(n >= 5 ? `${label}  ×${n}` : label).setAlpha(1).setColor(tier >= 5 ? '#ff6a4a' : tier >= 3 ? '#ffb347' : '#ffe6a8');
+    this.chainHideAt = this.time.now + 1100;
+    if (tier > this.chainTierShown) {
+      this.chainTierShown = tier;
+      this.tweens.killTweensOf(t);
+      t.setScale(1.35);
+      this.tweens.add({ targets: t, scale: 1, duration: 160, ease: 'Back.easeOut' });
+      this.sfx('mk_sting', 0.32 + 0.04 * tier, 0.85 + 0.09 * tier, 0.01, undefined, 'ui', 0.6);
+      if (tier >= 3) haptic('success');
+      this.caption(`[${label.toLowerCase()}]`);
+    }
+  }
+
+  /** #33: a boss arrives — the camera swings to it, a name card slides in (solo: time slows). */
+  private bossIntro(id: number, name: string): void {
+    this.bossFocus = { id, t: 1.6 };
+    if (this.role === 'solo' && this.slowmoT <= 0) this.slowmoT = SLOWMO_LEN * 0.8;
+    this.bossCard?.destroy();
+    const title = this.add.text(0, 0, `THE ${name.toUpperCase()}`, { fontFamily: DISPLAY, fontSize: '46px', color: '#ff4a3a', fontStyle: 'bold', stroke: '#000000', strokeThickness: 6 }).setOrigin(0.5).setLetterSpacing(10);
+    const sub = this.add.text(0, 38, `BOSS  ·  WAVE ${this.state.wave.index}`, { fontFamily: DISPLAY, fontSize: '15px', color: '#e6c9a8', fontStyle: 'bold' }).setOrigin(0.5).setLetterSpacing(6);
+    const bar = this.add.rectangle(0, 24, Math.max(220, title.width * 0.9), 2, 0xff4a3a, 0.9).setScale(0, 1);
+    const c = this.add.container(480, 120, [bar, title, sub]).setScrollFactor(0).setDepth(DEPTH_HUD).setAlpha(0);
+    this.pin(c, 'tc');
+    this.relayout();
+    this.bossCard = c;
+    title.setScale(1.25);
+    this.tweens.add({ targets: c, alpha: 1, duration: 260 });
+    this.tweens.add({ targets: title, scale: 1, duration: 420, ease: 'Cubic.easeOut' });
+    this.tweens.add({ targets: bar, scaleX: 1, duration: 600, delay: 150, ease: 'Cubic.easeOut' });
+    this.tweens.add({ targets: c, alpha: 0, delay: 2300, duration: 500, onComplete: () => c.destroy() });
+  }
+
+  /**
+   * #33 living building: dust drifting in your flashlight beam, rings on the sewer
+   * water, steam venting off the generators. All cheap, all only near you.
+   */
+  private ambientFx(dt: number, lx: number, ly: number, me: PlayerState, coneLen: number, view: { x: number; y: number; w: number; h: number }): void {
+    const t = this.state.time;
+    // dust motes: a fixed, world-anchored field (they hang in the air as you sweep the beam)
+    const g = this.motesG;
+    g.clear();
+    if (isUp(me)) {
+      const cell = 64;
+      const reach = coneLen * 0.9;
+      const near = this.audioSolids.filter((r) => r.x < lx + reach && r.x + r.w > lx - reach && r.y < ly + reach && r.y + r.h > ly - reach);
+      const half = FLASHLIGHT_HALF_ANGLE * 1.05;
+      const c0x = Math.floor((lx - reach) / cell);
+      const c1x = Math.floor((lx + reach) / cell);
+      const c0y = Math.floor((ly - reach) / cell);
+      const c1y = Math.floor((ly + reach) / cell);
+      for (let cy = c0y; cy <= c1y; cy++)
+        for (let cx = c0x; cx <= c1x; cx++) {
+          const h = Math.sin(cx * 127.1 + cy * 311.7) * 43758.5453;
+          const r1 = h - Math.floor(h);
+          const r2 = (r1 * 9301 + 0.49297) % 1;
+          const mx = cx * cell + r1 * cell + Math.sin(t * 0.31 + r2 * 6.28) * 14;
+          const my = cy * cell + r2 * cell + Math.cos(t * 0.23 + r1 * 6.28) * 14;
+          const dx = mx - lx;
+          const dy = my - ly;
+          const d = Math.hypot(dx, dy);
+          if (d < 26 || d > reach) continue;
+          let da = Math.atan2(dy, dx) - me.aimAngle;
+          da = Math.atan2(Math.sin(da), Math.cos(da));
+          if (Math.abs(da) > half) continue;
+          if (!segmentClear({ x: lx, y: ly }, { x: mx, y: my }, near)) continue;
+          const tw = 0.5 + 0.5 * Math.sin(t * 1.3 + r1 * 40);
+          const a = 0.42 * (1 - d / reach) * (1 - Math.abs(da) / half) * (0.35 + 0.65 * tw);
+          if (a < 0.02) continue;
+          g.fillStyle(0xfff0d0, a);
+          g.fillCircle(mx, my, 0.9 + r2 * 1.1);
+        }
+    }
+    // sewer: drips ring the water near you
+    const sewer = ROOMS.find((r) => r.name === 'sewer')!;
+    this.rippleCd -= dt;
+    if (this.rippleCd <= 0 && lx > sewer.x - 400 && lx < sewer.x + sewer.w + 400 && ly > sewer.y - 500 && ly < sewer.y + sewer.h + 300) {
+      this.rippleCd = 0.18 + Math.random() * 0.45;
+      const x = Math.max(sewer.x + 20, Math.min(sewer.x + sewer.w - 20, view.x + Math.random() * view.w));
+      const y = sewer.y + 20 + Math.random() * (sewer.h - 40);
+      const free = !this.state.walls.some((w) => x > w.x - 6 && x < w.x + w.w + 6 && y > w.y - 6 && y < w.y + w.h + 6);
+      if (free) {
+        let ring = this.ripples.find((r) => !r.visible);
+        if (!ring && this.ripples.length < 14) {
+          ring = this.add.circle(0, 0, 10).setDepth(DEPTH_FLOOR + 0.6).setFillStyle();
+          this.ripples.push(ring);
+        }
+        if (ring) {
+          ring.setPosition(x, y).setRadius(2).setStrokeStyle(1.3, 0xc4dbe2, 0.55).setAlpha(1).setVisible(true);
+          this.tweens.killTweensOf(ring);
+          this.tweens.add({ targets: ring, radius: 15 + Math.random() * 8, alpha: 0, duration: 900 + Math.random() * 400, ease: 'Quad.easeOut', onComplete: () => ring!.setVisible(false) });
+        }
+      }
+    }
+    // generators vent steam (more often with the power on)
+    for (const gsp of this.genSpots) {
+      gsp.cd -= dt;
+      if (gsp.cd > 0) continue;
+      gsp.cd = (this.state.powerOn ? 2.2 : 4.5) + Math.random() * 2.5;
+      if ((gsp.x - lx) ** 2 + (gsp.y - ly) ** 2 > 950 * 950) continue;
+      for (let i = 0; i < 4; i++) {
+        const puff = this.add.image(gsp.x + (Math.random() - 0.5) * 20, gsp.y, 'light_glow').setTint(0xc9cdd2).setAlpha(0).setDepth(DEPTH_DARK - 0.4);
+        puff.setDisplaySize(16, 16);
+        const drift = -0.9 + Math.random() * 0.5;
+        this.tweens.add({ targets: puff, alpha: 0.24, duration: 180, delay: i * 90 });
+        this.tweens.add({
+          targets: puff,
+          x: puff.x + Math.cos(drift) * 30 + (Math.random() - 0.5) * 20,
+          y: puff.y - 50 - Math.random() * 40,
+          displayWidth: 80 + Math.random() * 30,
+          displayHeight: 80 + Math.random() * 30,
+          delay: i * 90,
+          duration: 1500 + Math.random() * 500,
+          ease: 'Quad.easeOut',
+        });
+        this.tweens.add({ targets: puff, alpha: 0, delay: 600 + i * 90, duration: 1100, onComplete: () => puff.destroy() });
+      }
+      this.sfx(Math.random() < 0.5 ? 'steam_1' : 'steam_2', 0.36, 0.9 + Math.random() * 0.2, 0.04, gsp, 'world', 1.2);
+    }
+  }
+
+  /** #33: a directional splatter that stays on the floor (dense end at x,y, spraying along `dir`). */
+  private bloodSplat(x: number, y: number, dir: number, len: number): void {
+    const img = this.add
+      .image(x, y, 'decal_splat')
+      .setOrigin(0.28, 0.5)
+      .setRotation(dir + (Math.random() - 0.5) * 0.3)
+      .setAlpha(0.78 + Math.random() * 0.15)
+      .setDepth(DEPTH_BLOOD + 0.02);
+    img.setDisplaySize(len, len * (0.6 + Math.random() * 0.25));
+    if (Math.random() < 0.5) img.setFlipY(true);
+    this.bloodDecals.push(img);
+    if (this.bloodDecals.length > 200) this.bloodDecals.shift()!.destroy();
+  }
+
+  /** #33: blood hits the wall right behind the target (rock / a closed door within reach). */
+  private wallSplat(x: number, y: number, dir: number, heft: number): void {
+    const dx = Math.cos(dir);
+    const dy = Math.sin(dir);
+    const solids = this.audioSolids.length ? this.audioSolids : this.state.walls;
+    for (let t = 18; t <= 110; t += 8) {
+      const px = x + dx * t;
+      const py = y + dy * t;
+      if (!solids.some((r) => px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h)) continue;
+      const img = this.add
+        .image(px - dx * 3, py - dy * 3, 'decal_splat')
+        .setOrigin(0.5, 0.5)
+        .setRotation(dir + Math.PI / 2 + (Math.random() - 0.5) * 0.6) // smeared along the wall face
+        .setAlpha(0.85)
+        .setDepth(0.05);
+      img.setDisplaySize(30 + 16 * heft, 22 + 10 * heft);
+      this.bloodDecals.push(img);
+      if (this.bloodDecals.length > 200) this.bloodDecals.shift()!.destroy();
+      return;
+    }
+  }
+
+  /** #33: a headshot KILL — the head goes: a red mist bloom, chunks, a wet splat. */
+  private headPop(x: number, y: number): void {
+    const mist = this.add.image(x, y, 'light_glow').setTint(0x7a0a0c).setAlpha(0.6).setDepth(3);
+    mist.setDisplaySize(18, 18);
+    this.tweens.add({ targets: mist, displayWidth: 84, displayHeight: 84, alpha: 0, duration: 420, ease: 'Quad.easeOut', onComplete: () => mist.destroy() });
+    for (let i = 0; i < 8; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const d = 26 + Math.random() * 50;
+      const chunk = this.getCircle(x, y, 1.8 + Math.random() * 2.4, Math.random() < 0.25 ? 0xd8cfb4 : 0x5e0c0e, 1, 3);
+      this.tweens.add({ targets: chunk, x: x + Math.cos(a) * d, y: y + Math.sin(a) * d, scale: 0.5, duration: 300 + Math.random() * 200, ease: 'Quad.easeOut', onComplete: () => this.freeCircle(chunk) });
+    }
+    this.bloodSplat(x, y, Math.random() * Math.PI * 2, 70);
+    this.sfx(Math.random() < 0.5 ? 'splat_1' : 'splat_2', 0.5, 0.9 + Math.random() * 0.2, 0.04, { x, y }, 'impact');
+  }
+
+  /** #33: a blast's boom (positioned), debris rattle, ear-ring when close, and a scorch mark that stays. */
+  private blastFx(x: number, y: number, size: number): void {
+    this.sfx('explosion', 0.5 + 0.2 * size, 1, 0.05, { x, y }, 'impact', 1.6);
+    this.sfx('debris', 0.3, 0.9 + Math.random() * 0.2, 0.06, { x, y }, 'world', 1.2);
+    const d = Math.hypot(x - this.earPos.x, y - this.earPos.y);
+    this.eng?.blast((1 - d / 360) * size);
+    const sc = this.add.image(x, y, 'decal_scorch').setDepth(DEPTH_BLOOD - 0.05).setAlpha(0.88).setRotation(Math.random() * 6.28);
+    this.setSpriteHeight(sc, 90 + 110 * size);
+    this.bloodDecals.push(sc);
+    if (this.bloodDecals.length > 160) this.bloodDecals.shift()!.destroy();
+  }
+
+  /** #33: a puff of gun smoke at the muzzle (lit only where light falls; pooled). */
+  private muzzleSmoke(x: number, y: number, aim: number, heft: number): void {
+    const n = heft >= 2.5 ? 2 : 1;
+    for (let i = 0; i < n; i++) {
+      let img = this.smokePool.find((k) => !k.visible);
+      if (!img) {
+        if (this.smokePool.length >= 28) return;
+        img = this.add.image(0, 0, 'light_glow').setDepth(DEPTH_DARK - 0.4);
+        this.smokePool.push(img);
+      }
+      const a = aim + (Math.random() - 0.5) * 0.9;
+      const drift = 14 + Math.random() * 18 + heft * 4;
+      const size = 26 + heft * 9 + Math.random() * 10;
+      img.setTint(0xa29e95).setAlpha(Math.min(0.32, 0.12 + 0.05 * heft)).setPosition(x, y).setDisplaySize(size * 0.4, size * 0.4).setVisible(true);
+      this.tweens.killTweensOf(img);
+      this.tweens.add({
+        targets: img,
+        x: x + Math.cos(a) * drift + (Math.random() - 0.5) * 10,
+        y: y + Math.sin(a) * drift + (Math.random() - 0.5) * 10,
+        displayWidth: size,
+        displayHeight: size,
+        alpha: 0,
+        duration: 650 + Math.random() * 400,
+        ease: 'Quad.easeOut',
+        onComplete: () => img!.setVisible(false),
+      });
+    }
+  }
+
+  /**
+   * #33: crates + barrels follow their sim hp — a hit shakes it, a broken crate
+   * leaves splinters, a blown barrel goes up (guests see the same from the snapshot).
+   */
+  private syncProps(dt: number): void {
+    this.state.props.forEach((pr, i) => {
+      const img = this.propSprites[i];
+      if (!img) return;
+      const prev = this.propPrevHp[i];
+      this.propPrevHp[i] = pr.hp;
+      if (pr.hp < prev) this.propHitT.set(i, 0.12);
+      let shake = this.propHitT.get(i) ?? 0;
+      if (shake > 0) {
+        shake = Math.max(0, shake - dt);
+        this.propHitT.set(i, shake);
+      }
+      const k = shake > 0 ? 3 * (shake / 0.12) : 0;
+      if (pr.hp > 0) img.setPosition(pr.x + (Math.random() - 0.5) * k, pr.y + (Math.random() - 0.5) * k);
+      if (pr.hp <= 0 && prev > 0) this.breakProp(i);
+    });
+  }
+
+  private breakProp(i: number): void {
+    const pr = this.state.props[i];
+    const img = this.propSprites[i];
+    const near = Math.hypot(pr.x - this.earPos.x, pr.y - this.earPos.y) < 420;
+    if (pr.kind === 'crate') {
+      img.setTexture('prop_wcrate_broken').setPosition(pr.x, pr.y).setDepth(DEPTH_BLOOD + 0.05).setAlpha(0.92);
+      img.setDisplaySize(propSize('crate') * 1.45, propSize('crate') * 1.45);
+      this.propShadows[i].setVisible(false);
+      for (let j = 0; j < 10; j++) {
+        const a = Math.random() * Math.PI * 2;
+        const d = 20 + Math.random() * 46;
+        const chip = this.add.rectangle(pr.x, pr.y, 3 + Math.random() * 7, 2 + Math.random() * 2, 0xa77d4a).setRotation(Math.random() * 6).setDepth(DEPTH_FLOOR + 0.9);
+        this.tweens.add({ targets: chip, x: pr.x + Math.cos(a) * d, y: pr.y + Math.sin(a) * d, rotation: chip.rotation + 6, duration: 320 + Math.random() * 200, ease: 'Quad.easeOut' });
+        this.tweens.add({ targets: chip, alpha: 0, delay: 1400, duration: 900, onComplete: () => chip.destroy() });
+      }
+      this.sfx(Math.random() < 0.5 ? 'crate_break_1' : 'crate_break_2', 0.6, 0.95 + Math.random() * 0.1, 0.04, pr, 'world');
+      this.caption('[crate smashed]');
+      if (near) haptic('medium');
+      return;
+    }
+    // a red barrel goes up
+    img.setVisible(false);
+    this.propShadows[i].setVisible(false);
+    const boom = this.add.image(pr.x, pr.y, 'explosion').setAlpha(1).setTint(0xffb070).setDepth(DEPTH_DARK + 0.3);
+    this.setSpriteHeight(boom, 190);
+    this.tweens.add({ targets: boom, alpha: 0, scale: boom.scale * 1.9, duration: 380, onComplete: () => boom.destroy() });
+    for (let j = 0; j < 9; j++) {
+      const a = Math.random() * Math.PI * 2;
+      const d = 50 + Math.random() * 90;
+      const frag = this.add.rectangle(pr.x, pr.y, 4 + Math.random() * 6, 3 + Math.random() * 3, Math.random() < 0.6 ? 0x8a1d18 : 0x3a3a3a).setRotation(Math.random() * 6).setDepth(DEPTH_FLOOR + 0.9);
+      this.tweens.add({ targets: frag, x: pr.x + Math.cos(a) * d, y: pr.y + Math.sin(a) * d, rotation: frag.rotation + 9, duration: 420 + Math.random() * 200, ease: 'Quad.easeOut' });
+      this.tweens.add({ targets: frag, alpha: 0, delay: 2500, duration: 1500, onComplete: () => frag.destroy() });
+    }
+    this.blastFx(pr.x, pr.y, 1.1);
+    this.shakeCam(170, 0.009);
+    this.lightPulses.push({ x: pr.x, y: pr.y, life: 0.34, max: 0.34, size: 460 });
+    this.caption('[barrel explodes]');
+    if (near) haptic('heavy');
   }
 
   /** Death gore: a pool + flying flesh/bone gibs. `intensity` (render-only, ~0.7–2) scales
@@ -2773,6 +3296,7 @@ export class GameScene extends Phaser.Scene {
     const players = this.state.players;
     const lp = this.local();
     const killFeel = GameScene.dmgFeel(WEAPONS[lp.weapon].damage); // render-only gore intensity from the local weapon
+    this.scape?.beginFrame();
     // guests render their own player from the local prediction (no round-trip lag)
     const renderLocal = this.role === 'guest' && this.predicted ? this.predicted : lp;
     this.recoil = Math.max(0, this.recoil - dt * 60);
@@ -2794,7 +3318,25 @@ export class GameScene extends Phaser.Scene {
     const ease = smoothK(dt, LEAD_TAU);
     this.lookX += (lead.x - this.lookX) * ease;
     this.lookY += (lead.y - this.lookY) * ease;
-    this.camTarget.setPosition(lx + this.lookX, ly + this.lookY);
+    let ctx = lx + this.lookX;
+    let cty = ly + this.lookY;
+    // #33 boss intro: the camera swings over to the new arrival, then comes home
+    if (this.bossFocus) {
+      this.bossFocus.t -= dt;
+      const b = this.state.enemies.find((e) => e.id === this.bossFocus!.id);
+      if (!b || this.bossFocus.t <= 0) this.bossFocus = null;
+      else {
+        const u = this.bossFocus.t / 1.6; // 1 → 0
+        const w = Math.min(1, Math.sin(Math.PI * Math.min(1, (1 - u) * 1.15)) * 1.3);
+        // lean toward it, never so far that you lose sight of yourself
+        const ox = b.pos.x - ctx;
+        const oy = b.pos.y - cty;
+        const k = Math.min(1, 380 / Math.max(1, Math.hypot(ox, oy))) * w;
+        ctx += ox * k;
+        cty += oy * k;
+      }
+    }
+    this.camTarget.setPosition(ctx, cty);
     const camK = smoothK(dt, FOLLOW_TAU);
     this.cameras.main.setLerp(camK, camK);
     // zoom: the base framing, pulled out a little when the fight needs room
@@ -2836,8 +3378,23 @@ export class GameScene extends Phaser.Scene {
       const spd = dt > 0 ? Math.hypot(px - last.x, py - last.y) / dt : 0;
       this.playerLastPos.set(i, { x: px, y: py });
       let ph = this.playerPhase.get(i) ?? 0;
+      const ph0 = ph;
       ph = src.downed ? ph : stepPhase(ph, spd / (PLAYER_SPEED * GAME_SPEED), PLAYER_LOOP_SEC, dt * GAME_SPEED);
       this.playerPhase.set(i, ph);
+      // #33: a footfall on whatever floor this is (concrete, parquet, tile, grating, water, gravel)
+      if (!src.downed && spd > 40 && footfall(ph0, ph)) this.scape?.playerStep(px, py, isLocal, spd > PLAYER_SPEED * GAME_SPEED * 1.15);
+      // a teammate's gun is heard (and flashes) where they stand
+      if (!isLocal) {
+        const prevCd = this.remoteFireCd.get(i) ?? 0;
+        if (pl.fireCooldown > prevCd + 0.001 && WEAPONS[pl.weapon].kind !== 'melee' && isUp(pl)) {
+          this.playGun(pl.weapon, { x: px, y: py });
+          const fx = px + Math.cos(pl.aimAngle) * 30;
+          const fy = py + Math.sin(pl.aimAngle) * 30;
+          this.lightPulses.push({ x: fx, y: fy, life: 0.08, max: 0.08, size: 120, tint: MUZZLE_TINT[pl.weapon] });
+          this.muzzleSmoke(fx, fy, pl.aimAngle, WEAPONS[pl.weapon].recoil ?? 1);
+        }
+        this.remoteFireCd.set(i, pl.fireCooldown);
+      }
       body.setFrame(frameAt(ph, pArt.frames)).setDisplaySize(pSize, pSize);
       body.setPosition(px + kx, py + ky).setRotation(src.aimAngle - ART_FACING);
       if (src.downed) body.setTint(0x6a1418);
@@ -2928,11 +3485,18 @@ export class GameScene extends Phaser.Scene {
     const lowSolids: LightRect[] = [];
     for (const w of this.state.walls) (this.clutterKeys.has(`${w.x},${w.y},${w.w},${w.h}`) ? lowSolids : tall).push(w);
     for (const d of this.state.doors) if (!d.open) tall.push(d);
+    for (const pr of this.state.props) if (pr.hp > 0) lowSolids.push(propRect(pr)); // #33 crates/barrels cast low shadows
     this.lightRig.setSolids(tall, lowSolids);
     const vw = cam.width / cam.zoom;
     const vh = cam.height / cam.zoom;
     const lampView = { x: cam.scrollX + (cam.width - vw) / 2, y: cam.scrollY + (cam.height - vh) / 2, w: vw, h: vh };
-    this.lightRig.drawLamps(this.state.time, dt, this.state.powerOn, ox, oy, lampView);
+    // #33: lamps struggle while the horde is around them
+    const enemies = this.state.enemies;
+    this.lightRig.drawLamps(this.state.time, dt, this.state.powerOn, ox, oy, lampView, (x, y) => {
+      let n = 0;
+      for (const e of enemies) if ((e.pos.x - x) ** 2 + (e.pos.y - y) ** 2 < 420 * 420 && ++n >= 5) break;
+      return n / 5;
+    });
     this.burnEmbers(dt, lampView);
     // every standing survivor's flashlight + halo, occluded by walls / clutter / doors
     // (+ placed barricades, which are low objects too)
@@ -2949,6 +3513,7 @@ export class GameScene extends Phaser.Scene {
       lit.add(i);
     });
     this.lightRig.endFrame(lit);
+    this.ambientFx(dt, lx, ly, renderLocal, coneLen, lampView);
     let fi = 0;
     for (const pulse of this.lightPulses) {
       pulse.life -= dt;
@@ -3000,6 +3565,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.trackExplosions();
+    this.syncProps(dt);
 
     // Projectiles: bullets as hot tracers, the wonder weapons as energy bolts, Dragon's
     // Breath as fire pellets, acid as glowing globs — all additive ABOVE the dark so a
@@ -3037,9 +3603,10 @@ export class GameScene extends Phaser.Scene {
         const winding = (e.windup ?? 0) > 0;
         const zdef = ZOMBIES[e.type];
         const art = CHAR_ART[e.type];
-        let ph = this.enemyPhase.get(e.id) ?? seedPhase(e.id);
-        ph = stepPhase(ph, Math.hypot(e.vel.x, e.vel.y) / zdef.speed, art.loopSec, dt * GAME_SPEED);
+        const ph0 = this.enemyPhase.get(e.id) ?? seedPhase(e.id);
+        const ph = stepPhase(ph0, Math.hypot(e.vel.x, e.vel.y) / zdef.speed, art.loopSec, dt * GAME_SPEED);
         this.enemyPhase.set(e.id, ph);
+        if (this.scape && footfall(ph0, ph)) this.scape.enemyStep(e.type, sp.x, sp.y, lx, ly);
         // claws at whoever it's touching (or winding up a special): the attack loop, facing them
         let prey: PlayerState | undefined;
         if (art.attack) {
@@ -3050,18 +3617,34 @@ export class GameScene extends Phaser.Scene {
         let aph = this.enemyAtk.get(e.id) ?? 0;
         aph = attacking ? (aph + (dt * GAME_SPEED) / attackLoopSec(art)) % 1 : 0;
         this.enemyAtk.set(e.id, aph);
+        // the moment it goes for you: a short bark in its own voice (globally rate-limited)
+        if (attacking && !this.attackingIds.has(e.id)) {
+          this.attackingIds.add(e.id);
+          if (this.barkCd <= 0) {
+            this.scape?.attackBark(e.type, sp.x, sp.y);
+            this.barkCd = 0.25;
+          }
+        } else if (!attacking) this.attackingIds.delete(e.id);
         const baseSize = charFrameSize(e.type, zdef.radius);
         const face = prey ? Math.atan2(prey.pos.y - e.pos.y, prey.pos.x - e.pos.x) - ART_FACING
           : (e.vel.x || e.vel.y) ? Math.atan2(e.vel.y, e.vel.x) - ART_FACING : 0;
+        const st = this.stagger.get(e.id);
+        if (st) {
+          const k = Math.exp(-dt / 0.075);
+          st.x *= k;
+          st.y *= k;
+          st.r *= k;
+          if (Math.abs(st.x) + Math.abs(st.y) < 0.2) this.stagger.delete(e.id);
+        }
         return {
         id: e.id,
-        x: sp.x,
-        y: sp.y,
+        x: sp.x + (st?.x ?? 0),
+        y: sp.y + (st?.y ?? 0),
         texture: attacking ? `${e.type}_attack` : e.type,
         height: zdef.radius * 4.7,
         size: attacking ? baseSize * art.attack!.scale : baseSize,
         frame: attacking ? Math.floor(aph * art.attack!.frames) % art.attack!.frames : frameAt(ph, art.frames),
-        rotation: face,
+        rotation: face + (st?.r ?? 0),
         visible: onScreen(e.pos.x, e.pos.y) && segmentClear(eye, e.pos, solids),
         // Hit-flash (white) always wins so hits stay readable; then boss telegraph;
         // then the special wind-up tells: stalker strobes red (about to pounce),
@@ -3082,6 +3665,9 @@ export class GameScene extends Phaser.Scene {
         const bigKill = ['brute', 'bloater', 'screamer', 'armored'].includes(deadType) || this.state.crits.some((c) => c.kill && Math.hypot(c.x - lastX, c.y - lastY) < 40);
         this.killPunch(bigKill);
         this.enemyPhase.delete(id);
+        this.attackingIds.delete(id);
+        this.stagger.delete(id);
+        this.scape?.death(deadType as EnemyType, lastX, lastY, !!ZOMBIES[deadType as EnemyType]?.boss);
         if (deadType === 'boomer' || this.volatileIds.has(id)) this.boomerExplode(lastX, lastY); // detonates on death
         this.spawnGore(lastX, lastY, killFeel); // pool + flying flesh/bone gibs, sprayed by weapon heft
         this.enemyAtk.delete(id);
@@ -3296,6 +3882,14 @@ export class GameScene extends Phaser.Scene {
             return `\n\nSCORE ${score}    BEST ${best}\n${this.seed}`;
           })()
         : '';
+      // #33: who did what — awards in co-op, your numbers in solo
+      const stats = this.state.players.map((q) => q.stats);
+      const awardText =
+        this.state.players.length > 1
+          ? runAwards(stats)
+              .map((a) => `${a.title}   ${a.slot === this.localIndex ? 'YOU' : `P${a.slot + 1}`}  ·  ${a.value}`)
+              .join('\n')
+          : soloSummary(stats[0], this.chain.best);
       const dim = this.add.rectangle(480, 270, 960, 540, 0x020306, 0).setScrollFactor(0).setDepth(DEPTH_HUD - 0.5);
       this.fullRects.push(dim);
       this.tweens.add({ targets: dim, fillAlpha: 0.6, duration: 600 });
@@ -3312,9 +3906,22 @@ export class GameScene extends Phaser.Scene {
         .setScrollFactor(0)
         .setDepth(DEPTH_HUD);
       this.pin(this.overlay, 'mc');
+      if (awardText) {
+        const lines = awardText.split('\n').length;
+        const at = this.add
+          .text(480, seeded ? 318 : 300, awardText, { fontFamily: DISPLAY, fontSize: lines > 1 ? '15px' : '17px', color: '#ffcf7a', fontStyle: 'bold', align: 'center', lineSpacing: 3 })
+          .setLetterSpacing(2)
+          .setOrigin(0.5, 0)
+          .setScrollFactor(0)
+          .setDepth(DEPTH_HUD)
+          .setAlpha(0);
+        this.pin(at, 'mc');
+        this.tweens.add({ targets: at, alpha: 1, delay: 450, duration: 500 });
+        this.awardH = lines * 21;
+      }
       this.relayout();
       // Touch-first end-screen actions (R still restarts on desktop).
-      const btnY = seeded ? 440 : 330;
+      const btnY = (seeded ? 440 : 330) + (this.awardH > 0 ? (seeded ? 20 : this.awardH + 26) : 0);
       const kb = !this.touch.active;
       this.makeButton(480 - 115, btnY, 210, 46, `↻ ${won ? 'PLAY AGAIN' : 'RESTART'}${kb ? '  [R]' : ''}`, 0x7dffa0, () => this.restartRun());
       this.makeButton(480 + 115, btnY, 210, 46, '⌂ LOBBY', 0x8fc4ff, () => this.backToLobby());
@@ -3624,6 +4231,23 @@ export class GameScene extends Phaser.Scene {
     // the hit itself: a hot pinpoint that pops and dies
     const pop = this.getCircle(cx, cy, energy ? 7 : 4.5, energy || 0xfff1c8, 0.95, DEPTH_DARK + 0.36);
     this.tweens.add({ targets: pop, scale: 1.8, alpha: 0, duration: 90, onComplete: () => this.freeCircle(pop) });
+    const prop = propAt(this.state, cx + dx * 6, cy + dy * 6, 4);
+    if (prop && !energy) {
+      // wood chips off a crate / a dull clang off a barrel
+      const wood = prop.kind === 'crate';
+      for (let i = 0; i < (wood ? 5 : 2); i++) {
+        const a = Math.atan2(ry, rx) + (Math.random() - 0.5) * 1.8;
+        const d = 14 + Math.random() * 26;
+        const chip = this.getCircle(cx, cy, 1.4 + Math.random() * 1.4, wood ? 0xa77d4a : 0x9a2a22, 1, DEPTH_FLOOR + 0.9);
+        this.tweens.add({ targets: chip, x: cx + Math.cos(a) * d, y: cy + Math.sin(a) * d, alpha: 0, duration: 260 + Math.random() * 200, ease: 'Quad.easeOut', onComplete: () => this.freeCircle(chip) });
+      }
+      this.propHitT.set(this.state.props.indexOf(prop), 0.12);
+      if (this.impactSfxCd <= 0) {
+        this.impactSfxCd = 0.06;
+        this.sfx(wood ? (Math.random() < 0.5 ? 'crate_hit_1' : 'crate_hit_2') : Math.random() < 0.5 ? 'barrel_hit_1' : 'barrel_hit_2', 0.42, 0.95 + Math.random() * 0.1, 0.04, { x: cx, y: cy }, 'impact');
+      }
+      return true;
+    }
     if (!energy) {
       // concrete dust: lit only where light falls (it sits under the darkness)
       const dust = this.getCircle(cx + nx * 4, cy + ny * 4, 5, 0xb9b3a4, 0.5, DEPTH_DARK - 0.5);
@@ -3634,7 +4258,7 @@ export class GameScene extends Phaser.Scene {
     const cam = this.cameras.main;
     if (this.impactSfxCd <= 0 && cam.worldView.contains(cx, cy)) {
       this.impactSfxCd = 0.07;
-      if (!energy) this.sfx(Math.random() < 0.3 ? 'ricochet' : 'impact', Math.random() < 0.3 ? 0.18 : 0.22, 0.9 + Math.random() * 0.25);
+      if (!energy) this.sfx(Math.random() < 0.3 ? 'ricochet' : 'impact', Math.random() < 0.3 ? 0.2 : 0.26, 0.9 + Math.random() * 0.25, 0.04, { x: cx, y: cy }, 'impact', 0.8);
     }
     return true;
   }
@@ -3695,6 +4319,7 @@ export class GameScene extends Phaser.Scene {
       const started = !!lp.reloadW && !pr.w;
       const finished = !lp.reloadW && !!pr.w && loaded > pr.mag;
       if (started && voice[0]) this.sfx(voice[0], 0.5, 0.97 + Math.random() * 0.06);
+      if (started && !def.reloadPerRound && def.kind === 'gun') this.dropMag(lp.pos.x, lp.pos.y, lp.aimAngle);
       if (def.reloadPerRound && lp.reloadW && loaded > pr.mag && pr.mag >= 0) this.sfx('shell', 0.45, 0.95 + Math.random() * 0.1);
       if (finished) this.sfx(voice[1], 0.5, 0.97 + Math.random() * 0.06);
     }
@@ -3752,7 +4377,7 @@ export class GameScene extends Phaser.Scene {
   private onCrit(c: { x: number; y: number; kill: boolean }): void {
     if (this.critPopT > 0) return; // pellets can crit in a burst — one cue is enough
     this.critPopT = 0.08;
-    this.sfx('headshot', c.kill ? 0.5 : 0.36);
+    this.sfx('headshot', c.kill ? 0.5 : 0.36, 1, 0.04, { x: c.x, y: c.y }, 'impact');
     haptic('tick');
     const t = this.add
       .text(c.x, c.y - 22, 'HEADSHOT', {
@@ -3769,6 +4394,7 @@ export class GameScene extends Phaser.Scene {
     t.setScale(0.6);
     this.tweens.add({ targets: t, scale: 1, duration: 90, ease: 'Back.easeOut' });
     this.tweens.add({ targets: t, y: t.y - 26, alpha: 0, delay: 260, duration: 420, onComplete: () => t.destroy() });
+    if (c.kill) this.headPop(c.x, c.y);
     for (let i = 0; i < (c.kill ? 7 : 4); i++) {
       const a = Math.random() * Math.PI * 2;
       const d = 10 + Math.random() * 22;
@@ -3797,6 +4423,7 @@ export class GameScene extends Phaser.Scene {
         this.tweens.add({ targets: boom, alpha: 0, scale: boom.scale * 1.7, duration: 300, onComplete: () => boom.destroy() });
         this.shakeCam(120, 0.006);
         this.caption('[explosion]');
+        this.blastFx(pos.x, pos.y, 0.85);
         { // felt in the hands only when it's close enough to matter
           const lp = this.local();
           if ((pos.x - lp.pos.x) ** 2 + (pos.y - lp.pos.y) ** 2 < 420 * 420) haptic('heavy');
@@ -3941,7 +4568,7 @@ export class GameScene extends Phaser.Scene {
     this.tweens.add({ targets: boom, alpha: 0, scale: boom.scale * 1.6, duration: 280, onComplete: () => boom.destroy() });
     this.shakeCam(120, 0.005);
     this.lightPulses.push({ x, y, life: 0.26, max: 0.26, size: 280 });
-    this.sfx('explosion', 0.5);
+    this.blastFx(x, y, 0.7);
     this.caption('[explosion]');
   }
 

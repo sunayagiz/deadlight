@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { flickerAt, lightOn, rectNear, shadowQuads, worldLights } from '../../src/game/lights';
+import { flickerAt, hordeFlicker, lightOn, rectNear, shadowQuads, worldLights } from '../../src/game/lights';
 import { buildMap } from '../../src/sim/map';
 
 const inside = (x: number, y: number, r: { x: number; y: number; w: number; h: number }): boolean =>
@@ -98,5 +98,23 @@ describe('photosensitive-safe flicker', () => {
         const d = Math.abs(flickerAt(k, t + 1 / 60, 0.7) - flickerAt(k, t, 0.7));
         expect(d, `${k} at ${t.toFixed(2)}s`).toBeLessThan(0.12);
       }
+  });
+});
+
+describe('horde flicker (#33)', () => {
+  it('dims a lamp with the horde near, never below 55%, and leaves calm lamps alone', () => {
+    for (let t = 0; t < 20; t += 0.05) {
+      expect(hordeFlicker(0, t, 1)).toBe(1);
+      const k = hordeFlicker(1, t, 1);
+      expect(k).toBeGreaterThanOrEqual(0.55);
+      expect(k).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('is photosensitive-safe: no frame-to-frame jump, even at full stress', () => {
+    for (let t = 0; t < 30; t += 1 / 60) {
+      const d = Math.abs(hordeFlicker(1, t + 1 / 60, 2.2) * flickerAt('tube', t + 1 / 60, 2.2) - hordeFlicker(1, t, 2.2) * flickerAt('tube', t, 2.2));
+      expect(d, `at ${t.toFixed(2)}s`).toBeLessThan(0.12);
+    }
   });
 });
