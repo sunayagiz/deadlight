@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Deadlight — turn the generated props (art-src/props/*.png) into game assets.
+
+Usage: pack_props.py [name ...]
+- floor / wall: made seamlessly tileable (half-offset cross-fade) and downsized;
+- everything else: trimmed to its opaque bounds and scaled to a sensible size.
+Writes public/assets/<name>.png (same keys the game already loads).
+"""
+import os, sys
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SRC = os.path.join(ROOT, "art-src", "props")
+DST = os.path.join(ROOT, "public", "assets")
+
+TILES = {"floor": 512, "wall": 512}
+# name -> max output dimension (px) after trimming
+SPRITES = {
+    "door_closed": 512, "door_open": 512, "crate": 128, "ammo": 96, "health": 96, "blood": 160,
+    "explosion": 256, "muzzle": 128, "rocket": 96,
+    "wpn_pistol": 160, "wpn_smg": 200, "wpn_shotgun": 220, "wpn_machinegun": 240, "wpn_minigun": 240,
+    "wpn_rpg": 240, "wpn_katana": 240, "wpn_bat": 220, "wpn_chainsaw": 220, "wpn_raygun": 180,
+}
+
+
+def squeeze(path: str) -> None:
+    """Lossy-palette PNG (pngquant, visually identical at game scale) when it is installed."""
+    import shutil, subprocess
+    if shutil.which("pngquant"):
+        subprocess.run(["pngquant", "--quality=80-98", "--speed", "1", "--strip", "--force", "--skip-if-larger",
+                        "--output", path, path], capture_output=True)
+
+
+def seamless(im: Image.Image) -> Image.Image:
+    """Cross-fade the image with its half-offset copy so opposite edges wrap cleanly."""
+    w, h = im.size
+    rolled = ImageChops.offset(im, w // 2, h // 2)
+    # mask: 255 in the middle (keep original), 0 at the edges (use the rolled copy,
+    # whose edges are the original's continuous centre)
+    m = Image.new("L", (w, h), 0)
+    d = ImageDraw.Draw(m)
+    inset = w // 5
+    d.rounded_rectangle((inset, inset, w - inset, h - inset), radius=w // 6, fill=255)
+    m = m.filter(ImageFilter.GaussianBlur(w // 10))
+    return Image.composite(im, rolled, m)
+
+
+def trim(im: Image.Image, thresh=12) -> Image.Image:
+    bb = im.getchannel("A").point(lambda v: 255 if v > thresh else 0).getbbox()
+    return im.crop(bb) if bb else im
+
+
+def main():
+    names = sys.argv[1:] or list(TILES) + list(SPRITES)
+    for n in names:
+        p = os.path.join(SRC, f"{n}.png")
+        if not os.path.exists(p):
+            print(f"-- {n}: missing")
+            continue
+        im = Image.open(p).convert("RGBA")
+        if n in TILES:
+            out = seamless(im.convert("RGB")).resize((TILES[n], TILES[n]), Image.LANCZOS)
+        else:
+            out = trim(im)
+            s = SPRITES[n] / max(out.size)
+            if s < 1:
+                out = out.resize((max(1, round(out.width * s)), max(1, round(out.height * s))), Image.LANCZOS)
+        out.save(os.path.join(DST, f"{n}.png"), optimize=True)
+        squeeze(os.path.join(DST, f"{n}.png"))
+        print(f"{n:15s} -> {out.size}")
+
+
+if __name__ == "__main__":
+    main()

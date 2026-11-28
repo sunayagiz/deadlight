@@ -1,0 +1,71 @@
+# Art pipeline
+
+The game's art comes from AI generators, never hand-drawn. Intermediate files (concepts,
+GLBs, raw renders) go into `art-src/`, which git ignores. Only the packed game assets are
+committed.
+
+## Characters (player + every enemy)
+
+The pipeline is: concept → Meshy 3D → rig → animation → top-down render → 4×4 walk-cycle
+spritesheet.
+
+```bash
+python3 tools/art/gen_images.py tools/art/concepts.json         # 1. gpt-image concepts (A-pose, front)
+python3 tools/art/meshy_char.py [name ...]                      # 2. Meshy image-to-3D → rig → anims
+npm i --prefix art-src/renderdeps three@0.170.0                 #    (once) three.js for the renderer
+node tools/art/render_sprites.mjs [name ...]                    # 3. top-down frames (headless Chrome)
+python3 tools/art/pack_sprites.py [name ...]                    # 4. sheets + src/game/charArt.gen.ts
+```
+
+**Concepts.** `concepts.json` holds one prompt per character. Each character has one
+signature accent colour on the head, shoulders and back, so it still reads from directly
+above.
+
+**Meshy.** `meshy_char.py` chooses the rig and the animations for each type:
+
+- Bipeds use in-place walk clips plus `Dead`.
+- The hound uses a quadruped rig with `dog_run` and `wolf_dead`.
+- Task ids are saved, so a re-run never pays twice.
+
+**Rendering.** `render_sprites.mjs` analyses each clip from the skeleton:
+
+- It finds the gait period, so 16 frames cover exactly one stride.
+- It measures the mean facing (hips; hands for the player; spine for the hound) and turns
+  the model to face sprite east.
+- It records where the hands are, so the held weapon sits in them.
+
+**Packing.** `pack_sprites.py` crops all frames uniformly around the hips:
+
+- It adds a soft contact shadow to every frame.
+- It packs each character into a power-of-two sheet, so the game can use mipmaps.
+- It saves the death pose as `<name>_dead.png` at the same scale.
+
+**In the game.** `src/game/charanim.ts` handles sizing and timing:
+
+- Each sheet is sized so that the body matches the sim collision radius.
+- The walk cycle advances with the entity's real speed.
+
+## Props, tiles, weapons, FX
+
+```bash
+python3 tools/art/gen_images.py tools/art/props.json            # gpt-image (transparent where needed)
+python3 tools/art/meshy_image.py tools/art/props.json <name>    # fallback: Meshy nano-banana
+python3 tools/art/pack_props.py                                 # trim/resize → public/assets/<name>.png
+```
+
+**Floor and wall.** `floor` and `wall` are made seamless with a half-offset cross-fade.
+
+**Weapons.** Weapons are drawn side-on and pointing right.
+
+- The game sizes each held weapon by its length (the `WEAPON_LEN` table in `GameScene.ts`).
+- The HUD shows each weapon as a light silhouette.
+
+**Fallback.** OpenAI's safety filter sometimes refuses weapon or explosion props. Generate
+those few with `meshy_image.py` instead.
+
+## Keys
+
+- **OpenAI:** read from `$OPENAI_API_KEY` or the macOS Keychain (service `OPENAI_API_KEY`).
+- **Meshy:** read from `~/.config/ogtd/meshy.key`.
+
+Neither key is ever committed.

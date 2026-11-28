@@ -1,0 +1,85 @@
+{
+  "styles": {
+    "char": "3D character concept for image-to-3D model generation. ONE character only, FULL BODY head to toe including both feet, standing in a symmetric A-pose (arms angled down and out ~45 degrees away from the body, legs slightly apart), facing the camera straight on, orthographic front view, centered with margin on all sides. Plain flat light-grey seamless studio background, soft even lighting, no cast shadow on the floor, no text, no logo, no frame, no props held in the hands (hands empty, fingers relaxed). Art direction: gritty realistic survival-horror video game character (Left 4 Dead / Dying Light / The Last of Us quality), high-detail PBR materials, strong readable silhouette, desaturated palette with ONE bold signature accent colour that is clearly visible on the head, shoulders and upper back so the character reads instantly when seen from directly above.",
+    "beast": "3D creature concept for image-to-3D model generation. ONE creature only, full body including all four legs and paws, standing neutrally on all fours, side three-quarter view, centered with margin on all sides. Plain flat light-grey seamless studio background, soft even lighting, no cast shadow, no text, no logo, no frame. Art direction: gritty realistic survival-horror video game creature (Call of Duty Zombies hellhound quality), high-detail PBR materials, strong readable silhouette, with a bold signature accent colour clearly visible along the back and head so it reads instantly when seen from directly above."
+  },
+  "items": [
+    {
+      "name": "player",
+      "style": "char",
+      "size": "1024x1536",
+      "out": "art-src/concepts/player.png",
+      "prompt": "SUBJECT: the hero survivor. Fit adult in practical tactical gear: charcoal-navy padded jacket with a bright AMBER-ORANGE stripe across both shoulders and an amber hood lining, black tactical vest with pouches, compact black backpack with amber straps, dark cargo trousers, worn combat boots, fingerless gloves, short dark hair, determined face, light stubble. Clean and heroic, not a zombie."
+    },
+    {
+      "name": "shambler",
+      "style": "char",
+      "size": "1024x1536",
+      "out": "art-src/concepts/shambler.png",
+      "prompt": "SUBJECT: classic rotting shambling zombie. Mottled grey-green decaying skin, balding scalp with patchy matted hair, sunken milky eyes, slack jaw, torn filthy grey-green button shirt and ripped jeans, dried dark-red blood down the chest, exposed ribs through a tear, one shoe missing. Signature accent: sickly grey-green rot."
+    },
+    {
+      "name": "runner",
+      "style": "char",
+      "size": "1024x1536",
+      "out": "art-src/concepts/runner.png",
+      "prompt": "SUBJECT: fast feral infected runner. Lean, wiry, emaciated young zombie, pale bluish-grey veiny skin, wild short black hair, bared teeth, bloodshot eyes, torn bright DARK-RED hoodie (hood down) with the sleeves shredded, black track pants, bare dirty feet. Signature accent: dark crimson hoodie on the shoulders and back."
+    },
+    {
+      "name": "brute",
+      "style": "char",
+      "size": "1024x1536",
+      "out": "art-src/concepts/brute.png",
+      "prompt": "SUBJECT: hulking mutated brute zombie. Enormous, top-heavy body: massive swollen shoulders, gorilla-like oversized arms with huge fists, small bald head sunk between the shoulders, raw RED exposed muscle and sinew bursting through torn grey skin on the shoulders and back, bony growths along the spine, shredded dirty orange work-overall trousers. Signature accent: raw red muscle across the shoulders and back."
+    },
+    {
+      "name": "bloater",
+      "style": "char",
+      "size": "1024x1536",
+      "out": "art-src/concepts/bloater.png",
+      "prompt": "SUBJECT: grotesque bloated boss zombie. Hugely obese, swollen round body almost as wide as tall, stretched purplish-green skin, large glowing TOXIC YELLOW-GREEN pustules and gas sacs bulging all over the shoulders, back and belly, small head on a fat neck, short thick arms, tattered remains of a stretched tank top. Signature accent: glowing toxic yellow-green boils on the back and shoulders."
+    },
+    {
+      "name": "screamer",
+      "style": "char",
+      "size": "1024x1536",
+      "out": "art-src/concepts/screamer.png",
+      "prompt": "SUBJECT: banshee screamer boss zombie. Tall gaunt female zombie, unnaturally long thin arms with long clawed fingers, ghostly WHITE corpse skin, very long straight black hair, jaw unhinged in a wide silent scream, tattered pale white hospital gown with dark blood stains, bare skeletal feet. Signature accent: bone-white skin and gown with black hair."
+    },
+    {
+      "name": "hound",
+      "style": "beast",
+      "size": "1536x1024",
+      "out": "art-src/concepts/hound.png",
+      "prompt": "SUBJECT: demonic hellhound. Large lean skinless dog, charred black cracked hide with glowing molten ORANGE lava fissures along the spine, shoulders and skull, exposed ribs, jagged bony spikes down the back, long snarling muzzle with fangs, burning orange eyes, thin long tail. Signature accent: glowing molten orange cracks along the back."
+    },
+    {
+      "name": "spitter",
+      "style": "char",
+      "size": "1024x1536",
+      "out": "art-src/concepts/spitter.png",
+      "prompt": "SUBJECT: acid spitter zombie. Hunched thin zombie with a hugely swollen translucent throat sac, glowing ACID-GREEN veins across the neck, shoulders and back, green acid dripping from the mouth and burning holes in its ragged brown jacket, grey-brown skin, stringy hair. Signature accent: glowing acid-green sac and veins on the neck, shoulders and back."
+    },
+    {
+      "name": "boomer",
+      "style": "char",
+      "size": "1024x1536",
+      "out": "art-src/concepts/boomer.png",
+      "prompt": "SUBJECT: volatile boomer zombie. Stocky fat zombie whose back, shoulders and chest are covered in large glowing FIERY ORANGE-RED volatile boils and cracked burnt skin about to burst, smoke wisps, charred black singed shirt remains, scorched skin. Signature accent: glowing fiery orange-red boils on the shoulders and back."
+    },
+    {
+      "name": "stalker",
+      "style": "char",
+      "size": "1024x1536",
+      "out": "art-src/concepts/stalker.png",
+      "prompt": "SUBJECT: predatory stalker zombie. Gaunt, sinewy, dark charcoal-grey leathery skin, elongated limbs with long black hooked claws, a tattered BLACK hooded cloak with the hood up, small glowing RED eyes in the hood shadow, wrapped dark rags on the legs. Signature accent: black hood and cloak with glowing red eyes."
+    },
+    {
+      "name": "armored",
+      "style": "char",
+      "size": "1024x1536",
+      "out": "art-src/concepts/armored.png",
+      "prompt": "SUBJECT: armored riot-police zombie. Zombie wearing full dark STEEL-BLUE riot armor: round riot helmet with a cracked visor, heavy shoulder pads, armored chest vest, forearm and shin guards, black tactical trousers, rotten grey face visible behind the cracked visor, blood smears on the armor. Signature accent: steel-blue helmet and shoulder armor."
+    }
+  ]
+}

@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { DISPLAY, MONO } from './fonts';
 import { GLASS, GlassBox, drawBar, drawGlass, drawIcon, glassTexture, money } from './ui';
 import { CinematicFX } from './cinematic';
+import { CHAR_ART, PLAYER_LOOP_SEC, charFrameSize, frameAt, seedPhase, stepPhase } from './charanim';
 import {
   AMBIENT_RADIUS,
   BANISH_COST,
@@ -17,12 +18,14 @@ import {
   GENERATOR_RADIUS,
   FLASHLIGHT_HALF_ANGLE,
   FLASHLIGHT_RANGE,
+  GAME_SPEED,
   INTERACT_RADIUS,
   LEVELS_FOR,
   PAP_MAX_TIER,
   PAP_ROMAN,
   PLAYER_MAX_HP,
   PLAYER_RADIUS,
+  PLAYER_SPEED,
   SIM_DT,
   TRAP_RADIUS,
 } from '../config';
@@ -57,7 +60,7 @@ const ASSET_BASE = import.meta.env.BASE_URL;
  * screen-space HUD object renders through a separate, unzoomed UI camera (see
  * routeCameras), so text/buttons stay crisp and the HUD never shakes with the world.
  */
-const WORLD_ZOOM = 1.12;
+const WORLD_ZOOM = 1.0;
 /** Anything with screen-space bounds + visibility (text, shapes, containers) — a tap target. */
 type Bounded = { getBounds(): Phaser.Geom.Rectangle; visible: boolean };
 import type { GuestNet, HostNet } from '../net/net';
@@ -157,9 +160,16 @@ const DEPTH_BLOOD = -2;
 const DEPTH_DARK = 10;
 const DEPTH_HUD = 20;
 
+/** Characters: 4×4 walk-cycle spritesheets + a corpse pose each (rendered from Meshy models, tools/art). */
+const CHARS = ['player', 'shambler', 'runner', 'brute', 'bloater', 'screamer', 'hound', 'spitter', 'boomer', 'stalker', 'armored'] as const;
+
+/** Held-weapon length in world px (the art has real proportions, so size by length, not height). */
+const WEAPON_LEN: Record<string, number> = {
+  wpn_pistol: 20, wpn_smg: 27, wpn_shotgun: 36, wpn_machinegun: 38, wpn_minigun: 38,
+  wpn_rpg: 40, wpn_katana: 42, wpn_bat: 36, wpn_chainsaw: 38, wpn_raygun: 24,
+};
+
 const ASSETS = [
-  'player', 'shambler', 'runner', 'brute', 'bloater', 'screamer', 'hound',
-  'spitter', 'boomer', 'stalker', 'armored',
   'wpn_pistol', 'wpn_smg', 'wpn_shotgun', 'wpn_machinegun', 'wpn_minigun',
   'wpn_rpg', 'wpn_katana', 'wpn_bat', 'wpn_chainsaw', 'wpn_raygun',
   'crate', 'ammo', 'health', 'muzzle', 'explosion', 'rocket', 'blood',
@@ -210,6 +220,8 @@ interface SpriteItem {
   tintFill?: number; // solid flash colour (hit/telegraph)
   tint?: number;
   wobble?: number; // walk-sway amplitude in radians (0/undefined = none)
+  frame?: number; // spritesheet frame (walk cycle)
+  size?: number; // square display size (spritesheet frames) — overrides `height`
 }
 
 export class GameScene extends Phaser.Scene {
@@ -239,6 +251,10 @@ export class GameScene extends Phaser.Scene {
   private bulletShapes = new Map<number, Phaser.GameObjects.Arc>();
   private rocketSprites = new Map<number, Phaser.GameObjects.Image>();
   private enemySprites = new Map<number, Phaser.GameObjects.Image>();
+  /** Walk-cycle phase per enemy id / player slot (render-only). */
+  private enemyPhase = new Map<number, number>();
+  private playerPhase = new Map<number, number>();
+  private playerLastPos = new Map<number, { x: number; y: number }>();
   private affixAuras = new Map<number, Phaser.GameObjects.Arc>(); // faint elite glow behind affixed enemies
   private affixTags = new Map<number, Phaser.GameObjects.Text>(); // letter tag on each elite aura (colour-blind aid: never colour-only)
   private hcOutlines = new Map<number, Phaser.GameObjects.Arc>(); // high-contrast: bright ring around every on-screen enemy
@@ -426,6 +442,11 @@ export class GameScene extends Phaser.Scene {
     // Only images block first render; audio is loaded in the background after
     // create() so a slow/stalled audio decode can never keep the game black.
     for (const key of ASSETS) this.load.image(key, `${ASSET_BASE}assets/${key}.png`);
+    for (const key of CHARS) {
+      const f = CHAR_ART[key].frame;
+      this.load.spritesheet(key, `${ASSET_BASE}assets/chars/${key}.png`, { frameWidth: f, frameHeight: f });
+      this.load.image(`${key}_dead`, `${ASSET_BASE}assets/chars/${key}_dead.png`);
+    }
   }
 
   /** Load all sound assets in the background; play the music bed once ready. */
@@ -584,7 +605,7 @@ export class GameScene extends Phaser.Scene {
     // Floor + per-room tint patches + walls from tiling textures; doors as switchable sprites.
     this.add
       .tileSprite(map.width / 2, map.height / 2, map.width, map.height, 'floor')
-      .setTileScale(0.25)
+      .setTileScale(0.5)
       .setDepth(DEPTH_FLOOR);
     for (const r of ROOM_TINTS) {
       this.add
@@ -593,7 +614,7 @@ export class GameScene extends Phaser.Scene {
     }
     const edges = this.add.graphics().setDepth(DEPTH_FLOOR + 0.5);
     for (const w of this.state.walls) {
-      this.add.tileSprite(w.x + w.w / 2, w.y + w.h / 2, w.w, w.h, 'wall').setTileScale(0.13);
+      this.add.tileSprite(w.x + w.w / 2, w.y + w.h / 2, w.w, w.h, 'wall').setTileScale(0.36).setTilePosition(w.x * 1.7, w.y * 1.3);
       // crisp boundary: dark outer stroke + lit inner top/left bevel, so walls
       // read as solid edges even at the dim edge of the flashlight.
       edges.lineStyle(3, 0x090a0e, 0.95);
@@ -607,7 +628,7 @@ export class GameScene extends Phaser.Scene {
     }
     this.doorSprites = this.state.doors.map((d) => {
       const img = this.add.image(d.x + d.w / 2, d.y + d.h / 2, 'door_closed');
-      img.setDisplaySize(d.w, d.h);
+      this.sizeDoor(img, d);
       return img;
     });
 
@@ -686,7 +707,7 @@ export class GameScene extends Phaser.Scene {
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
     this.pin(this.weaponIcon, 'bl');
-    this.setSpriteHeight(this.weaponIcon, 26);
+    this.setSpriteFit(this.weaponIcon, 36, 28);
     this.weaponHud = this.add
       .text(70, 468, '', { fontFamily: DISPLAY, fontSize: '17px', color: '#f4ead2', fontStyle: 'bold' })
       .setLetterSpacing(1)
@@ -1034,6 +1055,13 @@ export class GameScene extends Phaser.Scene {
       renderer: this.game.renderer.type === Phaser.WEBGL ? 'webgl' : 'canvas',
     };
     console.log('BENCH ' + JSON.stringify(out));
+    // also persist it: over a wireless device connection the JS console isn't streamed,
+    // but the app container's WebKit localStorage can be pulled with devicectl
+    try {
+      localStorage.setItem('deadlight.bench', JSON.stringify({ ...out, at: new Date().toISOString() }));
+    } catch {
+      /* storage blocked — the console line still has it */
+    }
     this.banner(`BENCH ${out.avgFps} FPS`, '#7dffa0');
   }
 
@@ -1669,7 +1697,7 @@ export class GameScene extends Phaser.Scene {
       if (rar.label === 'COMMON') skin.tint !== null ? this.boxRevealIcon.setTint(skin.tint) : this.boxRevealIcon.clearTint();
       else this.boxRevealIcon.setTint(rar.color);
       const pop = 1 + 0.1 * Math.sin(s.time * 10);
-      this.setSpriteHeight(this.boxRevealIcon, 30 * pop);
+      this.setSpriteFit(this.boxRevealIcon, 64 * pop, 30 * pop);
       this.boxRevealLabel
         .setVisible(true)
         .setText(rar.label)
@@ -1885,13 +1913,13 @@ export class GameScene extends Phaser.Scene {
         applySnapshot(this.state, this.guestNet!.latest);
         this.reconcilePrediction();
       }
-      this.predictLocal(input, dt);
+      this.predictLocal(input, dt * GAME_SPEED);
     } else {
       if (this.role === 'host') this.hostNet!.inputs[0] = input;
       const inputs = this.role === 'host' ? this.hostNet!.inputs : [input];
       // Seeded run threads this.simRng; a normal run passes undefined so stepSim's
       // default (Math.random) kicks in — normal play is unchanged.
-      alpha = this.loop.tick(dt, () => stepSim(this.state, inputs, SIM_DT, this.simRng));
+      alpha = this.loop.tick(dt * GAME_SPEED, () => stepSim(this.state, inputs, SIM_DT, this.simRng));
       if (this.role === 'host') {
         this.bcastAccum += dt;
         if (this.bcastAccum >= 1 / 30) {
@@ -1914,7 +1942,7 @@ export class GameScene extends Phaser.Scene {
       const fy = now.pos.y + Math.sin(now.aimAngle) * 30;
       if (wdef.kind !== 'melee' && now.weapon !== 'raygun' && now.weapon !== 'rpg') this.ejectCasing(now.pos.x, now.pos.y, now.aimAngle);
       const flash = this.add.image(fx, fy, 'muzzle').setRotation(now.aimAngle).setAlpha(0.95);
-      this.setSpriteHeight(flash, 20 + 14 * dmgFeel); // bigger guns flash bigger
+      this.setSpriteHeight(flash, 16 + 11 * dmgFeel); // bigger guns flash bigger
       this.time.delayedCall(45, () => flash.destroy());
       this.recoil = 5 * kick; // sprite shoved back along aim, decays fast in renderState
       this.lightPulses.push({ x: fx, y: fy, life: 0.09, max: 0.09, size: 110 + 60 * dmgFeel });
@@ -2155,7 +2183,7 @@ export class GameScene extends Phaser.Scene {
         // deterministic — this only tweens the Phaser sprite's scale.
         const img = this.enemySprites.get(e.id);
         if (img && img.visible) {
-          const base = (ZOMBIES[e.type].radius * 4.7) / img.texture.getSourceImage().height;
+          const base = charFrameSize(e.type, ZOMBIES[e.type].radius) / img.frame.height;
           this.tweens.killTweensOf(img); // restart cleanly on rapid re-hits (no scale drift)
           img.setScale(base);
           this.tweens.add({ targets: img, scale: base * 1.18, duration: 34, yoyo: true, ease: 'Quad.easeOut' });
@@ -2472,12 +2500,22 @@ export class GameScene extends Phaser.Scene {
       const kx = isLocal ? -Math.cos(src.aimAngle) * this.recoil : 0;
       const ky = isLocal ? -Math.sin(src.aimAngle) * this.recoil : 0;
 
+      const pArt = CHAR_ART.player;
+      const pSize = charFrameSize('player', PLAYER_RADIUS);
       let body = this.playerBodies.get(i);
       if (!body) {
-        body = this.add.image(0, 0, 'player');
-        this.setSpriteHeight(body, PLAYER_RADIUS * 4.2);
+        body = this.add.image(0, 0, 'player', 0);
+        body.setDisplaySize(pSize, pSize);
         this.playerBodies.set(i, body);
       }
+      // stride with the body's real on-screen speed (render positions already run at GAME_SPEED)
+      const last = this.playerLastPos.get(i) ?? { x: px, y: py };
+      const spd = dt > 0 ? Math.hypot(px - last.x, py - last.y) / dt : 0;
+      this.playerLastPos.set(i, { x: px, y: py });
+      let ph = this.playerPhase.get(i) ?? 0;
+      ph = src.downed ? ph : stepPhase(ph, spd / (PLAYER_SPEED * GAME_SPEED), PLAYER_LOOP_SEC, dt * GAME_SPEED);
+      this.playerPhase.set(i, ph);
+      body.setFrame(frameAt(ph, pArt.frames)).setDisplaySize(pSize, pSize);
       body.setPosition(px + kx, py + ky).setRotation(src.aimAngle - ART_FACING);
       if (src.downed) body.setTint(0x6a1418);
       else if (src.dash.timeLeft > 0) body.setTint(COLORS.dashTint);
@@ -2490,16 +2528,21 @@ export class GameScene extends Phaser.Scene {
         this.playerWeapons.set(i, wpn);
       }
       const wdef = WEAPONS[src.weapon];
-      const hand = wdef.kind === 'melee' ? 6 : 13;
       const wskin = weaponSkin(src.weapon);
+      // the weapon sits in the model's hands (measured from the rig), turned with the aim
+      const hf = pArt.hand ?? [0.2, 0];
+      const hx = hf[0] * pSize - (wdef.kind === 'melee' ? 6 : 0);
+      const hy = hf[1] * pSize;
+      const ca = Math.cos(src.aimAngle);
+      const sa = Math.sin(src.aimAngle);
       wpn
         .setVisible(!src.downed)
         .setTexture(wskin.key)
-        .setPosition(px + kx + Math.cos(src.aimAngle) * hand, py + ky + Math.sin(src.aimAngle) * hand)
+        .setPosition(px + kx + ca * hx - sa * hy, py + ky + sa * hx + ca * hy)
         .setRotation(src.aimAngle);
       if (wskin.tint !== null) wpn.setTint(wskin.tint);
       else wpn.clearTint();
-      this.setSpriteHeight(wpn, wdef.kind === 'melee' ? 26 : 20);
+      this.setSpriteLength(wpn, WEAPON_LEN[wskin.key] ?? 28);
 
       // downed → pulsing revive ring showing progress
       let ring = this.reviveRings.get(i);
@@ -2521,13 +2564,13 @@ export class GameScene extends Phaser.Scene {
         this.dashGhostCd -= dt;
         if (this.dashGhostCd <= 0) {
           this.dashGhostCd = 0.028;
-          const ghost = this.add.image(px, py, 'player').setRotation(body.rotation).setAlpha(0.35).setTint(COLORS.dashTint);
+          const ghost = this.add.image(px, py, 'player', body.frame.name).setRotation(body.rotation).setAlpha(0.35).setTint(COLORS.dashTint);
           ghost.setDisplaySize(body.displayWidth, body.displayHeight);
           this.tweens.add({ targets: ghost, alpha: 0, duration: 180, onComplete: () => ghost.destroy() });
         }
       }
     });
-    for (const [i, s] of this.playerBodies) if (!seenP.has(i)) (s.destroy(), this.playerBodies.delete(i));
+    for (const [i, s] of this.playerBodies) if (!seenP.has(i)) (s.destroy(), this.playerBodies.delete(i), this.playerPhase.delete(i), this.playerLastPos.delete(i));
     for (const [i, s] of this.playerWeapons) if (!seenP.has(i)) (s.destroy(), this.playerWeapons.delete(i));
     for (const [i, s] of this.reviveRings) if (!seenP.has(i)) (s.destroy(), this.reviveRings.delete(i));
     // retire teammate-status huds for slots no longer shown (solo, local, or dead)
@@ -2612,8 +2655,8 @@ export class GameScene extends Phaser.Scene {
     this.state.doors.forEach((d, i) => {
       this.doorSprites[i]
         .setTexture(d.open ? 'door_open' : 'door_closed')
-        .setDisplaySize(d.w, d.h)
-        .setAlpha(d.open ? 0.45 : 1);
+        .setAlpha(d.open ? 0.6 : 1);
+      this.sizeDoor(this.doorSprites[i], d);
     });
 
     const solids = mapSolids(this.state);
@@ -2656,7 +2699,7 @@ export class GameScene extends Phaser.Scene {
           x: b.pos.x,
           y: b.pos.y,
           texture: 'rocket',
-          height: 26,
+          height: 12,
           rotation: Math.atan2(b.vel.y, b.vel.x) - ART_FACING,
           visible: true,
         })),
@@ -2677,12 +2720,19 @@ export class GameScene extends Phaser.Scene {
         const sp = guest ? this.smooth(this.smoothEnemy, e.id, e.pos.x, e.pos.y, dt) : e.pos;
         if (e.affix === 'volatile') this.volatileIds.add(e.id); // detonates on death (like a boomer)
         const winding = (e.windup ?? 0) > 0;
+        const zdef = ZOMBIES[e.type];
+        const art = CHAR_ART[e.type];
+        let ph = this.enemyPhase.get(e.id) ?? seedPhase(e.id);
+        ph = stepPhase(ph, Math.hypot(e.vel.x, e.vel.y) / zdef.speed, art.loopSec, dt * GAME_SPEED);
+        this.enemyPhase.set(e.id, ph);
         return {
         id: e.id,
         x: sp.x,
         y: sp.y,
         texture: e.type,
-        height: ZOMBIES[e.type].radius * 4.7,
+        height: zdef.radius * 4.7,
+        size: charFrameSize(e.type, zdef.radius),
+        frame: frameAt(ph, art.frames),
         rotation: (e.vel.x || e.vel.y) ? Math.atan2(e.vel.y, e.vel.x) - ART_FACING : 0,
         visible: onScreen(e.pos.x, e.pos.y) && segmentClear(eye, e.pos, solids),
         // Hit-flash (white) always wins so hits stay readable; then boss telegraph;
@@ -2695,21 +2745,27 @@ export class GameScene extends Phaser.Scene {
           : undefined,
         // elite colour-code (colour-blind-safe remap when a mode is on) — hit-flash still wins
         tint: e.affix ? affixTint(e.affix, AFFIXES[e.affix].tint, this.settings.colorblind) : undefined,
-        wobble: e.boss ? 0.05 : 0.11, // shamble sway; heavier bodies sway less
+        wobble: e.boss ? 0.012 : 0.03, // a hint of sway on top of the real walk cycle
         };
       }),
       (lastX, lastY, id, img) => {
         this.tweens.killTweensOf(img); // stop any in-flight impact-punch before the sprite dies
-        if (img.texture.key === 'boomer' || this.volatileIds.has(id)) this.boomerExplode(lastX, lastY); // detonates on death
+        this.enemyPhase.delete(id);
+        const key = img.texture.key;
+        if (key === 'boomer' || this.volatileIds.has(id)) this.boomerExplode(lastX, lastY); // detonates on death
         this.spawnGore(lastX, lastY, killFeel); // pool + flying flesh/bone gibs, sprayed by weapon heft
-        // corpse: the sprite stays behind, blood-darkened, and slowly soaks away
+        // corpse: the model's own death pose stays behind, blood-darkened, and slowly soaks away
+        const art = CHAR_ART[key];
+        const deadKey = `${key}_dead`;
         const corpse = this.add
-          .image(lastX, lastY, img.texture.key)
-          .setRotation(img.rotation + (Math.random() - 0.5))
-          .setTint(0x3a1416)
-          .setAlpha(0.9)
+          .image(lastX, lastY, this.textures.exists(deadKey) ? deadKey : key)
+          .setRotation(img.rotation + (Math.random() - 0.5) * 0.6)
+          .setTint(0x8a6a68)
+          .setAlpha(0.95)
           .setDepth(DEPTH_BLOOD + 0.1);
-        corpse.setDisplaySize(img.displayWidth, img.displayHeight);
+        const k = art ? charFrameSize(key, ZOMBIES[key as EnemyType]?.radius ?? 13) / art.frame : 1;
+        if (art) corpse.setDisplaySize(art.deadW * k, art.deadH * k);
+        else corpse.setDisplaySize(img.displayWidth, img.displayHeight);
         this.tweens.add({ targets: corpse, alpha: 0, duration: 11000, onComplete: () => corpse.destroy() });
       },
     );
@@ -2774,10 +2830,10 @@ export class GameScene extends Phaser.Scene {
     // owned weapons render as chips beside the panel (tap / click / number keys)
     this.updateWeaponChips(lp);
     const hudSkin = weaponSkin(lp.weapon);
-    // HUD shows a clean light silhouette (the sprite art is dark-on-dark at this size);
-    // the skin's rarity tint, when there is one, colours the silhouette instead.
+    // HUD shows a clean light silhouette of the render (a black pistol vanishes on the dark
+    // glass otherwise); the skin's rarity tint, when there is one, colours the silhouette.
     this.weaponIcon.setTexture(hudSkin.key).setTintFill(hudSkin.tint ?? 0xdde3ea);
-    this.setSpriteHeight(this.weaponIcon, 26);
+    this.setSpriteFit(this.weaponIcon, 36, 28);
     // B7 — show the held weapon's Pack-a-Punch tier ("SMG ✦II") so the chase is legible.
     const tier = this.state.papTier[lp.weapon] ?? 0;
     const papTag = tier > 0 ? `PACK-A-PUNCH ${PAP_ROMAN[tier]}` : '';
@@ -3061,8 +3117,28 @@ export class GameScene extends Phaser.Scene {
 
   /** Scale an image to a display height, preserving the source aspect ratio. */
   private setSpriteHeight(img: Phaser.GameObjects.Image, height: number): void {
-    const src = img.texture.getSourceImage();
-    img.setDisplaySize((src.width / src.height) * height, height);
+    const f = img.frame; // the current frame, so spritesheets size by one cell, not the whole sheet
+    img.setDisplaySize((f.width / f.height) * height, height);
+  }
+
+  /** Size by the long (x) side — weapons are drawn side-on with real proportions. */
+  private setSpriteLength(img: Phaser.GameObjects.Image, length: number): void {
+    const f = img.frame;
+    img.setDisplaySize(length, (f.height / f.width) * length);
+  }
+
+  /** Fit inside a box, aspect preserved (HUD icons, box reveal). */
+  private setSpriteFit(img: Phaser.GameObjects.Image, maxW: number, maxH: number): void {
+    const f = img.frame;
+    const k = Math.min(maxW / f.width, maxH / f.height);
+    img.setDisplaySize(f.width * k, f.height * k);
+  }
+
+  /** Door art is a long horizontal bar: lay it along the neck (rotated for vertical doors). */
+  private sizeDoor(img: Phaser.GameObjects.Image, d: Door): void {
+    const vertical = d.h > d.w;
+    img.setRotation(vertical ? Math.PI / 2 : 0);
+    img.setDisplaySize(vertical ? d.h : d.w, vertical ? d.w : d.h);
   }
 
   private trackExplosions(): void {
@@ -3262,17 +3338,20 @@ export class GameScene extends Phaser.Scene {
     for (const it of items) {
       seen.add(it.id);
       let img = pool.get(it.id);
+      const size = (im: Phaser.GameObjects.Image) => (it.size ? im.setDisplaySize(it.size, it.size) : this.setSpriteHeight(im, it.height));
       if (!img) {
-        img = this.add.image(it.x, it.y, it.texture);
-        this.setSpriteHeight(img, it.height);
+        img = this.add.image(it.x, it.y, it.texture, it.frame ?? 0);
+        size(img);
         img.setAlpha(0.1); // rise out of the dark (frame-based, no tween dependency)
         pool.set(it.id, img);
       } else if (img.alpha < 1) {
         img.setAlpha(Math.min(1, img.alpha + 0.07));
       }
       if (img.texture.key !== it.texture) {
-        img.setTexture(it.texture);
-        this.setSpriteHeight(img, it.height);
+        img.setTexture(it.texture, it.frame ?? 0);
+        size(img);
+      } else if (it.frame !== undefined && String(img.frame.name) !== String(it.frame)) {
+        img.setFrame(it.frame, false, false); // same frame size → keep the display scale (and any hit-punch tween)
       }
       const sway = it.wobble ? Math.sin(t * 6 + it.id * 2.13) * it.wobble : 0;
       img.setPosition(it.x, it.y).setRotation(it.rotation + sway).setVisible(it.visible);

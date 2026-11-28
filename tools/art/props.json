@@ -1,0 +1,160 @@
+{
+  "styles": {
+    "tile": "Seamless tileable game texture, perfectly flat orthographic top-down view looking straight down, edge to edge, no perspective, no vignette, no objects, no characters, no text, even diffuse lighting with no cast shadows, gritty realistic survival-horror art direction, high detail.",
+    "top": "Single game sprite seen from directly above (strict top-down orthographic view), centered, fully inside the frame with margin, transparent background, no drop shadow, no text, no logo, gritty realistic survival-horror art direction, high detail PBR look, crisp readable silhouette.",
+    "side": "Single game weapon sprite, strict side view, pointing to the RIGHT (muzzle or tip on the right side), horizontal, centered and filling most of the frame width with a small margin, transparent background, no drop shadow, no hands, no text, no logo, realistic AAA game weapon render, worn dark gunmetal with subtle scratches and edge wear, soft studio rim light, crisp readable silhouette."
+  },
+  "items": [
+    {
+      "name": "floor",
+      "style": "tile",
+      "size": "1024x1024",
+      "out": "art-src/props/floor.png",
+      "prompt": "SUBJECT: the floor of an abandoned underground facility: large worn dark grey concrete slabs with faint seams, hairline cracks, oil stains, faded dried blood smears, grime and dust, a few scattered tiny debris specks. Mid-dark value overall (it is lit only by a flashlight in game), muted cold grey with slight warm brown grime."
+    },
+    {
+      "name": "wall",
+      "style": "tile",
+      "size": "1024x1024",
+      "out": "art-src/props/wall.png",
+      "prompt": "SUBJECT: the top of a massive solid mass of collapsed rock and broken reinforced concrete: dark charcoal rubble, chunks of concrete, exposed rusty rebar, cracked bedrock. Clearly darker and rougher than a floor so it reads as solid impassable ground."
+    },
+    {
+      "name": "door_closed",
+      "style": "top",
+      "size": "1536x1024",
+      "out": "art-src/props/door_closed.png",
+      "prompt": "SUBJECT: a long narrow heavy steel security barricade gate seen from directly above, a horizontal bar roughly 6 times longer than it is thick, riveted rusted steel plates with yellow-and-black hazard stripes on both ends and a red warning lamp strip along the middle."
+    },
+    {
+      "name": "door_open",
+      "style": "top",
+      "size": "1536x1024",
+      "out": "art-src/props/door_open.png",
+      "prompt": "SUBJECT: an open doorway threshold seen from directly above: a long narrow horizontal steel floor rail and grate strip, roughly 6 times longer than it is thick, worn metal with faded yellow-black hazard stripes at both ends, the gate retracted."
+    },
+    {
+      "name": "crate",
+      "style": "top",
+      "size": "1024x1024",
+      "out": "art-src/props/crate.png",
+      "prompt": "SUBJECT: a square reinforced wooden barricade crate seen from directly above: thick planks, steel corner brackets and bolts, metal strapping across it, scuffed and splintered, filling most of the frame."
+    },
+    {
+      "name": "ammo",
+      "style": "top",
+      "size": "1024x1024",
+      "out": "art-src/props/ammo.png",
+      "prompt": "SUBJECT: an olive-green military ammunition can seen from directly above with its lid open showing brass rifle cartridges inside, a yellow stencil band, carry handle."
+    },
+    {
+      "name": "health",
+      "style": "top",
+      "size": "1024x1024",
+      "out": "art-src/props/health.png",
+      "prompt": "SUBJECT: a white hard-shell first-aid medkit case seen from directly above with a bold bright GREEN medical cross on the lid, black latches, slightly scuffed."
+    },
+    {
+      "name": "blood",
+      "style": "top",
+      "size": "1024x1024",
+      "out": "art-src/props/blood.png",
+      "prompt": "SUBJECT: a fresh dark crimson blood splatter decal on transparent background: a central glossy pool with radiating spatter droplets and streaks, realistic, no floor visible."
+    },
+    {
+      "name": "explosion",
+      "style": "top",
+      "size": "1024x1024",
+      "out": "art-src/props/explosion.png",
+      "prompt": "SUBJECT: a round burst of fire for a video game visual effect, seen from above: bright yellow-white hot core, orange and red flames, dark grey smoke puffs around the rim, a few sparks, radial composition, on transparent background.",
+      "aspect": "1:1"
+    },
+    {
+      "name": "muzzle",
+      "style": "side",
+      "size": "1536x1024",
+      "out": "art-src/props/muzzle.png",
+      "prompt": "SUBJECT: a gun muzzle flash seen from the side, a bright white-yellow core with sharp orange star-shaped flame spikes blasting to the right, on transparent background, no gun."
+    },
+    {
+      "name": "rocket",
+      "style": "side",
+      "size": "1536x1024",
+      "out": "art-src/props/rocket.png",
+      "prompt": "SUBJECT: a video game projectile prop: a small olive-green finned rocket with a pointed nose on the right and a short orange exhaust flame at the tail on the left.",
+      "aspect": "16:9"
+    },
+    {
+      "name": "wpn_pistol",
+      "style": "side",
+      "size": "1536x1024",
+      "out": "art-src/props/wpn_pistol.png",
+      "prompt": "SUBJECT: a modern black semi-automatic 9mm pistol."
+    },
+    {
+      "name": "wpn_smg",
+      "style": "side",
+      "size": "1536x1024",
+      "out": "art-src/props/wpn_smg.png",
+      "prompt": "SUBJECT: a video game weapon prop: a compact matte-black submachine gun with a folding stock and a straight magazine."
+    },
+    {
+      "name": "wpn_shotgun",
+      "style": "side",
+      "size": "1536x1024",
+      "out": "art-src/props/wpn_shotgun.png",
+      "prompt": "SUBJECT: a video game weapon prop: a pump-action shotgun with a worn wooden stock and wooden pump and a dark steel barrel."
+    },
+    {
+      "name": "wpn_machinegun",
+      "style": "side",
+      "size": "1536x1024",
+      "out": "art-src/props/wpn_machinegun.png",
+      "prompt": "SUBJECT: a heavy belt-fed light machine gun with a bipod folded under the barrel and a box magazine with a brass ammo belt."
+    },
+    {
+      "name": "wpn_minigun",
+      "style": "side",
+      "size": "1536x1024",
+      "out": "art-src/props/wpn_minigun.png",
+      "prompt": "SUBJECT: a video game weapon prop: a six-barrel rotary minigun with a big cylindrical motor housing at the back and a carry handle on top.",
+      "aspect": "16:9"
+    },
+    {
+      "name": "wpn_rpg",
+      "style": "side",
+      "size": "1536x1024",
+      "out": "art-src/props/wpn_rpg.png",
+      "prompt": "SUBJECT: a video game weapon prop: an olive-green shoulder-carried launcher tube with a pointed olive warhead fitted at the right end, a simple grip and a small sight.",
+      "aspect": "16:9"
+    },
+    {
+      "name": "wpn_katana",
+      "style": "side",
+      "size": "1536x1024",
+      "out": "art-src/props/wpn_katana.png",
+      "prompt": "SUBJECT: a katana sword with a black wrapped handle on the left, gold guard, and a long gleaming steel blade with a few blood drops pointing to the right."
+    },
+    {
+      "name": "wpn_bat",
+      "style": "side",
+      "size": "1536x1024",
+      "out": "art-src/props/wpn_bat.png",
+      "prompt": "SUBJECT: a wooden baseball bat wrapped with barbed wire and spiked with nails, taped grip on the left, bloody thick end on the right."
+    },
+    {
+      "name": "wpn_chainsaw",
+      "style": "side",
+      "size": "1536x1024",
+      "out": "art-src/props/wpn_chainsaw.png",
+      "prompt": "SUBJECT: a heavy orange-and-black chainsaw with a long guide bar and chain pointing to the right, engine body and handle on the left, blood on the chain."
+    },
+    {
+      "name": "wpn_raygun",
+      "style": "side",
+      "size": "1536x1024",
+      "out": "art-src/props/wpn_raygun.png",
+      "prompt": "SUBJECT: a retro-futuristic 1950s sci-fi ray pistol: chunky chrome and dark-red body, glowing green energy coil rings along the barrel, bulbous emitter tip on the right, original design."
+    }
+  ]
+}
