@@ -26,7 +26,8 @@ import {
 } from '../config';
 import { AFFIXES, affixExplodesOnDeath } from '../sim/affix';
 import { evolutionReady, interactCost, interactReady, nearestBuyable } from '../sim/cod';
-import { canPlaceDeployable, deployCost } from '../sim/deployables';
+import { canPlaceDeployable, deployCost, deployCount, deployMax } from '../sim/deployables';
+import { pickTarget, type AimCandidate } from './aimassist';
 import { ZOMBIES, spawnEnemy } from '../sim/enemies';
 import { buildMap, mapSolids } from '../sim/map';
 import { PERKS, effectiveMaxHp, rerollCost, type PerkId } from '../sim/perks';
@@ -35,7 +36,7 @@ import { hashSeed, mulberry32 } from '../sim/rng';
 import { createGameState } from '../sim/state';
 import { stepSim } from '../sim/step';
 import { recordScore } from './scores';
-import { TIPS, createTipQueue, enqueueTip, loadSeenTips, markTipSeen, tickTipQueue, type TipId, type TipQueueState } from './tips';
+import { tipText, createTipQueue, enqueueTip, loadSeenTips, markTipSeen, tickTipQueue, type TipId, type TipQueueState } from './tips';
 import { affixTint, getSettings, powerupColor, scaledFlash, scaledShake, type Settings } from './settings';
 import { BED_BASE, bedVolume, lerpTo, tensionVolume } from './music';
 import { applyLoadout } from './loadouts';
@@ -312,6 +313,9 @@ export class GameScene extends Phaser.Scene {
   private pauseUi: { show: (on: boolean) => void } | null = null;
   private pauseBtn?: Phaser.GameObjects.Container;
   private weaponChips: { c: Phaser.GameObjects.Container; bg: Phaser.GameObjects.Rectangle; t: Phaser.GameObjects.Text }[] = [];
+  private touchUse: string | null = null; // touch: label of the actionable interaction nearby (USE button)
+  private reticle?: Phaser.GameObjects.Arc; // touch: ring on the auto/assist aim target
+  private frameSolids: ReturnType<typeof mapSolids> | null = null; // LOS blockers, computed once per frame on demand
   private static readonly CHIP_W = 92;
   private cashHud!: Phaser.GameObjects.Text;
   // B9 — onboarding: contextual just-in-time tips. A pure queue (one tip at a time)
@@ -328,10 +332,10 @@ export class GameScene extends Phaser.Scene {
   private circlePool: Phaser.GameObjects.Arc[] = [];
   // between-wave shop (Phaser-native, host-authoritative buys via InputCollector)
   private shopRoot!: Phaser.GameObjects.Container;
-  private shopButtons: { bg: Phaser.GameObjects.Rectangle; label: Phaser.GameObjects.Text; cost: Phaser.GameObjects.Text; item: number }[] = [];
+  private shopButtons: { bg: Phaser.GameObjects.Rectangle; label: Phaser.GameObjects.Text; cost: Phaser.GameObjects.Text; item: number; def?: 'barricade' | 'trap' }[] = [];
   // screen-space hit rects (manual hit-testing — Phaser input on a scrollFactor-0
   // container mis-tests once the camera scrolls, so we test pointer.x/y ourselves)
-  private shopHit: { x0: number; y0: number; x1: number; y1: number; i: number }[] = [];
+  private shopHit: { x0: number; y0: number; x1: number; y1: number; i: number; def?: 'barricade' | 'trap' }[] = [];
   private draftHit: { x0: number; y0: number; x1: number; y1: number; i: number }[] = [];
   private banishHit: { x0: number; y0: number; x1: number; y1: number; i: number }[] = []; // ✕ per card
   private rerollHit: { x0: number; y0: number; x1: number; y1: number } | null = null; // reroll button
@@ -584,6 +588,8 @@ export class GameScene extends Phaser.Scene {
     // A10: virtual touch controls. Reads multi-touch and overlays PlayerInput in
     // update(); hidden + inert on non-touch devices so desktop is unaffected.
     this.touch = new TouchControls(this, this.inputCollector, (x, y) => this.uiClaimsAt(x, y));
+    this.touch.setAimAssist((dx, dy, mode, sticky) => this.touchAimTarget(dx, dy, mode, sticky));
+    this.reticle = this.add.circle(0, 0, 20, 0xff4a4a, 0).setStrokeStyle(2, 0xff6a5a, 0.9).setDepth(DEPTH_HUD - 4).setVisible(false);
 
     // Darkness overlay: fill a screen-sized render texture pinned to the camera,
     // erase soft light textures out of it (in screen space). Screen-sized + camera
@@ -866,9 +872,9 @@ export class GameScene extends Phaser.Scene {
     const n = show ? Math.min(9, lp.owned.length) : 0;
     while (this.weaponChips.length < n) {
       const i = this.weaponChips.length;
-      const bg = this.add.rectangle(0, 0, GameScene.CHIP_W, 34, 0x0c120e, 0.82).setStrokeStyle(1, 0x3a4a3e, 0.9);
-      const t = this.add.text(0, 0, '', { fontFamily: MONO, fontSize: '12px', color: '#cfd8d2', fontStyle: 'bold' }).setOrigin(0.5);
-      const c = this.add.container(0, 0, [bg, t]).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setSize(GameScene.CHIP_W, 34);
+      const bg = this.add.rectangle(0, 0, GameScene.CHIP_W, 40, 0x0c120e, 0.82).setStrokeStyle(1, 0x3a4a3e, 0.9);
+      const t = this.add.text(0, 0, '', { fontFamily: MONO, fontSize: '13px', color: '#cfd8d2', fontStyle: 'bold' }).setOrigin(0.5);
+      const c = this.add.container(0, 0, [bg, t]).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setSize(GameScene.CHIP_W, 40);
       this.addTap(c, () => this.inputCollector.requestWeaponSlot(i), 5);
       this.weaponChips.push({ c, bg, t });
     }
@@ -880,7 +886,7 @@ export class GameScene extends Phaser.Scene {
     const cw = n > 0 ? Math.max(54, Math.min(GameScene.CHIP_W, Math.floor((avail - (n - 1) * gap) / n))) : GameScene.CHIP_W;
     const fit = Math.max(1, Math.min(n, Math.floor((avail + gap) / (cw + gap))));
     const y = this.weaponHud.y + this.weaponHud.height / 2;
-    const maxChars = Math.max(3, Math.floor((cw - 10) / 7.2));
+    const maxChars = Math.max(3, Math.floor((cw - 10) / 7.8));
     this.weaponChips.forEach((chip, i) => {
       if (i >= n || i >= fit) {
         chip.c.setVisible(false);
@@ -889,9 +895,9 @@ export class GameScene extends Phaser.Scene {
       const id = lp.owned[i];
       const sel = id === lp.weapon;
       const name = WEAPONS[id].name;
-      chip.c.setPosition(left + i * (cw + gap) + cw / 2, y).setVisible(true).setSize(cw, 34);
+      chip.c.setPosition(left + i * (cw + gap) + cw / 2, y).setVisible(true).setSize(cw, 40);
       chip.t.setText(name.length > maxChars ? name.slice(0, maxChars - 1) + '…' : name).setColor(sel ? '#ffe08a' : '#cfd8d2');
-      chip.bg.setSize(cw, 34).setStrokeStyle(sel ? 2 : 1, sel ? 0xf2c14e : 0x3a4a3e, 0.95).setFillStyle(sel ? 0x2a2410 : 0x0c120e, 0.82);
+      chip.bg.setSize(cw, 40).setStrokeStyle(sel ? 2 : 1, sel ? 0xf2c14e : 0x3a4a3e, 0.95).setFillStyle(sel ? 0x2a2410 : 0x0c120e, 0.82);
     });
     // seeded-run strip sits above the chip row on touch
     if (this.dailyHud && this.touch.active) {
@@ -1005,6 +1011,53 @@ export class GameScene extends Phaser.Scene {
     this.touch.reset();
     if (this.role === 'solo' && !this.state.gameOver) this.setPaused(true);
     if (this.role === 'guest') this.guestNet?.sendInput(emptyInput());
+  }
+
+  /**
+   * Touch aim help: the zombies the player can actually SEE (on screen, clear line of
+   * sight, in weapon reach) handed to pickTarget(). Input layer only — the sim still
+   * just receives an aim point.
+   */
+  private touchAimTarget(dirX: number, dirY: number, mode: 'auto' | 'assist', sticky: number | null): AimCandidate | null {
+    const lp = this.local();
+    if (!isUp(lp)) return null;
+    const def = WEAPONS[lp.weapon];
+    const range = def.kind === 'melee' ? (def.range ?? 60) + 110 : 560;
+    const view = this.cameras.main.worldView;
+    const solids = (this.frameSolids ??= mapSolids(this.state));
+    const cands: AimCandidate[] = [];
+    for (const e of this.state.enemies) {
+      if (e.hp <= 0) continue;
+      if (e.pos.x < view.x - 20 || e.pos.x > view.right + 20 || e.pos.y < view.y - 20 || e.pos.y > view.bottom + 20) continue;
+      const dx = e.pos.x - lp.pos.x;
+      const dy = e.pos.y - lp.pos.y;
+      if (dx * dx + dy * dy > range * range) continue;
+      if (!segmentClear(lp.pos, e.pos, solids)) continue;
+      cands.push({ id: e.id, x: e.pos.x, y: e.pos.y });
+    }
+    return pickTarget(lp.pos, { x: dirX, y: dirY }, mode, cands, { range, cone: 0.26, stickyId: sticky });
+  }
+
+  /**
+   * Touch shop: buy a barricade / trap and drop it on the nearest free spot in front of
+   * the player (facing first, then fanning out to the sides, then behind). Sends the
+   * sim's normal place request, so cost / cap / range rules and notices all still apply.
+   */
+  private placeDefense(kind: 'barricade' | 'trap'): void {
+    const lp = this.local();
+    const a0 = lp.aimAngle;
+    for (const dist of [100, 140, 70]) {
+      for (const da of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, Math.PI]) {
+        const x = lp.pos.x + Math.cos(a0 + da) * dist;
+        const y = lp.pos.y + Math.sin(a0 + da) * dist;
+        if (canPlaceDeployable(this.state, lp, x, y, kind)) {
+          this.inputCollector.requestPlaceKind(kind, x, y);
+          return;
+        }
+      }
+    }
+    // nothing valid (no cash / at the cap / boxed in): still ask, so the sim says why
+    this.inputCollector.requestPlaceKind(kind, lp.pos.x + Math.cos(a0) * 100, lp.pos.y + Math.sin(a0) * 100);
   }
 
   /** Leave the run and go back to the lobby (drops any co-op connection). */
@@ -1167,7 +1220,13 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     if (this.state.wave.phase === 'intermission') {
-      for (const c of this.shopHit) if (GameScene.hit(px, py, c)) { this.inputCollector.requestBuy(c.i); haptic('light'); return; }
+      for (const c of this.shopHit) {
+        if (!GameScene.hit(px, py, c)) continue;
+        if (c.def) this.placeDefense(c.def);
+        else this.inputCollector.requestBuy(c.i);
+        haptic('light');
+        return;
+      }
     }
   }
 
@@ -1211,7 +1270,11 @@ export class GameScene extends Phaser.Scene {
     const cellH = 40;
     const gapX = 10;
     const gapY = 6;
-    const rows = Math.ceil(SHOP.length / 2);
+    // touch: the build bar has no button any more — barricades / traps are bought here and
+    // dropped in front of you (placeDefense). Keyboard players keep [B] build mode.
+    const cells: { item: number; def?: 'barricade' | 'trap' }[] = SHOP.map((_x, i) => ({ item: i }));
+    if (this.touch.active) cells.push({ item: -1, def: 'barricade' }, { item: -1, def: 'trap' });
+    const rows = Math.ceil(cells.length / 2);
     const gridW = 2 * cellW + gapX;
     const gridH = rows * cellH + (rows - 1) * gapY;
     const panelW = gridW + 24;
@@ -1223,17 +1286,18 @@ export class GameScene extends Phaser.Scene {
     const title = this.add.text(480, top + 18, 'SHOP  ·  between waves', { fontFamily: MONO, fontSize: '14px', color: '#8fef9f' }).setOrigin(0.5);
     this.shopRoot.add([panel, title]);
     this.shopPanelRect = { x0: 480 - panelW / 2, y0: top, x1: 480 + panelW / 2, y1: top + panelH };
-    SHOP.forEach((_item, i) => {
+    cells.forEach((cell, i) => {
       const r = Math.floor(i / 2);
-      const lastAlone = i === SHOP.length - 1 && SHOP.length % 2 === 1;
+      const lastAlone = i === cells.length - 1 && cells.length % 2 === 1;
       const cx = lastAlone ? 480 : 480 - gridW / 2 + (i % 2) * (cellW + gapX) + cellW / 2;
       const cy = gridTop + r * (cellH + gapY) + cellH / 2;
       const bg = this.add.rectangle(cx, cy, cellW, cellH, 0x101a12).setStrokeStyle(1, 0x233);
       const label = this.add.text(cx - cellW / 2 + 10, cy, '', { fontFamily: MONO, fontSize: '14px', color: '#cfe8d4' }).setOrigin(0, 0.5);
       const cost = this.add.text(cx + cellW / 2 - 10, cy, '', { fontFamily: MONO, fontSize: '14px', color: '#cfe8d4', fontStyle: 'bold' }).setOrigin(1, 0.5);
       this.shopRoot.add([bg, label, cost]);
-      this.shopButtons.push({ bg, label, cost, item: i });
-      this.shopHit.push({ x0: cx - cellW / 2, y0: cy - cellH / 2 - gapY / 2, x1: cx + cellW / 2, y1: cy + cellH / 2 + gapY / 2, i });
+      if (cell.def) bg.setStrokeStyle(1, 0x5a4a20); // defences read as their own group
+      this.shopButtons.push({ bg, label, cost, item: cell.item, def: cell.def });
+      this.shopHit.push({ x0: cx - cellW / 2, y0: cy - cellH / 2 - gapY / 2, x1: cx + cellW / 2, y1: cy + cellH / 2 + gapY / 2, i: cell.item, def: cell.def });
     });
     const hint = this.add
       .text(480, gridTop + gridH + 15, this.touch.active ? 'tap to buy' : 'click to buy', { fontFamily: MONO, fontSize: '11px', color: '#4d6b55' })
@@ -1496,7 +1560,11 @@ export class GameScene extends Phaser.Scene {
       const door = this.nearestPayDoor(lp);
       if (door) prompt = `[F] Open Door — $${door.cost}`;
     }
-    this.codPrompt.setText(prompt).setVisible(prompt !== '');
+    // Touch: an actionable "[F] …" prompt becomes the contextual USE button's label
+    // (tap it); info-only prompts (NEEDS POWER / MAX) stay as text.
+    const actionable = prompt.startsWith('[F] ');
+    this.touchUse = this.touch.active && actionable ? prompt.slice(4).toUpperCase() : null;
+    this.codPrompt.setText(prompt).setVisible(prompt !== '' && !this.touchUse);
     // announcer banner (+ caption its callouts on the rising edge, e.g. "[MAX AMMO]")
     if (s.noticeT > 0 && s.notice) {
       this.codNotice.setText(s.notice).setVisible(true).setAlpha(Math.min(1, s.noticeT));
@@ -1626,8 +1694,19 @@ export class GameScene extends Phaser.Scene {
     this.pointerOverUI = this.uiClaimsAt(ptr.x, ptr.y);
     const input = this.inputCollector.sample();
     // A10: overlay virtual-stick + button state onto the sampled input (no-op on
-    // desktop). Right stick is a direction → world point relative to the local player.
+    // desktop). Right stick: held = auto-target, dragged = aim (+assist) — see touch.ts.
+    this.frameSolids = null;
+    this.touch.setContext({
+      use: this.touchUse,
+      zedReady: this.state.zedCharge >= 1 && !(this.state.zedTime > 0),
+      coop: this.role !== 'solo',
+    });
     this.touch.apply(input, this.local().pos);
+    const tgt = this.touch.target;
+    if (this.reticle) {
+      this.reticle.setVisible(!!tgt);
+      if (tgt) this.reticle.setPosition(tgt.x, tgt.y).setScale(1 + 0.08 * Math.sin(this.time.now / 90));
+    }
     this.updateFps(dt);
     if (this.bench) this.benchTick(input, deltaMs);
     // don't fire the weapon when clicking a shop button or picking a perk
@@ -1703,7 +1782,7 @@ export class GameScene extends Phaser.Scene {
     if (this.tipsSeen.has(id)) return;
     this.tipsSeen.add(id);
     markTipSeen(id);
-    enqueueTip(this.tipQueue, id, TIPS[id]);
+    enqueueTip(this.tipQueue, id, tipText(id, this.touch.active));
   }
 
   /** B9 — detect first-time onboarding situations, drive the tip queue, render the toast. */
@@ -2468,7 +2547,7 @@ export class GameScene extends Phaser.Scene {
       const glow = 0.55 + 0.45 * Math.sin(this.state.time * 6);
       this.zedMeterFill.width = 200;
       this.zedMeterFill.setFillStyle(0x6fd0ff);
-      this.zedMeterLabel.setText('ZED-TIME  [X] READY').setColor('#bfe8ff').setAlpha(glow);
+      this.zedMeterLabel.setText(this.touch.active ? 'ZED-TIME  READY · tap ZED' : 'ZED-TIME  [X] READY').setColor('#bfe8ff').setAlpha(glow);
     } else {
       this.zedMeterFill.width = 200 * zc;
       this.zedMeterFill.setFillStyle(0x2b6bff);
@@ -2604,16 +2683,29 @@ export class GameScene extends Phaser.Scene {
     this.shopRoot.setVisible(open);
     if (!open) return;
     const ptr = this.toBase(this.input.activePointer.x, this.input.activePointer.y);
-    for (const b of this.shopButtons) {
-      const item = SHOP[b.item];
-      const afford = this.state.cash >= item.cost;
-      const hovered = GameScene.hit(ptr.x, ptr.y, this.shopHit[b.item]);
-      b.label.setText(item.name);
-      b.cost.setText(`$${item.cost}`);
+    this.shopButtons.forEach((b, bi) => {
+      const hovered = GameScene.hit(ptr.x, ptr.y, this.shopHit[bi]);
+      let name: string;
+      let price: number;
+      let afford: boolean;
+      if (b.def) {
+        const n = deployCount(this.state, b.def);
+        const max = deployMax(b.def);
+        name = `${b.def === 'barricade' ? 'Barricade' : 'Shock Trap'}  ${n}/${max}`;
+        price = deployCost(b.def);
+        afford = this.state.cash >= price && n < max;
+      } else {
+        const item = SHOP[b.item];
+        name = item.name;
+        price = item.cost;
+        afford = this.state.cash >= price;
+      }
+      b.label.setText(name);
+      b.cost.setText(`$${price}`);
       b.label.setColor(afford ? '#cfe8d4' : '#5a6b60');
       b.cost.setColor(afford ? '#7dffa0' : '#5a6b60');
       b.bg.setFillStyle(hovered ? 0x1c3323 : 0x101a12).setAlpha(afford ? 1 : 0.5);
-    }
+    });
   }
 
   /** Show/refresh the perk-draft cards while a draft is pending. */

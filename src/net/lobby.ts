@@ -136,13 +136,13 @@ export function showLobby(): Promise<GameConfig> {
       const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
       const touchControls: [string, string][] = [
         ['Left thumb', 'move (push far to sprint)'],
-        ['Right thumb', 'aim + auto-fire'],
+        ['Right thumb', 'hold = auto-aim the nearest zombie + fire · drag = aim yourself'],
         ['DASH', 'dodge (i-frames)'],
-        ['WPN / chips', 'cycle / tap a weapon'],
-        ['USE', 'interact · buy (doors / box / Pack-a-Punch / walls / power)'],
-        ['BLD', 'build: aim the right stick, release to place'],
-        ['PING', 'mark where you aim'],
-        ['ZED', 'Zed-Time (when the meter is full)'],
+        ['Pop-up button', 'appears next to doors / box / walls / Pack-a-Punch / power — tap it'],
+        ['ZED', 'appears when the Zed-Time meter is full'],
+        ['Weapon chips', 'tap to switch guns'],
+        ['Shop', 'between waves: guns, ammo, barricades & traps'],
+        ['PING', 'co-op only: mark where you aim'],
         ['II', 'pause'],
       ];
       const keyControls: [string, string][] = [

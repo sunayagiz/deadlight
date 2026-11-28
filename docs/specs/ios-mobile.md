@@ -165,3 +165,30 @@ Alternatives we rejected:
   - an FPS readout at wave 10+.
 - **Co-op:** the iPhone app ↔ the Mac browser on the same Wi-Fi, and
   cellular ↔ Wi-Fi for the TURN path.
+
+## Decision log
+
+### 2026-11-28: simplified touch controls ("fewer buttons")
+Patron asked for simpler mobile play with fewer buttons. Six always-on buttons
+(ZED/BLD/WPN/PING/USE/DASH) became one always-on button plus context buttons.
+
+- **Left thumb:** move; push far to sprint. Unchanged.
+- **Right thumb:**
+  - Hold, without dragging: auto-target the nearest visible zombie (sticky) and
+    fire.
+  - Drag: manual aim with a ±15° snap onto zombies.
+  - "Visible" means on screen with a clear line of sight, so auto-aim never
+    reveals hidden zombies. A ring marks the current target.
+  - Logic lives in `src/game/aimassist.ts` and is unit-tested.
+- **DASH:** the only button that is always on screen (big, bottom-right).
+- **USE:** appears only next to something actionable (door, box, wall gun,
+  Pack-a-Punch, power) and is labelled with that action. Info-only prompts stay
+  as text.
+- **ZED:** appears only when the Zed meter is full, with a pulse.
+- **PING:** shown only in co-op, small, next to pause.
+- **WPN removed:** switch weapons by tapping the weapon chips.
+- **BLD removed:** Barricade and Shock Trap are touch-only shop cells. They
+  drop on the nearest free spot in front of the player and the sim's
+  cost/cap/range rules still apply.
+- Onboarding tips and the ZED label use touch wording on touch devices.
+- Keyboard/mouse play is unchanged. `src/sim/` is untouched.
