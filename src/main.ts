@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { GameScene } from './game/GameScene';
 import { CinematicFX } from './game/cinematic';
+import { loadFonts } from './game/fonts';
 import { todayYYYYMMDD } from './game/scores';
 import { showLobby } from './net/lobby';
 import { setSession } from './net/session';
@@ -27,6 +28,11 @@ document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: fals
     }
   }
 }
+
+// Start fetching the HUD font immediately (the lobby shows meanwhile); launch() is
+// only ever reached after it resolves (see the awaits below), so canvas text never
+// rasterises with a fallback face.
+const fontsReady = loadFonts();
 
 function launch(): Phaser.Game {
   return new Phaser.Game({
@@ -74,7 +80,7 @@ if (coop) {
         setTimeout(() => {
           hostNet.start(2);
           setSession({ role: 'host', net: hostNet, players: 2 });
-          expose(launch());
+          void fontsReady.then(() => expose(launch()));
         }, 1500);
       },
     }).then((n) => {
@@ -86,7 +92,7 @@ if (coop) {
       onStart: () => {
         console.log('COOP guest: match started ' + code);
         setSession({ role: 'guest', net: guestNet, you: guestNet.you });
-        expose(launch());
+        void fontsReady.then(() => expose(launch()));
       },
     }).then((n) => {
       guestNet = n;
@@ -101,10 +107,11 @@ if (coop) {
     modeParam === 'extraction' || modeParam === 'defend' ? modeParam : undefined;
   setSession({ role: 'solo', seed, mode });
   // Debug/playtest runs only: expose the game so automated playtests can read state.
-  (window as unknown as { __deadlight?: Phaser.Game }).__deadlight = launch();
+  void fontsReady.then(() => ((window as unknown as { __deadlight?: Phaser.Game }).__deadlight = launch()));
 } else {
-  showLobby().then((cfg) => {
+  showLobby().then(async (cfg) => {
     setSession(cfg);
+    await fontsReady;
     launch();
   });
 }

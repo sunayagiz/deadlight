@@ -1,9 +1,10 @@
 import Phaser from 'phaser';
-import { MONO } from './fonts';
+import { DISPLAY } from './fonts';
 import type { PlayerInput } from '../sim/types';
 import type { InputCollector } from './input';
 import { place, type Layout } from './layout';
 import type { AimCandidate } from './aimassist';
+import { GLASS, drawGlass, drawIcon, type IconKind } from './ui';
 
 /**
  * Pure helper: turn a raw thumb offset (dx,dy from the stick origin) into a unit
@@ -70,7 +71,11 @@ interface Btn {
   r: number; // base radius (circles) / half-height (pill)
   anchor: 'br' | 'tr';
   pill: boolean;
-  shape: Phaser.GameObjects.Arc | Phaser.GameObjects.Rectangle;
+  shape: Phaser.GameObjects.Arc | Phaser.GameObjects.Rectangle; // hit area + glass body (pill: invisible hit rect)
+  pillG?: Phaser.GameObjects.Graphics; // pill body (rounded glass, redrawn on label change)
+  ring?: Phaser.GameObjects.Arc; // soft outer glow ring
+  icon?: Phaser.GameObjects.Graphics;
+  iconKind?: IconKind;
   text: Phaser.GameObjects.Text;
   shown: boolean; // context says this button should be on screen
 }
@@ -126,10 +131,11 @@ export class TouchControls {
     scene.input.addPointer(3);
     this.enabled = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
-    this.leftBase = scene.add.circle(0, 0, STICK_RADIUS, 0xffffff, 0.06).setStrokeStyle(2, 0x9fb4d8, 0.4).setScrollFactor(0).setDepth(DEPTH).setVisible(false);
-    this.leftKnob = scene.add.circle(0, 0, 30, 0xcfe8ff, 0.22).setStrokeStyle(2, 0x9fb4d8, 0.7).setScrollFactor(0).setDepth(DEPTH).setVisible(false);
-    this.rightBase = scene.add.circle(0, 0, AIM_RADIUS, 0xff8a7a, 0.06).setStrokeStyle(2, 0xff9090, 0.4).setScrollFactor(0).setDepth(DEPTH).setVisible(false);
-    this.rightKnob = scene.add.circle(0, 0, 26, 0xffd0c8, 0.22).setStrokeStyle(2, 0xff9090, 0.7).setScrollFactor(0).setDepth(DEPTH).setVisible(false);
+    // glass sticks: a dark translucent well + a bright glossy knob (move = cool, aim = warm rim)
+    this.leftBase = scene.add.circle(0, 0, STICK_RADIUS, 0x0a0e14, 0.38).setStrokeStyle(2, 0xc8d6ea, 0.22).setScrollFactor(0).setDepth(DEPTH).setVisible(false);
+    this.leftKnob = scene.add.circle(0, 0, 28, 0xe8f0fb, 0.2).setStrokeStyle(2.5, 0xe8f0fb, 0.75).setScrollFactor(0).setDepth(DEPTH).setVisible(false);
+    this.rightBase = scene.add.circle(0, 0, AIM_RADIUS, 0x0a0e14, 0.38).setStrokeStyle(2, 0xffb0a0, 0.25).setScrollFactor(0).setDepth(DEPTH).setVisible(false);
+    this.rightKnob = scene.add.circle(0, 0, 25, 0xffe2d8, 0.2).setStrokeStyle(2.5, 0xffc2b2, 0.8).setScrollFactor(0).setDepth(DEPTH).setVisible(false);
 
     this.addBtn('dash', 'DASH', 0xffe08a, 892, 454, 44, 'br', false, true, 13);
     this.addBtn('ability', 'ZED', 0x4f8bff, 790, 474, 30, 'br', false, false, 12);
@@ -144,16 +150,29 @@ export class TouchControls {
   }
 
   private addBtn(id: Btn['id'], label: string, color: number, bx: number, by: number, r: number, anchor: Btn['anchor'], pill: boolean, shown: boolean, font: number): void {
-    const shape = pill
-      ? this.scene.add.rectangle(bx, by, 120, r * 2, color, 0.2).setStrokeStyle(2, color, 0.85)
-      : this.scene.add.circle(bx, by, r, color, 0.2).setStrokeStyle(2, color, 0.8);
+    const sc = this.scene;
+    const iconKind: IconKind | undefined = id === 'dash' ? 'dash' : id === 'ability' ? 'zed' : id === 'ping' ? 'ping' : undefined;
+    let shape: Btn['shape'];
+    let pillG: Phaser.GameObjects.Graphics | undefined;
+    let ring: Phaser.GameObjects.Arc | undefined;
+    if (pill) {
+      // invisible hit rect + a rounded glass body drawn in placeBtn()
+      shape = sc.add.rectangle(bx, by, 120, r * 2, 0x000000, 0.001);
+      pillG = sc.add.graphics().setScrollFactor(0).setDepth(DEPTH);
+    } else {
+      // dark glass disc with a coloured rim + a faint outer glow ring
+      ring = sc.add.circle(bx, by, r + 5, color, 0).setStrokeStyle(6, color, 0.14).setScrollFactor(0).setDepth(DEPTH);
+      shape = sc.add.circle(bx, by, r, 0x0a0e14, 0.62).setStrokeStyle(2.5, color, 0.9);
+    }
     shape.setScrollFactor(0).setDepth(DEPTH);
-    const text = this.scene.add
-      .text(bx, by, label, { fontFamily: MONO, fontSize: `${font}px`, color: '#eef3f8', fontStyle: 'bold' })
+    const icon = iconKind ? sc.add.graphics().setScrollFactor(0).setDepth(DEPTH + 1) : undefined;
+    const text = sc.add
+      .text(bx, by, iconKind ? '' : label, { fontFamily: DISPLAY, fontSize: `${font + 2}px`, color: '#eef3f8', fontStyle: 'bold' })
       .setOrigin(0.5)
+      .setLetterSpacing(1)
       .setScrollFactor(0)
       .setDepth(DEPTH + 1);
-    this.btns.push({ id, color, bx, by, r, anchor, pill, shape, text, shown });
+    this.btns.push({ id, color, bx, by, r, anchor, pill, shape, pillG, ring, icon, iconKind, text, shown });
   }
 
   private btn(id: Btn['id']): Btn {
@@ -182,11 +201,21 @@ export class TouchControls {
       const right = dash.bx + Math.max(dash.r, this.minR);
       const q = place(this.lay, 'br', right - w / 2, b.by);
       (b.shape as Phaser.GameObjects.Rectangle).setPosition(q.x, q.y).setSize(w, r * 2);
+      b.pillG?.clear();
+      if (b.pillG) {
+        drawGlass(b.pillG, q.x - w / 2 - 3, q.y - r - 3, w + 6, r * 2 + 6, { fill: b.color, fillAlpha: 0.1, radius: r + 3 });
+        drawGlass(b.pillG, q.x - w / 2, q.y - r, w, r * 2, { ...GLASS, fillAlpha: 0.72, stroke: b.color, strokeAlpha: 0.9, strokeWidth: 2.5, radius: r });
+      }
       b.text.setPosition(q.x, q.y);
       return;
     }
     const q = place(this.lay, b.anchor, b.bx, b.by);
     (b.shape as Phaser.GameObjects.Arc).setPosition(q.x, q.y).setRadius(r);
+    b.ring?.setPosition(q.x, q.y).setRadius(r + 5);
+    if (b.icon && b.iconKind) {
+      drawIcon(b.icon, b.iconKind, r, 0xf4f7fb, 0.95);
+      b.icon.setPosition(q.x, q.y);
+    }
     b.text.setPosition(q.x, q.y);
   }
 
@@ -208,14 +237,18 @@ export class TouchControls {
     this.applyVisibility();
     // ZED breathes while it's ready, so a full meter is impossible to miss
     const zed = this.btn('ability');
-    if (zed.shown) zed.shape.setAlpha(0.75 + 0.25 * Math.sin(this.scene.time.now / 160));
+    if (zed.shown) zed.ring?.setStrokeStyle(6 + 3 * Math.sin(this.scene.time.now / 160), zed.color, 0.25 + 0.15 * Math.sin(this.scene.time.now / 160));
   }
 
   private pop(b: Btn): void {
-    this.scene.tweens.killTweensOf([b.shape, b.text]);
-    b.shape.setScale(1.25);
-    b.text.setScale(1.25);
-    this.scene.tweens.add({ targets: [b.shape, b.text], scale: 1, duration: 260, ease: 'Back.easeOut' });
+    const parts = [b.shape, b.text, b.ring, b.icon].filter(Boolean) as Phaser.GameObjects.Components.Transform[];
+    this.scene.tweens.killTweensOf(parts);
+    for (const o of parts) o.setScale(1.2);
+    this.scene.tweens.add({ targets: parts, scale: 1, duration: 260, ease: 'Back.easeOut' });
+    if (b.pillG) {
+      b.pillG.setAlpha(0.3);
+      this.scene.tweens.add({ targets: b.pillG, alpha: 1, duration: 220 });
+    }
   }
 
   /** The scene's targeting query (visible zombies only); see aimassist.ts. */
@@ -236,8 +269,12 @@ export class TouchControls {
   private applyVisibility(): void {
     const on = this.enabled && !this.suppressed;
     for (const b of this.btns) {
-      b.shape.setVisible(on && b.shown);
-      b.text.setVisible(on && b.shown);
+      const v = on && b.shown;
+      b.shape.setVisible(v);
+      b.text.setVisible(v);
+      b.pillG?.setVisible(v);
+      b.ring?.setVisible(v);
+      b.icon?.setVisible(v);
     }
     if (!on) {
       this.leftBase.setVisible(false);
@@ -378,9 +415,14 @@ export class TouchControls {
     else if (b.id === 'use') this.usePressed = true;
     else if (b.id === 'ability') this.abilityPressed = true;
     else this.pingPressed = true;
-    // brief press flash, then settle back to the idle fill
-    b.shape.setFillStyle(b.color, 0.55);
-    this.scene.time.delayedCall(90, () => b.shape.setFillStyle(b.color, 0.2));
+    // brief press flash + squash, then settle back
+    if (!b.pill) {
+      b.shape.setFillStyle(b.color, 0.45);
+      this.scene.time.delayedCall(90, () => b.shape.setFillStyle(0x0a0e14, 0.62));
+    }
+    const parts = (b.pill ? [b.text] : [b.shape, b.ring, b.icon, b.text]).filter(Boolean) as Phaser.GameObjects.Components.Transform[];
+    for (const o of parts) o.setScale(0.9);
+    this.scene.tweens.add({ targets: parts, scale: 1, duration: 140, ease: 'Quad.easeOut' });
   }
 
   /** World point the keyboard build preview uses on touch: along the aim direction, push-scaled. */
