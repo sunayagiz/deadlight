@@ -315,7 +315,7 @@ export class GameScene extends Phaser.Scene {
   private circlePool: Phaser.GameObjects.Arc[] = [];
   // between-wave shop (Phaser-native, host-authoritative buys via InputCollector)
   private shopRoot!: Phaser.GameObjects.Container;
-  private shopButtons: { bg: Phaser.GameObjects.Rectangle; label: Phaser.GameObjects.Text; item: number }[] = [];
+  private shopButtons: { bg: Phaser.GameObjects.Rectangle; label: Phaser.GameObjects.Text; cost: Phaser.GameObjects.Text; item: number }[] = [];
   // screen-space hit rects (manual hit-testing — Phaser input on a scrollFactor-0
   // container mis-tests once the camera scrolls, so we test pointer.x/y ourselves)
   private shopHit: { x0: number; y0: number; x1: number; y1: number; i: number }[] = [];
@@ -976,24 +976,40 @@ export class GameScene extends Phaser.Scene {
 
   // ── between-wave shop (interactive HUD) ─────────────────────────────────────
   private buildShopUI(): void {
-    const w = 300;
-    const rowH = 30;
-    const x0 = 480 - w / 2;
-    const y0 = 300;
+    // Two-column grid of thumb-sized cells (40 units ≈ 33 pt on a Pro Max) so all
+    // items fit a landscape phone — the old single column ran off the bottom even
+    // on a 960×540 desktop. Authored in base coords inside an 'mc'-pinned container.
+    const cellW = 250;
+    const cellH = 40;
+    const gapX = 10;
+    const gapY = 6;
+    const rows = Math.ceil(SHOP.length / 2);
+    const gridW = 2 * cellW + gapX;
+    const gridH = rows * cellH + (rows - 1) * gapY;
+    const panelW = gridW + 24;
+    const panelH = gridH + 36 + 26 + 12;
+    const top = 282 - panelH / 2;
+    const gridTop = top + 36;
     this.shopRoot = this.pin(this.add.container(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD + 2).setVisible(false), 'mc');
-    const panel = this.add.rectangle(480, y0 + (SHOP.length * rowH) / 2 + 6, w + 20, SHOP.length * rowH + 52, 0x06100b, 0.92).setStrokeStyle(1, 0x2b4a34);
-    const title = this.add.text(480, y0 - 30, 'SHOP  ·  between waves', { fontFamily: 'monospace', fontSize: '14px', color: '#8fef9f' }).setOrigin(0.5);
+    const panel = this.add.rectangle(480, top + panelH / 2, panelW, panelH, 0x06100b, 0.92).setStrokeStyle(1, 0x2b4a34);
+    const title = this.add.text(480, top + 18, 'SHOP  ·  between waves', { fontFamily: 'monospace', fontSize: '14px', color: '#8fef9f' }).setOrigin(0.5);
     this.shopRoot.add([panel, title]);
-    this.shopPanelRect = { x0: 480 - (w + 20) / 2, y0: y0 - 40, x1: 480 + (w + 20) / 2, y1: y0 + SHOP.length * rowH + 32 };
-    SHOP.forEach((item, i) => {
-      const y = y0 + i * rowH;
-      const bg = this.add.rectangle(480, y, w, rowH - 4, 0x101a12).setStrokeStyle(1, 0x233);
-      const label = this.add.text(x0 + 8, y - 7, '', { fontFamily: 'monospace', fontSize: '13px', color: '#cfe8d4' });
-      this.shopRoot.add([bg, label]);
-      this.shopButtons.push({ bg, label, item: i });
-      this.shopHit.push({ x0: 480 - w / 2, y0: y - rowH / 2, x1: 480 + w / 2, y1: y + rowH / 2, i });
+    this.shopPanelRect = { x0: 480 - panelW / 2, y0: top, x1: 480 + panelW / 2, y1: top + panelH };
+    SHOP.forEach((_item, i) => {
+      const r = Math.floor(i / 2);
+      const lastAlone = i === SHOP.length - 1 && SHOP.length % 2 === 1;
+      const cx = lastAlone ? 480 : 480 - gridW / 2 + (i % 2) * (cellW + gapX) + cellW / 2;
+      const cy = gridTop + r * (cellH + gapY) + cellH / 2;
+      const bg = this.add.rectangle(cx, cy, cellW, cellH, 0x101a12).setStrokeStyle(1, 0x233);
+      const label = this.add.text(cx - cellW / 2 + 10, cy, '', { fontFamily: 'monospace', fontSize: '14px', color: '#cfe8d4' }).setOrigin(0, 0.5);
+      const cost = this.add.text(cx + cellW / 2 - 10, cy, '', { fontFamily: 'monospace', fontSize: '14px', color: '#cfe8d4', fontStyle: 'bold' }).setOrigin(1, 0.5);
+      this.shopRoot.add([bg, label, cost]);
+      this.shopButtons.push({ bg, label, cost, item: i });
+      this.shopHit.push({ x0: cx - cellW / 2, y0: cy - cellH / 2 - gapY / 2, x1: cx + cellW / 2, y1: cy + cellH / 2 + gapY / 2, i });
     });
-    const hint = this.add.text(480, y0 + SHOP.length * rowH + 6, 'click to buy', { fontFamily: 'monospace', fontSize: '11px', color: '#4d6b55' }).setOrigin(0.5);
+    const hint = this.add
+      .text(480, gridTop + gridH + 15, this.touch.active ? 'tap to buy' : 'click to buy', { fontFamily: 'monospace', fontSize: '11px', color: '#4d6b55' })
+      .setOrigin(0.5);
     this.shopRoot.add(hint);
   }
 
@@ -1015,22 +1031,23 @@ export class GameScene extends Phaser.Scene {
       const t = this.add.text(cx, 250, '', { fontFamily: 'monospace', fontSize: '17px', color: '#cfe8d4', fontStyle: 'bold', align: 'center', wordWrap: { width: cw - 20 } }).setOrigin(0.5);
       const b = this.add.text(cx, 320, '', { fontFamily: 'monospace', fontSize: '13px', color: '#8fef9f', align: 'center', wordWrap: { width: cw - 24 } }).setOrigin(0.5);
       // banish (✕) affordance in the card's top-right corner
-      const bxX = cx + cw / 2 - 16;
-      const bxY = 300 - 85 + 14;
-      const banish = this.add.text(bxX, bxY, '✕', { fontFamily: 'monospace', fontSize: '16px', color: '#c0554d', fontStyle: 'bold' }).setOrigin(0.5);
+      const bxX = cx + cw / 2 - 18;
+      const bxY = 300 - 85 + 18;
+      const banish = this.add.text(bxX, bxY, '✕', { fontFamily: 'monospace', fontSize: '20px', color: '#c0554d', fontStyle: 'bold' }).setOrigin(0.5);
       this.draftRoot.add([bg, t, b, banish]);
       this.draftCards.push({ bg, title: t, body: b, banish });
       this.draftHit.push({ x0: cx - cw / 2, y0: 300 - 85, x1: cx + cw / 2, y1: 300 + 85, i });
-      this.banishHit.push({ x0: bxX - 13, y0: bxY - 13, x1: bxX + 13, y1: bxY + 13, i });
+      // thumb-sized ✕ target (40 units ≈ 33 pt); tested before the card pick
+      this.banishHit.push({ x0: bxX - 20, y0: bxY - 20, x1: bxX + 20, y1: bxY + 20, i });
     }
     // reroll button below the cards
-    const ry = 300 + 85 + 34;
-    const rbg = this.add.rectangle(480, ry, 200, 34, 0x101a12).setStrokeStyle(1, 0x3ea45a);
+    const ry = 300 + 85 + 36;
+    const rbg = this.add.rectangle(480, ry, 220, 42, 0x101a12).setStrokeStyle(1, 0x3ea45a);
     const rlabel = this.add.text(480, ry, '', { fontFamily: 'monospace', fontSize: '14px', color: '#cfe8d4', fontStyle: 'bold' }).setOrigin(0.5);
     this.draftRoot.add([rbg, rlabel]);
     this.rerollBtn = { bg: rbg, label: rlabel };
-    this.rerollHit = { x0: 480 - 100, y0: ry - 17, x1: 480 + 100, y1: ry + 17 };
-    const hint = this.add.text(480, ry + 30, 'reroll rolls new options  ·  ✕ banishes a perk for the run', { fontFamily: 'monospace', fontSize: '11px', color: '#4d6b55' }).setOrigin(0.5);
+    this.rerollHit = { x0: 480 - 110, y0: ry - 21, x1: 480 + 110, y1: ry + 21 };
+    const hint = this.add.text(480, ry + 34, 'reroll rolls new options  ·  ✕ banishes a perk for the run', { fontFamily: 'monospace', fontSize: '11px', color: '#4d6b55' }).setOrigin(0.5);
     this.draftRoot.add(hint);
   }
 
@@ -2334,8 +2351,10 @@ export class GameScene extends Phaser.Scene {
       const item = SHOP[b.item];
       const afford = this.state.cash >= item.cost;
       const hovered = GameScene.hit(ptr.x, ptr.y, this.shopHit[b.item]);
-      b.label.setText(`${item.name}`.padEnd(20) + `$${item.cost}`);
+      b.label.setText(item.name);
+      b.cost.setText(`$${item.cost}`);
       b.label.setColor(afford ? '#cfe8d4' : '#5a6b60');
+      b.cost.setColor(afford ? '#7dffa0' : '#5a6b60');
       b.bg.setFillStyle(hovered ? 0x1c3323 : 0x101a12).setAlpha(afford ? 1 : 0.5);
     }
   }
