@@ -43,6 +43,7 @@ export class InputCollector {
       this.pendingCycle = dy > 0 ? 1 : -1;
     });
     scene.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      if (p.wasTouch) return; // touch: TouchControls owns build placement (aim stick + release)
       if (p.button === 1) this.pendingPing = true; // middle-mouse also pings (Apex muscle memory)
       else if (p.button === 0 && this.buildIndex >= 0) {
         // left-click in build mode places at the aim world point (never fires the weapon)
@@ -73,6 +74,14 @@ export class InputCollector {
   /** A10 (touch): cycle the build bar — identical to pressing [B]. */
   requestBuildCycle(): void {
     this.buildIndex = this.buildIndex >= BUILD_KINDS.length - 1 ? -1 : this.buildIndex + 1;
+  }
+  /** Touch: jump straight to an owned weapon slot (tapped weapon chip) — same path as [1-9]. */
+  requestWeaponSlot(slot: number): void {
+    this.pendingSlot = slot;
+  }
+  /** Touch: place the current build kind at a world point (aim-stick release in build mode). */
+  requestPlace(x: number, y: number): void {
+    if (this.buildIndex >= 0) this.pendingPlace = { x, y, kind: BUILD_KINDS[this.buildIndex] };
   }
   /** A10 (touch): request a weapon cycle (+1 next / -1 prev) — same path as [Q]/[E]. */
   requestWeaponCycle(dir: number): void {

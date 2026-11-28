@@ -5,6 +5,7 @@ import { getProfile, getSelectedLoadout, isUnlocked, selectLoadout, spend, unloc
 import { COLORBLIND_LABEL, cycleColorblind, getSettings, setSettings } from '../game/settings';
 import { resetTips } from '../game/tips';
 import type { GameMode } from '../sim/types';
+import { hapticsAvailable } from '../platform/haptics';
 import { createGuest, createHost, makeRoomCode, type GuestNet, type HostNet } from './net';
 
 // `seed` present ⇒ a deterministic seeded run (daily challenge / shared seed).
@@ -23,14 +24,16 @@ const MODES: GameMode[] = ['endless', 'extraction', 'defend'];
 const MODE_LABEL: Record<GameMode, string> = { endless: 'SURVIVE', extraction: 'EXTRACT', defend: 'DEFEND' };
 
 const CSS = `
-#lobby{position:fixed;inset:0;background:#06070a;display:grid;place-items:center;font-family:monospace;color:#8fef9f;z-index:1000}
+#lobby{position:fixed;inset:0;background:#06070a;display:grid;place-items:center;font-family:Menlo,monospace;color:#8fef9f;z-index:1000;overflow-y:auto;-webkit-overflow-scrolling:touch;box-sizing:border-box;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#lobby input{-webkit-user-select:text;user-select:text}
+#lobby .grid{display:block}
 #lobby .box{width:min(440px,90vw);background:#0c0f14;border:1px solid #1c2a20;border-radius:10px;padding:28px;text-align:center;box-shadow:0 0 60px #000}
 #lobby h1{margin:0 0 4px;font-size:34px;letter-spacing:6px;color:#cfe8d4}
 #lobby .sub{color:#4d6b55;margin-bottom:22px;font-size:12px;letter-spacing:2px}
-#lobby button{width:100%;padding:13px;margin:6px 0;background:#101a12;color:#8fef9f;border:1px solid #2b4a34;border-radius:7px;font-family:monospace;font-size:15px;cursor:pointer;letter-spacing:1px}
+#lobby button{width:100%;padding:13px;margin:6px 0;background:#101a12;color:#8fef9f;border:1px solid #2b4a34;border-radius:7px;font-family:Menlo,monospace;font-size:15px;cursor:pointer;letter-spacing:1px}
 #lobby button:hover{background:#16261a;border-color:#3ea45a}
 #lobby button.ghost{background:transparent;color:#5c7a63;border-color:#233}
-#lobby input{width:100%;box-sizing:border-box;padding:12px;margin:8px 0;background:#06090b;border:1px solid #2b4a34;border-radius:7px;color:#cfe8d4;font-family:monospace;font-size:22px;letter-spacing:8px;text-align:center;text-transform:uppercase}
+#lobby input{width:100%;box-sizing:border-box;padding:12px;margin:8px 0;background:#06090b;border:1px solid #2b4a34;border-radius:7px;color:#cfe8d4;font-family:Menlo,monospace;font-size:22px;letter-spacing:8px;text-align:center;text-transform:uppercase}
 #lobby .code{font-size:44px;letter-spacing:12px;color:#7dffa0;margin:14px 0}
 #lobby .msg{color:#6d8f74;font-size:13px;margin:10px 0;min-height:18px}
 #lobby .players{color:#cfe8d4;font-size:15px;margin:8px 0}
@@ -56,6 +59,19 @@ const CSS = `
 #lobby .ctl .cd{color:#8aa892;font-size:12px;text-align:right}
 #lobby .howtxt{color:#8aa892;font-size:12px;line-height:1.6;text-align:left;margin:14px 2px 4px}
 #lobby .howtxt b{color:#cfe8d4;font-weight:bold}
+/* Landscape phone (short viewport): wider box, two-column menu, tighter rhythm, so the
+   whole menu fits a ~440pt-tall screen without scrolling; sub-screens scroll if needed. */
+@media (max-height:560px) and (orientation:landscape){
+#lobby{place-items:start center}
+#lobby .box{width:min(760px,92vw);padding:14px 22px 12px;margin:10px 0}
+#lobby h1{font-size:26px;letter-spacing:5px}
+#lobby .sub{margin-bottom:10px}
+#lobby .grid{display:grid;grid-template-columns:1fr 1fr;column-gap:10px}
+#lobby .grid .wide{grid-column:1 / -1}
+#lobby button{padding:11px;margin:4px 0}
+#lobby .code{font-size:36px;margin:8px 0}
+#lobby .ctlwrap{display:grid;grid-template-columns:1fr 1fr;column-gap:18px}
+}
 `;
 
 export function showLobby(): Promise<GameConfig> {
@@ -85,16 +101,18 @@ export function showLobby(): Promise<GameConfig> {
 
     const menu = () => {
       root.innerHTML = `<div class="box"><h1>DEADLIGHT</h1><div class="sub">CO-OP · UP TO 4</div>
-        <button id="mode">◎ MODE · ${MODE_LABEL[mode]}</button>
-        <div class="sub" style="margin:-2px 0 12px;color:#4d6b55">${MODE_DESC[mode]}</div>
+        <div class="grid">
+        <button class="wide" id="mode">◎ MODE · ${MODE_LABEL[mode]}</button>
+        <div class="sub wide" style="margin:-2px 0 8px;color:#4d6b55">${MODE_DESC[mode]}</div>
         <button id="solo">▶ SOLO</button>
         <button id="daily">☠ DAILY CHALLENGE</button>
         <button id="host">⌂ HOST GAME</button>
         <button id="join">⇲ JOIN GAME</button>
         <button class="ghost" id="loadouts">⚙ LOADOUTS · ${getLoadout(getSelectedLoadout()).name}</button>
         <button class="ghost" id="settings">⚙ SETTINGS</button>
-        <button class="ghost" id="howto">⚑ HOW TO PLAY</button>
-        <div class="sub" style="margin:14px 0 0">SEED · ${dailySeedString(todayYYYYMMDD())}</div></div>`;
+        <button class="ghost wide" id="howto">⚑ HOW TO PLAY</button>
+        </div>
+        <div class="sub" style="margin:10px 0 0">SEED · ${dailySeedString(todayYYYYMMDD())}</div></div>`;
       const loadout = getSelectedLoadout();
       root.querySelector('#mode')!.addEventListener('click', () => {
         mode = MODES[(MODES.indexOf(mode) + 1) % MODES.length];
@@ -115,7 +133,19 @@ export function showLobby(): Promise<GameConfig> {
     // button to re-arm the contextual onboarding tips. Pure render/DOM (mirrors the
     // SETTINGS / LOADOUTS sub-screen pattern); nothing here touches the sim.
     const howToFlow = () => {
-      const controls: [string, string][] = [
+      const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+      const touchControls: [string, string][] = [
+        ['Left thumb', 'move (push far to sprint)'],
+        ['Right thumb', 'aim + auto-fire'],
+        ['DASH', 'dodge (i-frames)'],
+        ['WPN / chips', 'cycle / tap a weapon'],
+        ['USE', 'interact · buy (doors / box / Pack-a-Punch / walls / power)'],
+        ['BLD', 'build: aim the right stick, release to place'],
+        ['PING', 'mark where you aim'],
+        ['ZED', 'Zed-Time (when the meter is full)'],
+        ['II', 'pause'],
+      ];
+      const keyControls: [string, string][] = [
         ['WASD', 'move'],
         ['Mouse', 'aim · click to fire'],
         ['Shift', 'sprint'],
@@ -126,13 +156,15 @@ export function showLobby(): Promise<GameConfig> {
         ['Z', 'ping (mark enemy / loot / go)'],
         ['X', 'Zed-Time (slow enemies when the meter is full)'],
         ['R', 'restart after death'],
+        ['Esc / P', 'pause'],
       ];
+      const controls = touch ? touchControls : keyControls;
       const rows = controls
         .map(([k, v]) => `<div class="ctl"><span class="key">${k}</span><span class="cd">${v}</span></div>`)
         .join('');
       root.innerHTML = `<div class="box"><h1 style="font-size:24px">HOW TO PLAY</h1>
         <div class="sub" style="margin:-2px 0 12px">CONTROLS</div>
-        ${rows}
+        <div class="ctlwrap">${rows}</div>
         <div class="howtxt">Survive endless waves of the dead. Every hit and kill earns
         shared <b>cash</b> — spend it to open <b>doors</b>, buy guns off the <b>wall</b>
         or the <b>Mystery Box</b>, flip the <b>power</b>, and <b>Pack-a-Punch</b> your
@@ -164,6 +196,10 @@ export function showLobby(): Promise<GameConfig> {
             <button id="cap">${s.captions ? 'ON' : 'OFF'}</button></div>
           <div class="set"><span class="sname">High contrast</span>
             <button id="hc">${s.highContrast ? 'ON' : 'OFF'}</button></div>
+          <div class="set"><span class="sname">FPS counter</span>
+            <button id="fps">${s.showFps ? 'ON' : 'OFF'}</button></div>
+          ${hapticsAvailable() ? `<div class="set"><span class="sname">Haptics</span>
+            <button id="hap">${s.haptics ? 'ON' : 'OFF'}</button></div>` : ''}
           <div class="set col"><div class="srow"><span class="sname">Screen shake</span>
             <span class="sval" id="shakeV">${pct(s.shake)}</span></div>
             <input type="range" id="shake" min="0" max="100" step="5" value="${Math.round(s.shake * 100)}"></div>
@@ -182,6 +218,14 @@ export function showLobby(): Promise<GameConfig> {
         });
         root.querySelector('#hc')!.addEventListener('click', () => {
           setSettings({ highContrast: !getSettings().highContrast });
+          render();
+        });
+        root.querySelector('#fps')!.addEventListener('click', () => {
+          setSettings({ showFps: !getSettings().showFps });
+          render();
+        });
+        root.querySelector('#hap')?.addEventListener('click', () => {
+          setSettings({ haptics: !getSettings().haptics });
           render();
         });
         const shake = root.querySelector('#shake') as HTMLInputElement;
@@ -278,7 +322,7 @@ export function showLobby(): Promise<GameConfig> {
 
     const joinFlow = () => {
       root.innerHTML = `<div class="box"><h1>JOIN</h1><div class="sub">ENTER ROOM CODE</div>
-        <input id="code" maxlength="4" placeholder="----" autofocus>
+        <input id="code" maxlength="4" placeholder="----" autofocus autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="go">
         <div class="msg" id="msg"></div>
         <button id="connect">CONNECT</button>
         <button class="ghost" id="back">← back</button></div>`;

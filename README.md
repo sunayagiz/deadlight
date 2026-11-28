@@ -1,6 +1,6 @@
 # Deadlight
 
-A browser-based, top-down co-op zombie survival game emphasizing claustrophobic tension and highly responsive combat.
+A top-down co-op zombie survival game for the browser and iOS, emphasizing claustrophobic tension and highly responsive combat.
 
 ## Overview
 Deadlight brings Hades-like combat mechanics into a dark, indoor zombie survival setting. Built for 2–4 players, it uses a host-authoritative P2P netcode model running entirely in the browser without dedicated servers.
@@ -40,6 +40,38 @@ npm install
 npm run dev
 ```
 The local development server will start at `http://localhost:5173`.
+
+## iOS app (Capacitor)
+
+The same web build ships as a native iPhone/iPad app (`ios/`, Capacitor 8,
+bundle `com.ogg.deadlight`, iOS 16+). It runs landscape-only and full screen,
+with safe-area-aware HUD, twin-stick touch controls and haptics. Desktop web is
+unchanged.
+
+**Requirements:** macOS with Xcode 26+ and an Apple developer team (set
+`DEVELOPMENT_TEAM` in `tools/ios.sh` / the Xcode project to your own).
+
+```bash
+npm run ios:sync                       # web build + copy into the iOS project
+npm run ios:sim                        # build, install + launch on the booted simulator
+npm run ios:device -- <coredevice-id>  # signed build, install + launch on a paired iPhone
+xcrun devicectl list devices           # find the coredevice id
+```
+
+The first install on a new phone needs that phone registered to the team.
+Build once with a device destination plus `-allowProvisioningUpdates
+-allowProvisioningDeviceRegistration`, or use Xcode → Run.
+
+**Playtest hooks** (URL params on the web; build-time env for the app):
+
+| Hook | Web | App build | What it does |
+|---|---|---|---|
+| Benchmark | `?bench` | `VITE_BENCH=1` | Starts a wave-12 horde and logs `BENCH {avgFps,p95,…}` |
+| Auto co-op | `?coop=host:CODE` / `?coop=guest:CODE` | `VITE_COOP=guest:CODE` | Hosts or joins a match without the lobby |
+| Fast game-over | `?hp=N` | — | Starts the player at N HP to test the game-over flow |
+
+Measured on an iPhone 18 Pro Max: **60 fps avg** at wave 12 with 40 zombies
+(p99 frame 17 ms).
 
 ## Roadmap
 Development is tracked in discrete, functional slices as outlined in [docs/design-spec.md](docs/design-spec.md):

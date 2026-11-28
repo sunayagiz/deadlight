@@ -1,0 +1,167 @@
+# iOS Mobile Spec: native iPhone build
+
+**GitHub issue:** #22 · **Branch:** `feat/ios-mobile`
+**Status:** Done (2026-11-28). Shipped on `feat/ios-mobile`; see plan → Results.
+**Depends on:** A10 twin-stick touch controls (already on `main`)
+**Decision:** This lifts the design-spec §5 v1 non-goal "No mobile/touch
+support". A10 already started down that path, and on 2026-11-28 Patron decided
+to ship an iOS build.
+
+## Problem Statement
+
+Deadlight runs in a phone browser, but it does not feel like a mobile game:
+
+- `Scale.FIT` locks the view to 16:9, so a ~19.5:9 iPhone in landscape shows
+  wide black pillarbox bars on both sides.
+- Safari chrome (URL bar, toolbar, tips) eats the screen, and there is no
+  landscape lock.
+- Several flows are keyboard-only or overlap with the touch controls (measured
+  on an iPhone 17 Pro Max landscape viewport):
+  - the game-over screen says "[R] restart" and has no tap path;
+  - the between-wave shop is taller than a landscape phone, so its bottom rows
+    are cut off;
+  - a tap on a shop row is also read as the aim stick, so you fire while
+    buying;
+  - the weapon HUD text slides under the shop;
+  - the lobby (8 stacked buttons) does not fit a landscape screen.
+
+**Goal:** ship Deadlight as a native iOS app (installable on a real iPhone, and
+later TestFlight). It should play like a real mobile game end to end, using touch
+only. The desktop web build must stay exactly as it is today.
+
+## Approach
+
+**Capacitor 8** wraps the existing Vite `dist/` in a native iOS shell
+(WKWebView). The web build stays the single source of truth: one codebase serves
+desktop web, mobile web and the iOS app.
+
+Alternatives we rejected:
+- **Native rewrite (Swift/SpriteKit):** throws away about 8k lines of tested
+  sim and netcode.
+- **PWA only:** no App Store, no TestFlight, weaker fullscreen and orientation
+  control, and no haptics.
+
+### Architecture rules (unchanged and enforced)
+- `src/sim/` stays Phaser-free and is not touched by this work. Everything here
+  lives in the render, input and platform layers.
+- Native-only features go through a small `src/platform/` adapter (haptics,
+  app lifecycle, safe area). It is a no-op on the web, so desktop and browser
+  behaviour does not change.
+
+## Scope
+
+### 1. Native shell
+- Capacitor 8 (`@capacitor/core`, `cli`, `ios`) plus the `app`, `haptics`,
+  `status-bar` and `splash-screen` plugins.
+- The `ios/` Xcode project is committed.
+- Bundle id `com.ogg.deadlight`, display name **Deadlight**, minimum iOS 16.
+- Landscape-only (left and right), full screen, status bar hidden, home
+  indicator auto-hidden, `UIRequiresFullScreen`.
+- WebView: no scroll or bounce, no long-press callout or text selection, no
+  double-tap zoom.
+- App icon and launch screen use Deadlight branding (generated art, not drawn
+  by hand).
+
+### 2. Display: fill the screen
+- Switch to `Scale.EXPAND`. The logical 960×540 stays the *minimum* view; wider
+  phones get extra width instead of black bars.
+- HUD elements anchor to screen edges through a single layout helper:
+  - it reads `scale.width/height` plus the safe-area insets (Dynamic Island /
+    notch side in landscape);
+  - it replaces the ~46 hard-coded 960/540/480/270 screen-space coordinates in
+    `GameScene.ts` and `touch.ts`.
+- Full-screen layers (darkness render texture, damage/flash overlays, dim
+  layers) resize with the view.
+- At exactly 16:9 the layout is pixel-identical to today, so desktop does not
+  change.
+
+### 3. Touch-complete game flow (no keyboard anywhere)
+- **Game over:** tappable `PLAY AGAIN` and `LOBBY` buttons, plus a tappable
+  "copy seed".
+- **Shop:** a compact layout that fits a 440 pt-tall landscape screen (two
+  columns or scroll). UI taps are consumed before the sticks see them, so no
+  firing while buying.
+- **Perk draft:** pick, reroll and banish are all thumb-sized and verified by
+  tap.
+- **Weapons:** tap a slot in the weapon bar to switch to it directly; `WPN`
+  stays as the cycle button.
+- **Build mode (A7):** on touch, the placement preview follows the aim stick
+  and releasing the stick places the deployable. A tap no longer places at the
+  finger position, which used to start the stick too.
+- **Pause:**
+  - a pause button on the HUD;
+  - a solo run auto-pauses when the app goes to the background;
+  - in co-op the host sees "leaving pauses the room" and guests get a
+    reconnect grace period.
+- **Lobby:** a landscape-friendly layout (two-column or scrolling, inside the
+  safe area). The join-code field uses an uppercase keyboard
+  (`autocapitalize="characters"`, no autocorrect).
+
+### 4. Mobile feel
+- Haptics (render layer only, through `src/platform/`):
+  - light: shot (rate-limited), purchase and pickup;
+  - medium: dash and damage taken;
+  - heavy: boss telegraph, death and Nuke.
+- Touch buttons are at least 44 pt (Apple HIG) after scaling. Stick zones
+  re-anchor to the safe area.
+- Audio unlocks on the first touch (already in place, verified in WKWebView).
+  Audio respects the silent switch (ambient session).
+
+### 5. Performance
+- Target is ≥ 55 fps sustained at wave 10+ with a full horde on the iPhone 18
+  Pro Max. The 60 Hz fixed sim is unchanged; render may run at ProMotion 120 Hz.
+- A debug FPS overlay (`?fps` or a settings toggle) is used to measure on the
+  device.
+- If the target is missed: cap the render rate at 60, trim particles and blood
+  pooling on mobile, and lower the darkness render-texture resolution.
+
+### 6. Co-op on mobile
+- PeerJS/WebRTC runs inside WKWebView (supported since iOS 14.3).
+- Cross-play is a requirement: iPhone app ↔ desktop browser, in both
+  directions, using the same broker prefix and protocol.
+
+## Out of scope (later)
+- App Store submission. This is a joint Sunay + Patron decision, made
+  separately.
+- Android build (Capacitor makes it cheap later).
+- Game Center, achievements, IAP and ads.
+- MFi/Bluetooth controller support (Gamepad API).
+- Moving `localStorage` to native Preferences. The WKWebView origin persists
+  fine for now.
+
+## Success Criteria
+- [ ] The app installs and launches on the iPhone 18 Pro Max. It runs
+      landscape, full screen, with no browser chrome, no black bars, and the
+      HUD inside the safe areas.
+- [ ] A full solo run can be played start → death → restart with touch only:
+  - move, aim and fire, dash;
+  - doors, Mystery Box, wall-buy;
+  - shop buy, perk pick/reroll/banish;
+  - weapon switch, build placement, Zed-Time;
+  - pause and resume.
+- [ ] Co-op works in both directions: iPhone hosts and the Mac browser joins,
+      then the Mac hosts and the iPhone joins. Waves 1–3 are played without
+      desync.
+- [ ] ≥ 55 fps sustained at wave 10+ on the device, measured with the FPS
+      overlay.
+- [ ] Desktop web is unchanged:
+  - `npm run typecheck`, `npm test` (276 + new tests) and `npm run build` are
+    green;
+  - a 16:9 desktop screenshot matches `main`.
+- [ ] Haptics fire on a real device and audio plays after the first tap.
+
+## Test Strategy
+- **Unit (vitest):**
+  - the layout helper (anchoring, safe-area math, the identity case at 16:9);
+  - the shop/perk hit-test consuming touches;
+  - the platform adapter no-op on the web.
+- **Headless mobile emulation (puppeteer-core + Chrome, touch + 956×440
+  viewport):** screenshots of the lobby, in-game, shop, perk draft and game
+  over, checked before anything ships.
+- **Real device:**
+  - `xcodebuild` (team `T32Q6RRC25`) → `devicectl install` on the iPhone 18
+    Pro Max;
+  - a scripted launch, then a manual full run;
+  - an FPS readout at wave 10+.
+- **Co-op:** the iPhone app ↔ the Mac browser on the same Wi-Fi, and
+  cellular ↔ Wi-Fi for the TURN path.

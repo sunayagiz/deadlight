@@ -4,11 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>Deadlight</title>
+    <link rel="icon" type="image/png" href="./favicon.png" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <meta name="theme-color" content="#0a0a0f" />
     <style>
-      html, body { margin: 0; padding: 0; height: 100%; background: #000; overflow: hidden; }
+      html, body { margin: 0; padding: 0; height: 100%; background: #000; overflow: hidden; overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
+      /* iOS: no long-press callout / magnifier / grey tap flash anywhere in the game */
+      body { -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
       /* touch-action:none stops the browser from panning/zooming while the virtual
          sticks are being dragged; the game handles all gestures itself. */
-      #game { width: 100vw; height: 100vh; touch-action: none; -webkit-user-select: none; user-select: none; }
+      #game { width: 100vw; height: 100vh; height: 100dvh; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+      #lobby button { touch-action: manipulation; }
     </style>
   </head>
   <body>

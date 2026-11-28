@@ -10,7 +10,10 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "ios:sync": "npm run build && cap sync ios",
+    "ios:sim": "tools/ios.sh sim",
+    "ios:device": "tools/ios.sh device"
   },
   "repository": {
     "type": "git",
@@ -28,10 +31,16 @@
   },
   "homepage": "https://github.com/sunayagiz/deadlight#readme",
   "dependencies": {
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/haptics": "^8.0.2",
+    "@capacitor/ios": "^8.6.3",
+    "@capacitor/splash-screen": "^8.0.2",
     "peerjs": "^1.5.5",
     "phaser": "^3.90.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.6.3",
     "puppeteer-core": "^25.3.0",
     "typescript": "^6.0.3",
     "vite": "^8.1.3",

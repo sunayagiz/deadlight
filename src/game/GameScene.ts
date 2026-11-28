@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { MONO } from './fonts';
 import {
   AMBIENT_RADIUS,
   BANISH_COST,
@@ -48,12 +49,19 @@ import { isUp, type AffixId, type Door, type EnemyType, type GameState, type Pla
 
 /** Static base for runtime asset URLs so the build works under any deploy path. */
 const ASSET_BASE = import.meta.env.BASE_URL;
+/** Anything with screen-space bounds + visibility (text, shapes, containers) — a tap target. */
+type Bounded = { getBounds(): Phaser.Geom.Rectangle; visible: boolean };
 import type { GuestNet, HostNet } from '../net/net';
 import { applySnapshot, snapshot } from '../net/protocol';
 import { getSession } from '../net/session';
 import { InputCollector } from './input';
 import { TouchControls } from './touch';
+import { uiClaims, inRect, type Rect } from './uihit';
+import { BASE_H, BASE_W, anchorOffset, cssInsetsToGame, makeLayout, place, readSafeInsetsCss, type Anchor, type Layout } from './layout';
 import { FixedLoop } from './loop';
+import { onAppHidden } from '../platform/lifecycle';
+import { haptic, setHapticsEnabled } from '../platform/haptics';
+import { emptyInput } from '../sim/state';
 
 /** Per-slot accent so teammates are distinguishable. */
 const TEAM_TINT = [0xffffff, 0x6fb8ff, 0xffd45e, 0x8affa0];
@@ -242,7 +250,7 @@ export class GameScene extends Phaser.Scene {
   private hurtOverlay!: Phaser.GameObjects.Rectangle;
   // Accessibility settings (render-layer, localStorage). Loaded once in create()
   // — they change only in the lobby, never mid-run, so no netcode/determinism risk.
-  private settings: Settings = { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false };
+  private settings: Settings = { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false };
   // Captions: a small pooled stack of fading lines under the HUD for key audio cues.
   private captionRoot!: Phaser.GameObjects.Container;
   private captionLines: { t: Phaser.GameObjects.Text; life: number; max: number }[] = [];
@@ -287,6 +295,24 @@ export class GameScene extends Phaser.Scene {
   private bossBarFill!: Phaser.GameObjects.Rectangle;
   private bossLabel!: Phaser.GameObjects.Text;
   private overlay?: Phaser.GameObjects.Text;
+  // Screen-space layout (Scale.EXPAND): live view size + safe area, and every HUD
+  // element pinned to the screen edge it hugs (authored at 960×540, re-placed on resize).
+  private lay: Layout = makeLayout(BASE_W, BASE_H);
+  private pinned: { obj: Phaser.GameObjects.Components.Transform; a: Anchor; bx: number; by: number }[] = [];
+  private fullRects: Phaser.GameObjects.Rectangle[] = []; // full-screen vignettes, sized to the view
+  private draftDim?: Phaser.GameObjects.Rectangle;
+  // Touch-first HUD buttons (screen space, edge-pinned): tapped via handleUiClick and
+  // claimed in uiClaimsAt() so a tap on them never starts an aim stick / fires.
+  private tapTargets: { obj: Bounded; onTap: () => void; pad: number; modal: boolean }[] = [];
+  private shopPanelRect: Rect | null = null; // base coords
+  private paused = false;
+  private fpsText?: Phaser.GameObjects.Text;
+  private fpsAcc = 0;
+  private bench?: { t: number; frames: number[]; done: boolean };
+  private pauseUi: { show: (on: boolean) => void } | null = null;
+  private pauseBtn?: Phaser.GameObjects.Container;
+  private weaponChips: { c: Phaser.GameObjects.Container; bg: Phaser.GameObjects.Rectangle; t: Phaser.GameObjects.Text }[] = [];
+  private static readonly CHIP_W = 92;
   private cashHud!: Phaser.GameObjects.Text;
   // B9 — onboarding: contextual just-in-time tips. A pure queue (one tip at a time)
   // + an in-memory mirror of the localStorage "seen" set so first-time detection runs
@@ -302,7 +328,7 @@ export class GameScene extends Phaser.Scene {
   private circlePool: Phaser.GameObjects.Arc[] = [];
   // between-wave shop (Phaser-native, host-authoritative buys via InputCollector)
   private shopRoot!: Phaser.GameObjects.Container;
-  private shopButtons: { bg: Phaser.GameObjects.Rectangle; label: Phaser.GameObjects.Text; item: number }[] = [];
+  private shopButtons: { bg: Phaser.GameObjects.Rectangle; label: Phaser.GameObjects.Text; cost: Phaser.GameObjects.Text; item: number }[] = [];
   // screen-space hit rects (manual hit-testing — Phaser input on a scrollFactor-0
   // container mis-tests once the camera scrolls, so we test pointer.x/y ourselves)
   private shopHit: { x0: number; y0: number; x1: number; y1: number; i: number }[] = [];
@@ -353,8 +379,13 @@ export class GameScene extends Phaser.Scene {
   private buildPreviewBox!: Phaser.GameObjects.Rectangle; // barricade footprint preview at the aim point
   private buildPreviewRing!: Phaser.GameObjects.Arc; // trap radius preview at the aim point
 
-  constructor() {
-    super('game');
+  // Each run (and each restart) gets a FRESH scene instance under a new key —
+  // see restartRun(). Reusing one instance via scene.restart() kept every per-run
+  // field (object pools, hit-rect arrays, the game-over overlay ref) stale.
+  private static runSeq = 0;
+
+  constructor(key = 'game') {
+    super(key);
   }
 
   preload(): void {
@@ -368,8 +399,10 @@ export class GameScene extends Phaser.Scene {
     for (const key of SOUNDS) this.load.audio(key, `${ASSET_BASE}assets/audio/${key}.wav`);
     this.load.audio('music', `${ASSET_BASE}assets/audio/music.wav`);
     const startMusic = () => {
-      if (this.sound.locked || !this.cache.audio.exists('music') || this.sound.get('music')) return;
-      this.sound.play('music', { loop: true, volume: BED_BASE });
+      if (this.sound.locked || !this.cache.audio.exists('music')) return;
+      // The bed is global and survives a run restart; the per-run tension layer is torn
+      // down on shutdown/destroy, so (re)create it even when the bed is already playing.
+      if (!this.sound.get('music')) this.sound.play('music', { loop: true, volume: BED_BASE });
       // B5 — start the tension LAYER looping in sync with the bed, silent to begin
       // (near-0 intensity), then faded up per frame by updateDynamicMusic. Created
       // once and kept persistent (guarded like the bed so it never double-starts).
@@ -391,6 +424,7 @@ export class GameScene extends Phaser.Scene {
 
   create(): void {
     this.settings = getSettings(); // accessibility prefs (shake/flash/colour-blind/captions/contrast)
+    setHapticsEnabled(this.settings.haptics);
     const map = buildMap();
     const session = getSession();
     this.role = session.role;
@@ -437,6 +471,7 @@ export class GameScene extends Phaser.Scene {
     // Debug/playtest: ?wave=N jumps straight to wave N with a short countdown;
     // ?zoo=1 lines up one of every enemy type; ?at=x,y teleports the start.
     const qs = new URLSearchParams(window.location.search);
+    if (import.meta.env.VITE_BENCH === '1') qs.set('bench', '1');
     const at = (qs.get('at') ?? '').split(',').map(Number);
     if (at.length === 2 && at.every(Number.isFinite)) {
       this.state.player.pos = { x: at[0], y: at[1] };
@@ -473,6 +508,18 @@ export class GameScene extends Phaser.Scene {
       this.state.wave.timer = 0.5;
       this.state.doors.forEach((d) => (d.open = true));
       this.state.player.pos = { x: map.extractionPoint.x - 260, y: map.extractionPoint.y };
+    }
+    // ?hp=N: start the local player at N HP (playtest the death / game-over flow fast)
+    const debugHp = Number(qs.get('hp'));
+    if (debugHp > 0) this.state.players[this.localIndex].hp = debugHp;
+    // ?bench: automated perf benchmark — a wave-12 horde, invulnerable auto-firing player,
+    // FPS sampled after a warm-up and logged as one `BENCH {json}` console line.
+    if (qs.has('bench')) {
+      this.bench = { t: 0, frames: [], done: false };
+      this.state.wave.index = 12;
+      this.state.wave.timer = 0.3;
+      this.state.cash = 99999;
+      this.settings.showFps = true;
     }
     const debugCash = Number(qs.get('cash'));
     if (debugCash > 0) this.state.cash = debugCash;
@@ -536,14 +583,14 @@ export class GameScene extends Phaser.Scene {
     this.inputCollector = new InputCollector(this);
     // A10: virtual touch controls. Reads multi-touch and overlays PlayerInput in
     // update(); hidden + inert on non-touch devices so desktop is unaffected.
-    this.touch = new TouchControls(this, this.inputCollector);
+    this.touch = new TouchControls(this, this.inputCollector, (x, y) => this.uiClaimsAt(x, y));
 
     // Darkness overlay: fill a screen-sized render texture pinned to the camera,
     // erase soft light textures out of it (in screen space). Screen-sized + camera
     // -relative scales to any map size. (RenderTexture.erase works identically on
     // WebGL and Canvas; geometry-mask invertAlpha silently fails on Canvas.)
     this.darkRT = this.add
-      .renderTexture(0, 0, 960, 540)
+      .renderTexture(0, 0, this.scale.width, this.scale.height)
       .setOrigin(0, 0)
       .setScrollFactor(0)
       .setDepth(DEPTH_DARK);
@@ -558,83 +605,95 @@ export class GameScene extends Phaser.Scene {
     // Weapon switching is handled inside InputCollector (netcode-safe via PlayerInput).
 
     // HUD.
-    this.add.rectangle(16, 16, 200, 14, COLORS.hpBack).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD);
-    this.hpFill = this.add.rectangle(16, 16, 200, 14, COLORS.hpFill).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD);
+    this.pin(this.add.rectangle(16, 16, 200, 14, COLORS.hpBack).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD), 'tl');
+    this.hpFill = this.pin(this.add.rectangle(16, 16, 200, 14, COLORS.hpFill).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD), 'tl');
     this.hud = this.add
-      .text(16, 36, '', { fontFamily: 'monospace', fontSize: '14px', color: '#cfd2d6' })
+      .text(16, 36, '', { fontFamily: MONO, fontSize: '14px', color: '#cfd2d6' })
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
+    this.pin(this.hud, 'tl');
     this.weaponIcon = this.add
       .image(34, 500, 'wpn_pistol')
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
+    this.pin(this.weaponIcon, 'bl');
     this.setSpriteHeight(this.weaponIcon, 34);
     this.weaponHud = this.add
-      .text(58, 492, '', { fontFamily: 'monospace', fontSize: '14px', color: '#f2c14e' })
+      .text(58, 492, '', { fontFamily: MONO, fontSize: '14px', color: '#f2c14e' })
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
+    this.pin(this.weaponHud, 'bl');
     this.cashHud = this.add
-      .text(16, 470, '', { fontFamily: 'monospace', fontSize: '15px', color: '#7dffa0', fontStyle: 'bold' })
+      .text(16, 470, '', { fontFamily: MONO, fontSize: '15px', color: '#7dffa0', fontStyle: 'bold' })
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
+    this.pin(this.cashHud, 'bl');
     // Daily "seed of the day" + live score strip (only on a seeded run).
     if (this.seed) {
       this.dailyHud = this.add
-        .text(480, 524, '', { fontFamily: 'monospace', fontSize: '12px', color: '#8affbf', fontStyle: 'bold' })
+        .text(480, 524, '', { fontFamily: MONO, fontSize: '12px', color: '#8affbf', fontStyle: 'bold' })
         .setOrigin(0.5)
         .setScrollFactor(0)
         .setDepth(DEPTH_HUD);
+      this.pin(this.dailyHud, 'bc');
     }
 
-    this.bossBarBack = this.add.rectangle(480, 26, 380, 12, COLORS.bossBarBack).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false);
+    this.bossBarBack = this.pin(this.add.rectangle(480, 26, 380, 12, COLORS.bossBarBack).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
     this.bossBarFill = this.add
       .rectangle(480 - 190, 26, 380, 12, COLORS.bossBarFill)
       .setOrigin(0, 0.5)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD)
       .setVisible(false);
+    this.pin(this.bossBarFill, 'tc');
     this.bossLabel = this.add
-      .text(480, 38, '', { fontFamily: 'monospace', fontSize: '12px', color: '#e8b0bd' })
+      .text(480, 38, '', { fontFamily: MONO, fontSize: '12px', color: '#e8b0bd' })
       .setOrigin(0.5, 0)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD)
       .setVisible(false);
+    this.pin(this.bossLabel, 'tc');
 
     // Damage vignette (flashes red as you take hits).
     this.hurtOverlay = this.add
       .rectangle(480, 270, 960, 540, 0x8a0f14, 0)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD - 1);
+    this.fullRects.push(this.hurtOverlay);
     // Downed vignette: a dark, desaturated overlay while the local player is on the ground.
     this.downOverlay = this.add
       .rectangle(480, 270, 960, 540, 0x120204, 0)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD - 1);
+    this.fullRects.push(this.downOverlay);
     this.downedHud = this.add
-      .text(480, 300, '', { fontFamily: 'monospace', fontSize: '18px', color: '#ff6b80', fontStyle: 'bold', align: 'center' })
+      .text(480, 300, '', { fontFamily: MONO, fontSize: '18px', color: '#ff6b80', fontStyle: 'bold', align: 'center' })
       .setOrigin(0.5)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD)
       .setVisible(false);
+    this.pin(this.downedHud, 'mc');
     // A9: Zed-Time — a cool-blue slow-mo vignette (reuses the hurt-vignette pattern)
     // plus a charge meter under the HP bar that glows [X] READY when full.
     this.zedOverlay = this.add
       .rectangle(480, 270, 960, 540, 0x2b6bff, 0)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD - 1);
-    this.zedMeterBack = this.add.rectangle(16, 454, 200, 7, 0x0a1626).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD);
-    this.zedMeterFill = this.add.rectangle(16, 454, 0, 7, 0x2b6bff).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD);
+    this.fullRects.push(this.zedOverlay);
+    this.zedMeterBack = this.pin(this.add.rectangle(16, 454, 200, 7, 0x0a1626).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD), 'bl');
+    this.zedMeterFill = this.pin(this.add.rectangle(16, 454, 0, 7, 0x2b6bff).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD), 'bl');
     this.zedMeterLabel = this.add
-      .text(16, 440, '', { fontFamily: 'monospace', fontSize: '11px', color: '#6f9fd0', fontStyle: 'bold' })
+      .text(16, 440, '', { fontFamily: MONO, fontSize: '11px', color: '#6f9fd0', fontStyle: 'bold' })
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
+    this.pin(this.zedMeterLabel, 'bl');
 
     this.prevHp = this.local().hp;
     this.prevWavePhase = this.state.wave.phase;
 
     // Minimap (top-right): fogged — only explored areas show; player dot on top.
-    this.minimapG = this.add.graphics().setScrollFactor(0).setDepth(DEPTH_HUD);
-    this.minimapDot = this.add.graphics().setScrollFactor(0).setDepth(DEPTH_HUD);
+    this.minimapG = this.pin(this.add.graphics().setScrollFactor(0).setDepth(DEPTH_HUD), 'tr');
+    this.minimapDot = this.pin(this.add.graphics().setScrollFactor(0).setDepth(DEPTH_HUD), 'tr');
     this.explored.clear(); // fresh fog on (re)start
     this.minimapDirty = true;
 
@@ -642,9 +701,9 @@ export class GameScene extends Phaser.Scene {
     // Placed below the boss bar (the final wave is also a boss wave) so the two never collide.
     this.extractBeacon = this.add.circle(0, 0, EXTRACT_RADIUS, 0x2effa0, 0.08).setStrokeStyle(3, 0x38ffb0, 0.8).setDepth(DEPTH_FLOOR + 0.6).setVisible(false);
     this.extractArrow = this.add.triangle(480, 118, 0, 16, 22, 16, 11, 0, 0x38ffb0, 0.9).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false);
-    this.extractBarBack = this.add.rectangle(480, 96, 360, 14, 0x0c221a).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false);
-    this.extractBarFill = this.add.rectangle(480 - 180, 96, 360, 14, 0x38ffb0).setOrigin(0, 0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false);
-    this.extractLabel = this.add.text(480, 74, '', { fontFamily: 'monospace', fontSize: '14px', color: '#8affbf', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false);
+    this.extractBarBack = this.pin(this.add.rectangle(480, 96, 360, 14, 0x0c221a).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
+    this.extractBarFill = this.pin(this.add.rectangle(480 - 180, 96, 360, 14, 0x38ffb0).setOrigin(0, 0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
+    this.extractLabel = this.pin(this.add.text(480, 74, '', { fontFamily: MONO, fontSize: '14px', color: '#8affbf', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
 
     // A8 defend: the generator (world space) — a glowing amber core the squad
     // protects, with an HP bar floating over it and a DEFEND status line up top.
@@ -653,26 +712,32 @@ export class GameScene extends Phaser.Scene {
     this.genBody = this.add.rectangle(gp.x, gp.y, GENERATOR_RADIUS * 2, GENERATOR_RADIUS * 2, 0x3a2c10).setStrokeStyle(3, 0xffb020, 0.9).setDepth(DEPTH_FLOOR + 0.6).setVisible(false);
     this.genBarBack = this.add.rectangle(gp.x, gp.y - GENERATOR_RADIUS - 14, 78, 8, 0x2a1c06).setDepth(DEPTH_HUD - 1).setVisible(false);
     this.genBarFill = this.add.rectangle(gp.x - 39, gp.y - GENERATOR_RADIUS - 14, 78, 8, 0xffc94a).setOrigin(0, 0.5).setDepth(DEPTH_HUD - 1).setVisible(false);
-    this.genHud = this.add.text(480, 74, '', { fontFamily: 'monospace', fontSize: '14px', color: '#ffc94a', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false);
+    this.genHud = this.pin(this.add.text(480, 74, '', { fontFamily: MONO, fontSize: '14px', color: '#ffc94a', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
 
     // Captions: a bottom-centre stack of fading lines (built even when off; the
     // caption() call is gated so nothing is added unless the setting is on).
-    this.captionRoot = this.add.container(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD + 2);
+    this.captionRoot = this.pin(this.add.container(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD + 2), 'bc');
 
     // B9 — onboarding tip toast (upper-centre, under the boss bar / above the
     // announcer): a small dark panel with mono amber text, hidden until a tip fires.
     // Load the once-ever "seen" set into memory so per-frame detection never hits storage.
     this.tipsSeen = loadSeenTips();
     this.tipText = this.add
-      .text(480, 64, '', { fontFamily: 'monospace', fontSize: '14px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#000c', align: 'center', wordWrap: { width: 620 } })
+      .text(480, 64, '', { fontFamily: MONO, fontSize: '14px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#000c', align: 'center', wordWrap: { width: 620 } })
       .setOrigin(0.5)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD + 2)
       .setPadding(10, 6, 10, 6)
       .setVisible(false);
+    this.pin(this.tipText, 'tc');
 
     this.buildShopUI();
     this.buildDraftUI();
+    this.buildPauseUI();
+    this.fpsText = this.pin(
+      this.add.text(16, 58, '', { fontFamily: MONO, fontSize: '12px', color: '#7dffa0', backgroundColor: '#0008' }).setScrollFactor(0).setDepth(DEPTH_HUD + 2).setVisible(false),
+      'tl',
+    );
     this.buildCodRender();
     this.buildDeployUI();
     this.applyHighContrastHud(); // brighten HP bar + HUD text when high-contrast is on
@@ -691,18 +756,34 @@ export class GameScene extends Phaser.Scene {
 
     // R restarts after death.
     this.input.keyboard!.on('keydown-R', () => {
-      if (this.state.gameOver) this.scene.restart();
+      if (this.state.gameOver) this.restartRun();
     });
 
     // B5 — clean up the persistent tension layer on scene shutdown/restart so it
     // never leaks a second looping instance (startMusic recreates it next create()).
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+    const cleanup = (): void => {
       if (this.tensionMusic) {
         this.tensionMusic.stop();
         this.tensionMusic.destroy();
         this.tensionMusic = undefined;
       }
-    });
+      if (this.heartbeat) {
+        this.heartbeat.stop();
+        this.heartbeat.destroy();
+        this.heartbeat = undefined;
+      }
+      this.scale.off(Phaser.Scale.Events.RESIZE, this.relayout, this);
+      offHidden();
+    };
+    const offHidden = onAppHidden(() => this.onAppHidden());
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, cleanup);
+    this.events.once(Phaser.Scenes.Events.DESTROY, cleanup);
+
+    // Fill-the-screen layout: place the HUD now, on every resize, and once more after
+    // boot (iOS reports safe-area insets a beat late after launch/rotation).
+    this.relayout();
+    this.scale.on(Phaser.Scale.Events.RESIZE, this.relayout, this);
+    this.time.delayedCall(350, () => this.relayout());
 
     // Shop/perk clicks: hit-test the pointer in SCREEN space ourselves. Phaser's
     // input mis-tests a scrollFactor-0 container once the camera scrolls, so the
@@ -712,6 +793,262 @@ export class GameScene extends Phaser.Scene {
 
   private static hit(px: number, py: number, r: { x0: number; y0: number; x1: number; y1: number }): boolean {
     return px >= r.x0 && px <= r.x1 && py >= r.y0 && py <= r.y1;
+  }
+
+  /** Pin a screen-space object to a view edge; its current x/y is the 960×540-authored base. */
+  private pin<T extends Phaser.GameObjects.Components.Transform>(obj: T, a: Anchor): T {
+    this.pinned.push({ obj, a, bx: obj.x, by: obj.y });
+    return obj;
+  }
+
+  /** Register a screen-space HUD button (any shape/text): tap → onTap, and claimed from the sticks. */
+  private addTap<T extends Bounded>(obj: T, onTap: () => void, pad = 6, modal = false): T {
+    this.tapTargets.push({ obj, onTap, pad, modal });
+    return obj;
+  }
+
+  /** While a modal screen (pause / game over) is up, only its own buttons take taps. */
+  private tapLive(t: { obj: Bounded; modal: boolean }): boolean {
+    return t.obj.visible && (t.modal || !(this.paused || this.state.gameOver));
+  }
+
+  private static boundsRect(o: Bounded): Rect {
+    const b = o.getBounds();
+    return { x0: b.x, y0: b.y, x1: b.right, y1: b.bottom };
+  }
+
+  /** Does a pointer at screen (sx,sy) belong to the UI rather than the sticks / the gun? */
+  private uiClaimsAt(sx: number, sy: number): boolean {
+    if (!this.state) return false;
+    const shopOpen = this.state.wave.phase === 'intermission' && !this.state.perkDraft && !this.state.gameOver;
+    const buttons = this.tapTargets.filter((t) => this.tapLive(t)).map((t) => {
+      const r = GameScene.boundsRect(t.obj);
+      return { x0: r.x0 - t.pad, y0: r.y0 - t.pad, x1: r.x1 + t.pad, y1: r.y1 + t.pad };
+    });
+    return uiClaims(
+      { gameOver: this.state.gameOver, draftOpen: !!this.state.perkDraft, paused: this.paused, shopOpen },
+      this.toBase(sx, sy),
+      { x: sx, y: sy },
+      this.shopPanelRect,
+      buttons,
+    );
+  }
+
+  /**
+   * A screen-space button: rounded-feel panel + mono label in a container pinned to the
+   * view centre ('mc', authored at base bx,by) and registered as a tap target.
+   */
+  private makeButton(bx: number, by: number, w: number, h: number, label: string, color: number, onTap: () => void): Phaser.GameObjects.Container {
+    const css = '#' + color.toString(16).padStart(6, '0');
+    const bg = this.add.rectangle(0, 0, w, h, 0x0b140e, 0.94).setStrokeStyle(2, color, 0.85);
+    const t = this.add.text(0, 0, label, { fontFamily: MONO, fontSize: '16px', color: css, fontStyle: 'bold' }).setOrigin(0.5);
+    const c = this.add.container(bx, by, [bg, t]).setScrollFactor(0).setDepth(DEPTH_HUD + 4).setSize(w, h);
+    this.pin(c, 'mc');
+    this.addTap(
+      c,
+      () => {
+        bg.setFillStyle(color, 0.35); // press flash
+        onTap();
+        this.time.delayedCall(120, () => bg.setFillStyle(0x0b140e, 0.94));
+      },
+      6,
+      true, // modal-screen button (pause / game over)
+    );
+    return c;
+  }
+
+  /**
+   * Touch: owned weapons as a row of tappable chips, bottom-centre (above the home
+   * indicator). Pool of 9 built on demand; each taps straight to its slot.
+   */
+  private updateWeaponChips(lp: PlayerState): void {
+    const show = this.touch.active && !this.state.gameOver;
+    const n = show ? Math.min(9, lp.owned.length) : 0;
+    while (this.weaponChips.length < n) {
+      const i = this.weaponChips.length;
+      const bg = this.add.rectangle(0, 0, GameScene.CHIP_W, 34, 0x0c120e, 0.82).setStrokeStyle(1, 0x3a4a3e, 0.9);
+      const t = this.add.text(0, 0, '', { fontFamily: MONO, fontSize: '12px', color: '#cfd8d2', fontStyle: 'bold' }).setOrigin(0.5);
+      const c = this.add.container(0, 0, [bg, t]).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setSize(GameScene.CHIP_W, 34);
+      this.addTap(c, () => this.inputCollector.requestWeaponSlot(i), 5);
+      this.weaponChips.push({ c, bg, t });
+    }
+    // The row lives between the weapon name/ammo text and the touch-button cluster;
+    // chips shrink (min 54) to fit, and any that still don't fit stay reachable via WPN.
+    const gap = 6;
+    const left = this.weaponHud.x + this.weaponHud.width + 14;
+    const avail = this.touch.clusterLeft - 12 - left;
+    const cw = n > 0 ? Math.max(54, Math.min(GameScene.CHIP_W, Math.floor((avail - (n - 1) * gap) / n))) : GameScene.CHIP_W;
+    const fit = Math.max(1, Math.min(n, Math.floor((avail + gap) / (cw + gap))));
+    const y = this.weaponHud.y + this.weaponHud.height / 2;
+    const maxChars = Math.max(3, Math.floor((cw - 10) / 7.2));
+    this.weaponChips.forEach((chip, i) => {
+      if (i >= n || i >= fit) {
+        chip.c.setVisible(false);
+        return;
+      }
+      const id = lp.owned[i];
+      const sel = id === lp.weapon;
+      const name = WEAPONS[id].name;
+      chip.c.setPosition(left + i * (cw + gap) + cw / 2, y).setVisible(true).setSize(cw, 34);
+      chip.t.setText(name.length > maxChars ? name.slice(0, maxChars - 1) + '…' : name).setColor(sel ? '#ffe08a' : '#cfd8d2');
+      chip.bg.setSize(cw, 34).setStrokeStyle(sel ? 2 : 1, sel ? 0xf2c14e : 0x3a4a3e, 0.95).setFillStyle(sel ? 0x2a2410 : 0x0c120e, 0.82);
+    });
+    // seeded-run strip sits above the chip row on touch
+    if (this.dailyHud && this.touch.active) {
+      const d = place(this.lay, 'bc', 480, 478);
+      this.dailyHud.setPosition(d.x, d.y);
+    }
+  }
+
+  /** HUD FPS readout (Settings → FPS counter, or the benchmark), refreshed 4×/s. */
+  private updateFps(dt: number): void {
+    if (!this.fpsText) return;
+    this.fpsText.setVisible(this.settings.showFps);
+    if (!this.settings.showFps) return;
+    this.fpsAcc += dt;
+    if (this.fpsAcc < 0.25) return;
+    this.fpsAcc = 0;
+    const n = this.state.enemies.length;
+    this.fpsText.setText(` ${Math.round(this.game.loop.actualFps)} fps · ${n} zeds `);
+  }
+
+  /** Benchmark driver: keep the player alive + shooting the nearest zombie, then report. */
+  private benchTick(input: PlayerInput, deltaMs: number): void {
+    const b = this.bench!;
+    const p = this.state.players[this.localIndex];
+    p.hp = Math.max(p.hp, 90);
+    p.downed = false;
+    let best: { x: number; y: number } | null = null;
+    let bd = Infinity;
+    for (const e of this.state.enemies) {
+      const d = (e.pos.x - p.pos.x) ** 2 + (e.pos.y - p.pos.y) ** 2;
+      if (d < bd) (bd = d), (best = e.pos);
+    }
+    if (best) {
+      input.aimWorldX = best.x;
+      input.aimWorldY = best.y;
+      input.fire = true;
+    }
+    if (this.state.wave.phase !== 'active' && this.state.wave.timer > 0.5) this.state.wave.timer = 0.5; // skip shop waits
+    b.t += deltaMs / 1000;
+    if (b.done || b.t < 5) return; // warm-up: textures, audio decode, first horde
+    b.frames.push(deltaMs);
+    if (b.t < 35) return;
+    b.done = true;
+    const ms = b.frames.slice().sort((x, y) => x - y);
+    const avgMs = ms.reduce((a, v) => a + v, 0) / ms.length;
+    const pct = (q: number) => ms[Math.min(ms.length - 1, Math.floor(q * ms.length))];
+    const out = {
+      frames: ms.length,
+      avgFps: +(1000 / avgMs).toFixed(1),
+      p95FrameMs: +pct(0.95).toFixed(1),
+      p99FrameMs: +pct(0.99).toFixed(1),
+      worstFrameMs: +ms[ms.length - 1].toFixed(1),
+      zeds: this.state.enemies.length,
+      wave: this.state.wave.index,
+      view: `${this.scale.width}x${this.scale.height}`,
+      renderer: this.game.renderer.type === Phaser.WEBGL ? 'webgl' : 'canvas',
+    };
+    console.log('BENCH ' + JSON.stringify(out));
+    this.banner(`BENCH ${out.avgFps} FPS`, '#7dffa0');
+  }
+
+  /** Build the pause overlay (dim + title + RESUME / LOBBY) and the touch pause button. */
+  private buildPauseUI(): void {
+    const dim = this.add.rectangle(480, 270, 960, 540, 0x02040a, 0.7).setScrollFactor(0).setDepth(DEPTH_HUD + 3).setVisible(false);
+    this.fullRects.push(dim);
+    const title = this.pin(
+      this.add.text(480, 205, 'PAUSED', { fontFamily: MONO, fontSize: '40px', color: '#e8eef2', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD + 4).setVisible(false),
+      'mc',
+    );
+    const note = this.pin(
+      this.add
+        .text(480, 248, this.role === 'solo' ? '' : 'co-op: the world keeps running while this menu is open', { fontFamily: MONO, fontSize: '13px', color: '#8a9a90' })
+        .setOrigin(0.5)
+        .setScrollFactor(0)
+        .setDepth(DEPTH_HUD + 4)
+        .setVisible(false),
+      'mc',
+    );
+    const resume = this.makeButton(480 - 115, 305, 210, 46, '▶ RESUME', 0x7dffa0, () => this.setPaused(false));
+    const lobby = this.makeButton(480 + 115, 305, 210, 46, '⌂ LOBBY', 0x8fc4ff, () => this.backToLobby());
+    const parts = [dim, title, note, resume, lobby];
+    this.pauseUi = { show: (on) => parts.forEach((o) => o.setVisible(on)) };
+    this.pauseUi.show(false);
+    // touch pause button, top-right just left of the minimap
+    const bg = this.add.rectangle(0, 0, 44, 40, 0x0b140e, 0.8).setStrokeStyle(2, 0x9fb4d8, 0.7);
+    const t = this.add.text(0, 0, 'II', { fontFamily: MONO, fontSize: '18px', color: '#e8eef2', fontStyle: 'bold' }).setOrigin(0.5);
+    this.pauseBtn = this.pin(this.add.container(712, 34, [bg, t]).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setSize(44, 40).setVisible(false), 'tr');
+    this.addTap(this.pauseBtn, () => this.setPaused(true), 8);
+    this.input.keyboard!.on('keydown-ESC', () => this.setPaused(!this.paused));
+    this.input.keyboard!.on('keydown-P', () => this.setPaused(!this.paused));
+  }
+
+  private setPaused(on: boolean): void {
+    if (this.state.gameOver) on = false;
+    if (on === this.paused) return;
+    this.paused = on;
+    this.pauseUi?.show(on);
+    this.touch.reset();
+    if (this.role === 'solo') {
+      if (on) this.sound.pauseAll();
+      else this.sound.resumeAll();
+    }
+  }
+
+  /**
+   * App went to the background (call, home gesture, tab hidden). Solo: pause the run.
+   * Guest: tell the host we let go of everything, or it would keep replaying our last
+   * input (still running/firing) until we come back. Host: iOS suspends us — nothing to do.
+   */
+  private onAppHidden(): void {
+    this.touch.reset();
+    if (this.role === 'solo' && !this.state.gameOver) this.setPaused(true);
+    if (this.role === 'guest') this.guestNet?.sendInput(emptyInput());
+  }
+
+  /** Leave the run and go back to the lobby (drops any co-op connection). */
+  private backToLobby(): void {
+    this.hostNet?.destroy();
+    this.guestNet?.destroy();
+    window.location.href = window.location.pathname; // strip debug params → lobby
+  }
+
+  /** Screen point → base (960×540) coords of the centre-pinned overlays (shop/draft). */
+  private toBase(sx: number, sy: number): { x: number; y: number } {
+    const o = anchorOffset(this.lay, 'mc');
+    return { x: sx - o.dx, y: sy - o.dy };
+  }
+
+  /**
+   * Re-read the view size + device safe area and re-place every pinned HUD element.
+   * Runs at create, on every Scale RESIZE (window resize / rotation), and once more
+   * shortly after boot (iOS can report safe-area insets a beat late).
+   */
+  private relayout(): void {
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const cssW = this.game.canvas?.getBoundingClientRect().width ?? w;
+    this.lay = makeLayout(w, h, cssInsetsToGame(readSafeInsetsCss(), cssW, w));
+    this.cameras.main.setSize(w, h);
+    for (const p of this.pinned) {
+      const q = place(this.lay, p.a, p.bx, p.by);
+      p.obj.setPosition(q.x, q.y);
+    }
+    for (const r of this.fullRects) r.setPosition(this.lay.cx, this.lay.cy).setSize(w, h);
+    this.draftDim?.setSize(w, h);
+    if (this.darkRT && (this.darkRT.width !== w || this.darkRT.height !== h)) this.darkRT.resize(w, h);
+    this.touch?.relayout(this.lay, cssW / w);
+  }
+
+  /**
+   * Start a fresh run with the same session (solo seed / co-op net / mode). Uses a
+   * brand-new scene instance so no per-run field (pools, hit rects, overlay) leaks.
+   */
+  private restartRun(): void {
+    const next = new GameScene(`game-${++GameScene.runSeq}`);
+    this.game.scene.remove(this.scene.key);
+    this.game.scene.add(next.sys.settings.key, next, true);
   }
 
   /**
@@ -770,7 +1107,7 @@ export class GameScene extends Phaser.Scene {
     this.captionLast = text;
     this.captionLastAt = now;
     const t = this.add
-      .text(0, 0, text, { fontFamily: 'monospace', fontSize: '15px', color: '#e8eef2', fontStyle: 'bold', backgroundColor: '#000a', align: 'center' })
+      .text(0, 0, text, { fontFamily: MONO, fontSize: '15px', color: '#e8eef2', fontStyle: 'bold', backgroundColor: '#000a', align: 'center' })
       .setOrigin(0.5, 1)
       .setPadding(8, 4, 8, 4)
       .setAlpha(0.98);
@@ -782,7 +1119,14 @@ export class GameScene extends Phaser.Scene {
   /** Age caption lines: fade over their lifetime and stack upward from the bottom. */
   private updateCaptions(dt: number): void {
     if (this.captionLines.length === 0) return;
-    const baseY = 470; // just under the HUD, above the mobile touch zone
+    // Desktop: a bottom-centre stack growing upward. Touch: the bottom is the thumbs'
+    // zone (chips, build bar, prompts), so captions stack DOWN from under the minimap.
+    const touch = this.touch.active;
+    if (touch) {
+      const o = place(this.lay, 'tr', 0, 0);
+      this.captionRoot.setPosition(o.x, o.y);
+    }
+    const baseY = touch ? 124 : 470;
     let y = baseY;
     for (let i = this.captionLines.length - 1; i >= 0; i--) {
       const line = this.captionLines[i];
@@ -793,14 +1137,24 @@ export class GameScene extends Phaser.Scene {
         continue;
       }
       const fade = Math.min(1, line.life / 0.5); // fade out over the last 0.5s
-      line.t.setPosition(480, y).setAlpha(0.98 * fade);
-      y -= 22;
+      if (touch) line.t.setOrigin(1, 0).setPosition(944, y).setAlpha(0.98 * fade);
+      else line.t.setPosition(480, y).setAlpha(0.98 * fade);
+      y += touch ? 24 : -22;
     }
   }
 
   /** Route a click to a shop row or a perk card (screen-space). */
-  private handleUiClick(px: number, py: number): void {
-    if (this.state.gameOver) return;
+  private handleUiClick(sx: number, sy: number): void {
+    for (const t of this.tapTargets) {
+      if (this.tapLive(t) && inRect(sx, sy, GameScene.boundsRect(t.obj), t.pad)) {
+        haptic('tick');
+        t.onTap();
+        return;
+      }
+    }
+    if (this.state.gameOver || this.paused) return; // no shop buys / perk picks behind a modal
+    // shop/draft hit rects are authored in base 960×540 coords inside 'mc'-pinned containers
+    const { x: px, y: py } = this.toBase(sx, sy);
     if (this.state.perkDraft) {
       // banish ✕ sits inside its card, so test it before the card-pick rects
       const canBanish = this.state.cash >= BANISH_COST;
@@ -809,11 +1163,11 @@ export class GameScene extends Phaser.Scene {
         if (this.state.cash >= rerollCost(this.state)) this.inputCollector.requestReroll();
         return; // swallow the click even when unaffordable (don't fall through to a pick)
       }
-      for (const c of this.draftHit) if (GameScene.hit(px, py, c)) { this.inputCollector.requestPerk(c.i); return; }
+      for (const c of this.draftHit) if (GameScene.hit(px, py, c)) { this.inputCollector.requestPerk(c.i); haptic('medium'); return; }
       return;
     }
     if (this.state.wave.phase === 'intermission') {
-      for (const c of this.shopHit) if (GameScene.hit(px, py, c)) { this.inputCollector.requestBuy(c.i); return; }
+      for (const c of this.shopHit) if (GameScene.hit(px, py, c)) { this.inputCollector.requestBuy(c.i); haptic('light'); return; }
     }
   }
 
@@ -850,31 +1204,50 @@ export class GameScene extends Phaser.Scene {
 
   // ── between-wave shop (interactive HUD) ─────────────────────────────────────
   private buildShopUI(): void {
-    const w = 300;
-    const rowH = 30;
-    const x0 = 480 - w / 2;
-    const y0 = 300;
-    this.shopRoot = this.add.container(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD + 2).setVisible(false);
-    const panel = this.add.rectangle(480, y0 + (SHOP.length * rowH) / 2 + 6, w + 20, SHOP.length * rowH + 52, 0x06100b, 0.92).setStrokeStyle(1, 0x2b4a34);
-    const title = this.add.text(480, y0 - 30, 'SHOP  ·  between waves', { fontFamily: 'monospace', fontSize: '14px', color: '#8fef9f' }).setOrigin(0.5);
+    // Two-column grid of thumb-sized cells (40 units ≈ 33 pt on a Pro Max) so all
+    // items fit a landscape phone — the old single column ran off the bottom even
+    // on a 960×540 desktop. Authored in base coords inside an 'mc'-pinned container.
+    const cellW = 250;
+    const cellH = 40;
+    const gapX = 10;
+    const gapY = 6;
+    const rows = Math.ceil(SHOP.length / 2);
+    const gridW = 2 * cellW + gapX;
+    const gridH = rows * cellH + (rows - 1) * gapY;
+    const panelW = gridW + 24;
+    const panelH = gridH + 36 + 26 + 12;
+    const top = 282 - panelH / 2;
+    const gridTop = top + 36;
+    this.shopRoot = this.pin(this.add.container(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD + 2).setVisible(false), 'mc');
+    const panel = this.add.rectangle(480, top + panelH / 2, panelW, panelH, 0x06100b, 0.92).setStrokeStyle(1, 0x2b4a34);
+    const title = this.add.text(480, top + 18, 'SHOP  ·  between waves', { fontFamily: MONO, fontSize: '14px', color: '#8fef9f' }).setOrigin(0.5);
     this.shopRoot.add([panel, title]);
-    SHOP.forEach((item, i) => {
-      const y = y0 + i * rowH;
-      const bg = this.add.rectangle(480, y, w, rowH - 4, 0x101a12).setStrokeStyle(1, 0x233);
-      const label = this.add.text(x0 + 8, y - 7, '', { fontFamily: 'monospace', fontSize: '13px', color: '#cfe8d4' });
-      this.shopRoot.add([bg, label]);
-      this.shopButtons.push({ bg, label, item: i });
-      this.shopHit.push({ x0: 480 - w / 2, y0: y - rowH / 2, x1: 480 + w / 2, y1: y + rowH / 2, i });
+    this.shopPanelRect = { x0: 480 - panelW / 2, y0: top, x1: 480 + panelW / 2, y1: top + panelH };
+    SHOP.forEach((_item, i) => {
+      const r = Math.floor(i / 2);
+      const lastAlone = i === SHOP.length - 1 && SHOP.length % 2 === 1;
+      const cx = lastAlone ? 480 : 480 - gridW / 2 + (i % 2) * (cellW + gapX) + cellW / 2;
+      const cy = gridTop + r * (cellH + gapY) + cellH / 2;
+      const bg = this.add.rectangle(cx, cy, cellW, cellH, 0x101a12).setStrokeStyle(1, 0x233);
+      const label = this.add.text(cx - cellW / 2 + 10, cy, '', { fontFamily: MONO, fontSize: '14px', color: '#cfe8d4' }).setOrigin(0, 0.5);
+      const cost = this.add.text(cx + cellW / 2 - 10, cy, '', { fontFamily: MONO, fontSize: '14px', color: '#cfe8d4', fontStyle: 'bold' }).setOrigin(1, 0.5);
+      this.shopRoot.add([bg, label, cost]);
+      this.shopButtons.push({ bg, label, cost, item: i });
+      this.shopHit.push({ x0: cx - cellW / 2, y0: cy - cellH / 2 - gapY / 2, x1: cx + cellW / 2, y1: cy + cellH / 2 + gapY / 2, i });
     });
-    const hint = this.add.text(480, y0 + SHOP.length * rowH + 6, 'click to buy', { fontFamily: 'monospace', fontSize: '11px', color: '#4d6b55' }).setOrigin(0.5);
+    const hint = this.add
+      .text(480, gridTop + gridH + 15, this.touch.active ? 'tap to buy' : 'click to buy', { fontFamily: MONO, fontSize: '11px', color: '#4d6b55' })
+      .setOrigin(0.5);
     this.shopRoot.add(hint);
   }
 
   // ── perk draft overlay ──────────────────────────────────────────────────────
   private buildDraftUI(): void {
-    this.draftRoot = this.add.container(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD + 3).setVisible(false);
+    this.draftRoot = this.pin(this.add.container(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD + 3).setVisible(false), 'mc');
+    // dim stays centred at local (480,270) under the 'mc' pin; relayout() sizes it to the full view
     const dim = this.add.rectangle(480, 270, 960, 540, 0x02040a, 0.62);
-    const title = this.add.text(480, 150, 'CHOOSE A PERK', { fontFamily: 'monospace', fontSize: '26px', color: '#ffd45e', fontStyle: 'bold' }).setOrigin(0.5);
+    this.draftDim = dim;
+    const title = this.add.text(480, 150, 'CHOOSE A PERK', { fontFamily: MONO, fontSize: '26px', color: '#ffd45e', fontStyle: 'bold' }).setOrigin(0.5);
     this.draftRoot.add([dim, title]);
     const cw = 220;
     const gap = 24;
@@ -883,25 +1256,26 @@ export class GameScene extends Phaser.Scene {
     for (let i = 0; i < 3; i++) {
       const cx = startX + i * (cw + gap) + cw / 2;
       const bg = this.add.rectangle(cx, 300, cw, 170, 0x0c140f, 0.98).setStrokeStyle(2, 0x3ea45a);
-      const t = this.add.text(cx, 250, '', { fontFamily: 'monospace', fontSize: '17px', color: '#cfe8d4', fontStyle: 'bold', align: 'center', wordWrap: { width: cw - 20 } }).setOrigin(0.5);
-      const b = this.add.text(cx, 320, '', { fontFamily: 'monospace', fontSize: '13px', color: '#8fef9f', align: 'center', wordWrap: { width: cw - 24 } }).setOrigin(0.5);
+      const t = this.add.text(cx, 250, '', { fontFamily: MONO, fontSize: '17px', color: '#cfe8d4', fontStyle: 'bold', align: 'center', wordWrap: { width: cw - 20 } }).setOrigin(0.5);
+      const b = this.add.text(cx, 320, '', { fontFamily: MONO, fontSize: '13px', color: '#8fef9f', align: 'center', wordWrap: { width: cw - 24 } }).setOrigin(0.5);
       // banish (✕) affordance in the card's top-right corner
-      const bxX = cx + cw / 2 - 16;
-      const bxY = 300 - 85 + 14;
-      const banish = this.add.text(bxX, bxY, '✕', { fontFamily: 'monospace', fontSize: '16px', color: '#c0554d', fontStyle: 'bold' }).setOrigin(0.5);
+      const bxX = cx + cw / 2 - 18;
+      const bxY = 300 - 85 + 18;
+      const banish = this.add.text(bxX, bxY, '✕', { fontFamily: MONO, fontSize: '20px', color: '#c0554d', fontStyle: 'bold' }).setOrigin(0.5);
       this.draftRoot.add([bg, t, b, banish]);
       this.draftCards.push({ bg, title: t, body: b, banish });
       this.draftHit.push({ x0: cx - cw / 2, y0: 300 - 85, x1: cx + cw / 2, y1: 300 + 85, i });
-      this.banishHit.push({ x0: bxX - 13, y0: bxY - 13, x1: bxX + 13, y1: bxY + 13, i });
+      // thumb-sized ✕ target (40 units ≈ 33 pt); tested before the card pick
+      this.banishHit.push({ x0: bxX - 20, y0: bxY - 20, x1: bxX + 20, y1: bxY + 20, i });
     }
     // reroll button below the cards
-    const ry = 300 + 85 + 34;
-    const rbg = this.add.rectangle(480, ry, 200, 34, 0x101a12).setStrokeStyle(1, 0x3ea45a);
-    const rlabel = this.add.text(480, ry, '', { fontFamily: 'monospace', fontSize: '14px', color: '#cfe8d4', fontStyle: 'bold' }).setOrigin(0.5);
+    const ry = 300 + 85 + 36;
+    const rbg = this.add.rectangle(480, ry, 220, 42, 0x101a12).setStrokeStyle(1, 0x3ea45a);
+    const rlabel = this.add.text(480, ry, '', { fontFamily: MONO, fontSize: '14px', color: '#cfe8d4', fontStyle: 'bold' }).setOrigin(0.5);
     this.draftRoot.add([rbg, rlabel]);
     this.rerollBtn = { bg: rbg, label: rlabel };
-    this.rerollHit = { x0: 480 - 100, y0: ry - 17, x1: 480 + 100, y1: ry + 17 };
-    const hint = this.add.text(480, ry + 30, 'reroll rolls new options  ·  ✕ banishes a perk for the run', { fontFamily: 'monospace', fontSize: '11px', color: '#4d6b55' }).setOrigin(0.5);
+    this.rerollHit = { x0: 480 - 110, y0: ry - 21, x1: 480 + 110, y1: ry + 21 };
+    const hint = this.add.text(480, ry + 34, 'reroll rolls new options  ·  ✕ banishes a perk for the run', { fontFamily: MONO, fontSize: '11px', color: '#4d6b55' }).setOrigin(0.5);
     this.draftRoot.add(hint);
   }
 
@@ -911,38 +1285,42 @@ export class GameScene extends Phaser.Scene {
       const color = KIND_COLOR[it.kind] ?? 0xffffff;
       const icon = this.add.star(it.x, it.y, 4, 6, 15, color, 0.9).setDepth(DEPTH_FLOOR + 0.7);
       const label = this.add
-        .text(it.x, it.y - 28, it.label.toUpperCase(), { fontFamily: 'monospace', fontSize: '12px', color: '#cfe8d4', fontStyle: 'bold' })
+        .text(it.x, it.y - 28, it.label.toUpperCase(), { fontFamily: MONO, fontSize: '12px', color: '#cfe8d4', fontStyle: 'bold' })
         .setOrigin(0.5)
         .setDepth(DEPTH_HUD - 2);
       this.codMarkers.push({ icon, label });
     }
     this.boxRevealIcon = this.add.image(0, 0, 'wpn_pistol').setDepth(DEPTH_HUD - 1).setVisible(false);
     this.boxRevealLabel = this.add
-      .text(0, 0, '', { fontFamily: 'monospace', fontSize: '11px', color: '#ffffff', fontStyle: 'bold' })
+      .text(0, 0, '', { fontFamily: MONO, fontSize: '11px', color: '#ffffff', fontStyle: 'bold' })
       .setOrigin(0.5)
       .setDepth(DEPTH_HUD - 1)
       .setVisible(false);
     this.codPrompt = this.add
-      .text(480, 424, '', { fontFamily: 'monospace', fontSize: '16px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#000a' })
+      .text(480, 424, '', { fontFamily: MONO, fontSize: '16px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#000a' })
       .setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setPadding(7, 4, 7, 4).setVisible(false);
+    this.pin(this.codPrompt, 'bc');
     this.codNotice = this.add
-      .text(480, 120, '', { fontFamily: 'monospace', fontSize: '30px', color: '#ffcf4e', fontStyle: 'bold' })
+      .text(480, 120, '', { fontFamily: MONO, fontSize: '30px', color: '#ffcf4e', fontStyle: 'bold' })
       .setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setVisible(false);
+    this.pin(this.codNotice, 'tc');
     this.codStatus = this.add
-      .text(228, 16, '', { fontFamily: 'monospace', fontSize: '13px', color: '#8affbf', fontStyle: 'bold' })
+      .text(228, 16, '', { fontFamily: MONO, fontSize: '13px', color: '#8affbf', fontStyle: 'bold' })
       .setScrollFactor(0).setDepth(DEPTH_HUD);
+    this.pin(this.codStatus, 'tl');
   }
 
   // ── A7 build bar + placement preview ────────────────────────────────────────
   private buildDeployUI(): void {
     // screen-space build bar (bottom-centre); shown only while a build kind is selected
     this.buildBar = this.add
-      .text(480, 452, '', { fontFamily: 'monospace', fontSize: '14px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#000a', align: 'center' })
+      .text(480, 452, '', { fontFamily: MONO, fontSize: '14px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#000a', align: 'center' })
       .setOrigin(0.5)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD + 1)
       .setPadding(8, 5, 8, 5)
       .setVisible(false);
+    this.pin(this.buildBar, 'bc');
     // world-space translucent previews (one for each kind); coloured by validity
     this.buildPreviewBox = this.add
       .rectangle(0, 0, BARRICADE_SIZE, BARRICADE_SIZE, 0x8a5a2a, 0.35)
@@ -1021,10 +1399,16 @@ export class GameScene extends Phaser.Scene {
     if (kind) {
       const lp = this.local();
       const ptr = this.input.activePointer;
-      const world = this.cameras.main.getWorldPoint(ptr.x, ptr.y);
+      const touch = this.touch.active;
+      // touch: preview rides the aim stick (placed on release); mouse: preview under the cursor
+      const world = touch ? this.touch.buildPoint() : this.cameras.main.getWorldPoint(ptr.x, ptr.y);
       const valid = canPlaceDeployable(s, lp, world.x, world.y, kind);
       this.buildBar
-        .setText(`BUILD: ${kind.toUpperCase()}  $${deployCost(kind)}     [B] cycle / off   ·   click to place`)
+        .setText(
+          touch
+            ? `BUILD: ${kind.toUpperCase()}  $${deployCost(kind)}   ·   aim + release to place   ·   BLD cycle / off`
+            : `BUILD: ${kind.toUpperCase()}  $${deployCost(kind)}     [B] cycle / off   ·   click to place`,
+        )
         .setVisible(true)
         .setColor(s.cash >= deployCost(kind) ? '#ffe08a' : '#c07a6a');
       const okC = kind === 'barricade' ? 0xffcf7a : 0x8affff;
@@ -1139,7 +1523,7 @@ export class GameScene extends Phaser.Scene {
     this.sfx('whoosh', 0.6, 0.7); // low, packing-up whoosh — distinct from a spin
     const ghost = this.add.star(x, y, 4, 6, 15, 0xffcf4e, 0.9).setDepth(DEPTH_HUD - 2);
     const tag = this.add
-      .text(x, y - 30, '☒ BOX LEFT', { fontFamily: 'monospace', fontSize: '13px', color: '#ffcf4e', fontStyle: 'bold' })
+      .text(x, y - 30, '☒ BOX LEFT', { fontFamily: MONO, fontSize: '13px', color: '#ffcf4e', fontStyle: 'bold' })
       .setOrigin(0.5)
       .setDepth(DEPTH_HUD - 2);
     this.tweens.add({
@@ -1164,7 +1548,7 @@ export class GameScene extends Phaser.Scene {
       if (!node) {
         const g = this.add.star(pu.x, pu.y, 5, 7, 16, puColor, 0.95).setDepth(1);
         const tx = this.add
-          .text(pu.x, pu.y, style.s, { fontFamily: 'monospace', fontSize: '10px', color: '#101010', fontStyle: 'bold' })
+          .text(pu.x, pu.y, style.s, { fontFamily: MONO, fontSize: '10px', color: '#101010', fontStyle: 'bold' })
           .setOrigin(0.5).setDepth(2);
         node = { g, t: tx };
         this.powerupNodes.set(pu.id, node);
@@ -1230,15 +1614,22 @@ export class GameScene extends Phaser.Scene {
 
   update(_time: number, deltaMs: number): void {
     const dt = deltaMs / 1000;
+    // modal screens hide + disarm the touch controls; the touch pause button shows in play
+    const modal = this.paused || !!this.state.perkDraft || this.state.gameOver;
+    this.touch.setSuppressed(modal);
+    this.pauseBtn?.setVisible(this.touch.active && !this.state.gameOver && !this.paused);
+    // Solo pause freezes the world (no sim step, no input). Co-op never freezes the room:
+    // the pause menu is an overlay while the shared world keeps running.
+    if (this.paused && this.role === 'solo') return;
     // pointer-over-UI (screen space) — suppresses firing while shopping/drafting
     const ptr = this.input.activePointer;
-    const shopOpen = this.state.wave.phase === 'intermission' && !this.state.perkDraft && !this.state.gameOver;
-    this.pointerOverUI =
-      !!this.state.perkDraft || (shopOpen && ptr.x > 318 && ptr.x < 642 && ptr.y > 262 && ptr.y < 552);
+    this.pointerOverUI = this.uiClaimsAt(ptr.x, ptr.y);
     const input = this.inputCollector.sample();
     // A10: overlay virtual-stick + button state onto the sampled input (no-op on
     // desktop). Right stick is a direction → world point relative to the local player.
     this.touch.apply(input, this.local().pos);
+    this.updateFps(dt);
+    if (this.bench) this.benchTick(input, deltaMs);
     // don't fire the weapon when clicking a shop button or picking a perk
     if (this.pointerOverUI) {
       input.fire = false;
@@ -1295,6 +1686,7 @@ export class GameScene extends Phaser.Scene {
       this.recoil = 5 * kick; // sprite shoved back along aim, decays fast in renderState
       this.lightPulses.push({ x: fx, y: fy, life: 0.09, max: 0.09, size: 110 + 60 * dmgFeel });
       this.sfx(GUN_SOUND[now.weapon] ?? 'shot', now.weapon === 'shotgun' || now.weapon === 'rpg' ? 0.55 : 0.42);
+      haptic(kick >= 2 ? 'medium' : 'tick'); // heavy guns thump, the rest tick (rate-limited)
     }
     this.gameFeelEvents(dt);
     this.updateTips(dt);
@@ -1401,6 +1793,7 @@ export class GameScene extends Phaser.Scene {
         this.shakeCam(110, 0.005);
         this.sfx('hurt', 0.55);
         this.caption('[hurt]');
+        haptic(lost >= 20 ? 'heavy' : 'medium');
       }
     }
     this.prevHp = p.hp;
@@ -1415,6 +1808,7 @@ export class GameScene extends Phaser.Scene {
       const ff = scaledFlash(1, this.settings);
       if (ff > 0) this.cameras.main.flash(180, Math.round(30 * ff), Math.round(90 * ff), Math.round(200 * ff));
       this.sfx('whoosh', 0.6, 0.7); // deep, pitched-down time-dilation whoosh
+      haptic('heavy');
       this.caption('[zed-time]');
       this.lightPulses.push({ x: p.pos.x, y: p.pos.y, life: 0.45, max: 0.45, size: 340 }); // radial shockwave
     }
@@ -1425,7 +1819,8 @@ export class GameScene extends Phaser.Scene {
 
     // heartbeat when near death
     const dying = p.hp > 0 && p.hp < 30 && !this.state.gameOver;
-    if (dying && !this.heartbeat) {
+    // guard: low HP can hit before the deferred audio finishes loading (sound.add would throw and kill the loop)
+    if (dying && !this.heartbeat && this.cache.audio.exists('heartbeat')) {
       this.heartbeat = this.sound.add('heartbeat', { loop: true, volume: 0.6 });
       this.heartbeat.play();
     } else if (!dying && this.heartbeat) {
@@ -1437,8 +1832,13 @@ export class GameScene extends Phaser.Scene {
     // wave transitions → banner
     const phase = this.state.wave.phase;
     if (phase !== this.prevWavePhase) {
-      if (phase === 'active') this.banner(`WAVE ${this.state.wave.index}`, '#c23b3b');
-      else this.banner('WAVE CLEARED', '#7a9c6a');
+      if (phase === 'active') {
+        this.banner(`WAVE ${this.state.wave.index}`, '#c23b3b');
+        haptic('light');
+      } else {
+        this.banner('WAVE CLEARED', '#7a9c6a');
+        haptic('success');
+      }
       this.prevWavePhase = phase;
     }
 
@@ -1451,6 +1851,7 @@ export class GameScene extends Phaser.Scene {
       const b = this.state.enemies.find((e) => e.boss);
       this.caption(b ? `[${ZOMBIES[b.type].name.toUpperCase()} INCOMING]` : '[boss incoming]');
       this.stinger('sting_boss', 0.6); // dread hit under the boss bar reveal
+      haptic('warn');
     }
     this.prevBossCount = bossCount;
 
@@ -1502,7 +1903,10 @@ export class GameScene extends Phaser.Scene {
     // melee swing / dash start → whoosh
     if (p.meleeSwing > this.prevMeleeSwing + 0.05) this.sfx('whoosh', 0.45);
     this.prevMeleeSwing = p.meleeSwing;
-    if (p.dash.timeLeft > this.prevDashLeft + 0.05) this.sfx('whoosh', 0.3, 1.4);
+    if (p.dash.timeLeft > this.prevDashLeft + 0.05) {
+      this.sfx('whoosh', 0.3, 1.4);
+      haptic('light');
+    }
     this.prevDashLeft = p.dash.timeLeft;
 
     // fresh hits → armored bodies SPARK (bullets ping off), everything else bleeds.
@@ -1603,7 +2007,7 @@ export class GameScene extends Phaser.Scene {
 
   private banner(text: string, color: string): void {
     const t = this.add
-      .text(480, 190, text, { fontFamily: 'monospace', fontSize: '42px', color, fontStyle: 'bold' })
+      .text(this.lay.cx, place(this.lay, 'mc', 480, 190).y, text, { fontFamily: MONO, fontSize: '42px', color, fontStyle: 'bold' })
       .setOrigin(0.5)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD)
@@ -1703,7 +2107,7 @@ export class GameScene extends Phaser.Scene {
         const chevron = this.add.triangle(p.x, p.y, 0, 0, 16, 0, 8, 13, kc, 1).setDepth(DEPTH_HUD - 4);
         const dot = this.add.circle(p.x, p.y, 5, kc, 0.85).setStrokeStyle(2, oc, 1).setDepth(DEPTH_HUD - 4);
         const label = this.add
-          .text(p.x, p.y, PING_KIND_LABEL[p.kind] ?? '', { fontFamily: 'monospace', fontSize: '11px', fontStyle: 'bold' })
+          .text(p.x, p.y, PING_KIND_LABEL[p.kind] ?? '', { fontFamily: MONO, fontSize: '11px', fontStyle: 'bold' })
           .setOrigin(0.5, 1)
           .setDepth(DEPTH_HUD - 4);
         node = { chevron, dot, label };
@@ -1737,7 +2141,7 @@ export class GameScene extends Phaser.Scene {
       const back = this.add.rectangle(0, 0, 46, 5, 0x1a0505, 0.85).setDepth(DEPTH_HUD - 5);
       const fill = this.add.rectangle(0, 0, 46, 5, 0x4bd06a, 1).setOrigin(0, 0.5).setDepth(DEPTH_HUD - 5);
       const name = this.add
-        .text(0, 0, '', { fontFamily: 'monospace', fontSize: '10px', fontStyle: 'bold' })
+        .text(0, 0, '', { fontFamily: MONO, fontSize: '10px', fontStyle: 'bold' })
         .setOrigin(0.5, 1)
         .setDepth(DEPTH_HUD - 5);
       hud = { back, fill, name };
@@ -1779,8 +2183,10 @@ export class GameScene extends Phaser.Scene {
     for (const e of threats) {
       seen.add(e.id);
       const ang = Math.atan2(e.pos.y - lp.pos.y, e.pos.x - lp.pos.x);
-      const ax = 480 + Math.cos(ang) * 430;
-      const ay = 270 + Math.sin(ang) * 235;
+      // ring inset from the view edge (430×235 on the authored 960×540), inside the safe area
+      const L = this.lay;
+      const ax = L.cx + Math.cos(ang) * (L.w / 2 - 50 - Math.max(L.safe.left, L.safe.right));
+      const ay = L.cy + Math.sin(ang) * (L.h / 2 - 35 - Math.max(L.safe.top, L.safe.bottom) / 2);
       const color = e.boss ? 0xff8a3a : 0xff5a5a;
       let arrow = this.threatArrows.get(e.id);
       if (!arrow) {
@@ -2075,7 +2481,9 @@ export class GameScene extends Phaser.Scene {
     this.hud.setText(`WAVE ${w.index}  ·  ${status}  ·  kills ${w.killsThisWave}${squadTag}`);
 
     const ammo = def.startAmmo === undefined ? '∞' : String(Math.ceil(lp.ammo[def.id] ?? 0));
-    const slots = lp.owned.map((id, i) => `${i + 1}:${WEAPONS[id].name}${id === lp.weapon ? '*' : ''}`).join('  ');
+    // touch: the slot list becomes tappable chips (updateWeaponChips); keyboard keeps the text list
+    const slots = this.touch.active ? '' : lp.owned.map((id, i) => `${i + 1}:${WEAPONS[id].name}${id === lp.weapon ? '*' : ''}`).join('  ');
+    this.updateWeaponChips(lp);
     const hudSkin = weaponSkin(lp.weapon);
     this.weaponIcon.setTexture(hudSkin.key);
     if (hudSkin.tint !== null) this.weaponIcon.setTint(hudSkin.tint);
@@ -2138,6 +2546,7 @@ export class GameScene extends Phaser.Scene {
       const reward = runReward(this.state.wave.index, this.state.totalKills);
       addCurrency(reward);
       const won = this.state.won;
+      haptic(won ? 'success' : 'error');
       // A8: mode-flavoured end-screen headline. Defend: DEFENDED! / GENERATOR LOST;
       // extraction + endless keep the existing YOU ESCAPED / YOU DIED.
       const genLost = this.state.mode === 'defend' && !!this.state.objective && this.state.objective.hp <= 0;
@@ -2159,8 +2568,8 @@ export class GameScene extends Phaser.Scene {
           })()
         : '';
       this.overlay = this.add
-        .text(480, seeded ? 250 : 270, `${head}${scoreLines}\n\n[R] ${won ? 'play again' : 'restart'}`, {
-          fontFamily: 'monospace',
+        .text(480, seeded ? 215 : 235, `${head}${scoreLines}`, {
+          fontFamily: MONO,
           fontSize: seeded ? '34px' : '48px',
           color: won ? '#7dffa0' : '#c23b3b',
           align: 'center',
@@ -2168,19 +2577,21 @@ export class GameScene extends Phaser.Scene {
         .setOrigin(0.5)
         .setScrollFactor(0)
         .setDepth(DEPTH_HUD);
+      this.pin(this.overlay, 'mc');
+      this.relayout();
+      // Touch-first end-screen actions (R still restarts on desktop).
+      const btnY = seeded ? 440 : 330;
+      const kb = !this.touch.active;
+      this.makeButton(480 - 115, btnY, 210, 46, `↻ ${won ? 'PLAY AGAIN' : 'RESTART'}${kb ? '  [R]' : ''}`, 0x7dffa0, () => this.restartRun());
+      this.makeButton(480 + 115, btnY, 210, 46, '⌂ LOBBY', 0x8fc4ff, () => this.backToLobby());
       if (seeded) {
-        // click-to-copy the seed string so players can share/challenge a run
-        const copy = this.add
-          .text(480, 400, '⧉ click to copy seed', { fontFamily: 'monospace', fontSize: '15px', color: '#8affbf' })
-          .setOrigin(0.5)
-          .setScrollFactor(0)
-          .setDepth(DEPTH_HUD)
-          .setInteractive({ useHandCursor: true });
-        copy.on('pointerdown', () => {
+        // tap-to-copy the seed string so players can share/challenge a run
+        const copy = this.makeButton(480, 385, 260, 36, '⧉ COPY SEED', 0x8affbf, () => {
           void navigator.clipboard?.writeText(this.seed!);
-          copy.setText('✓ seed copied');
+          (copy.getAt(1) as Phaser.GameObjects.Text).setText('✓ SEED COPIED');
         });
       }
+      this.relayout();
       if (won) this.banner(this.state.mode === 'defend' ? 'GENERATOR DEFENDED' : 'EXTRACTION COMPLETE', '#7dffa0');
     }
 
@@ -2192,13 +2603,15 @@ export class GameScene extends Phaser.Scene {
     const open = this.state.wave.phase === 'intermission' && !this.state.perkDraft && !this.state.gameOver;
     this.shopRoot.setVisible(open);
     if (!open) return;
-    const ptr = this.input.activePointer;
+    const ptr = this.toBase(this.input.activePointer.x, this.input.activePointer.y);
     for (const b of this.shopButtons) {
       const item = SHOP[b.item];
       const afford = this.state.cash >= item.cost;
       const hovered = GameScene.hit(ptr.x, ptr.y, this.shopHit[b.item]);
-      b.label.setText(`${item.name}`.padEnd(20) + `$${item.cost}`);
+      b.label.setText(item.name);
+      b.cost.setText(`$${item.cost}`);
       b.label.setColor(afford ? '#cfe8d4' : '#5a6b60');
+      b.cost.setColor(afford ? '#7dffa0' : '#5a6b60');
       b.bg.setFillStyle(hovered ? 0x1c3323 : 0x101a12).setAlpha(afford ? 1 : 0.5);
     }
   }
@@ -2209,7 +2622,7 @@ export class GameScene extends Phaser.Scene {
     const open = !!draft && !this.state.gameOver;
     this.draftRoot.setVisible(open);
     if (!open || !draft) return;
-    const ptr = this.input.activePointer;
+    const ptr = this.toBase(this.input.activePointer.x, this.input.activePointer.y);
     const canBanish = this.state.cash >= BANISH_COST;
     // B6 rarity tint: common grey/green, rare blue, legendary gold (border + title + label)
     const RARITY = {
@@ -2266,7 +2679,8 @@ export class GameScene extends Phaser.Scene {
     if (!onScreen) {
       const lp = this.local();
       const ang = Math.atan2(ex.y - lp.pos.y, ex.x - lp.pos.x);
-      this.extractArrow.setPosition(480 + Math.cos(ang) * 150, 118 + Math.sin(ang) * 26).setRotation(ang + Math.PI / 2);
+      const at = place(this.lay, 'tc', 480 + Math.cos(ang) * 150, 118 + Math.sin(ang) * 26);
+      this.extractArrow.setPosition(at.x, at.y).setRotation(ang + Math.PI / 2);
     }
     this.extractLabel.setText(
       frac >= 1 ? 'ESCAPING…' : onScreen ? `HOLD THE EXIT  ${Math.floor(frac * 100)}%` : 'REACH THE EXIT — follow the arrow',
@@ -2332,6 +2746,10 @@ export class GameScene extends Phaser.Scene {
         this.tweens.add({ targets: boom, alpha: 0, scale: boom.scale * 1.7, duration: 300, onComplete: () => boom.destroy() });
         this.shakeCam(120, 0.006);
         this.caption('[explosion]');
+        { // felt in the hands only when it's close enough to matter
+          const lp = this.local();
+          if ((pos.x - lp.pos.x) ** 2 + (pos.y - lp.pos.y) ** 2 < 420 * 420) haptic('heavy');
+        }
         this.lightPulses.push({ x: pos.x, y: pos.y, life: 0.28, max: 0.28, size: 340 }); // blast floods the room with light
         this.explosiveBullets.delete(id);
       }
@@ -2365,7 +2783,7 @@ export class GameScene extends Phaser.Scene {
         let tag = this.affixTags.get(e.id);
         if (!tag) {
           tag = this.add
-            .text(img.x, img.y, AFFIX_TAG[e.affix], { fontFamily: 'monospace', fontSize: '11px', color: '#ffffff', fontStyle: 'bold', stroke: '#000000', strokeThickness: 3 })
+            .text(img.x, img.y, AFFIX_TAG[e.affix], { fontFamily: MONO, fontSize: '11px', color: '#ffffff', fontStyle: 'bold', stroke: '#000000', strokeThickness: 3 })
             .setOrigin(0.5)
             .setDepth(DEPTH_BLOOD + 0.6);
           this.affixTags.set(e.id, tag);

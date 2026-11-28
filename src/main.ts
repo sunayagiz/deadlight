@@ -3,18 +3,42 @@ import { GameScene } from './game/GameScene';
 import { todayYYYYMMDD } from './game/scores';
 import { showLobby } from './net/lobby';
 import { setSession } from './net/session';
+import { createGuest, createHost, type GuestNet, type HostNet } from './net/net';
+
+let hostNet!: HostNet;
+let guestNet!: GuestNet;
 import { dailySeedString } from './sim/rng';
 import type { GameMode } from './sim/types';
 
-function launch(): void {
-  new Phaser.Game({
+// iOS hardening: block pinch-zoom gestures (Safari/WKWebView ignore user-scalable=no
+// for gestures) and the double-tap-to-zoom on anything outside the canvas.
+document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
+// Audio: 'ambient' = respects the ring/silent switch and mixes with the player's own
+// music (Spotify keeps playing) instead of hijacking the audio session.
+{
+  const nav = navigator as Navigator & { audioSession?: { type: string } };
+  if (nav.audioSession) {
+    try {
+      nav.audioSession.type = 'ambient';
+    } catch {
+      /* older WebKit: no Audio Session API */
+    }
+  }
+}
+
+function launch(): Phaser.Game {
+  return new Phaser.Game({
     type: Phaser.AUTO,
     parent: 'game',
     width: 960,
     height: 540,
     backgroundColor: '#0a0a0f',
     scale: {
-      mode: Phaser.Scale.FIT, // fill the window, keep 16:9
+      // EXPAND: 960×540 is the MINIMUM logical view; wider phones / taller tablets grow
+      // the view instead of letterboxing (no black bars). HUD re-anchors via layout.ts;
+      // at exactly 16:9 it is identical to the old FIT layout.
+      mode: Phaser.Scale.EXPAND,
       autoCenter: Phaser.Scale.CENTER_BOTH,
     },
     scene: [GameScene],
@@ -26,18 +50,56 @@ function launch(): void {
 //   ?seed=<str>       → replay a specific seed (e.g. share/verify a run)
 //   ?mode=extraction|defend → A8 objective mode (default endless)
 //   ?ext              → jump straight to the open extraction exit (any mode)
-//   ?zoo/?wave/?at/?wpn/?solo → normal (unseeded) solo playtest
+//   ?zoo/?wave/?at/?wpn/?solo/?hp → normal (unseeded) solo playtest
 const qs = new URLSearchParams(window.location.search);
-const debug = ['zoo', 'wave', 'at', 'wpn', 'solo', 'daily', 'seed', 'mode', 'ext'].some((k) => qs.has(k));
+// ?bench (or a VITE_BENCH=1 build, for the native app where there is no URL bar) runs the
+// automated performance benchmark (GameScene: wave-12 horde, auto-fire, FPS log).
+if (import.meta.env.VITE_BENCH === '1' && !qs.has('bench')) qs.set('bench', '1');
+const debug = ['zoo', 'wave', 'at', 'wpn', 'solo', 'daily', 'seed', 'mode', 'ext', 'hp', 'bench'].some((k) => qs.has(k));
 
-if (debug) {
+// Automated co-op playtest (no lobby clicks): ?coop=host:CODE waits for one guest then
+// starts a 2-player match; ?coop=guest:CODE joins and starts when the host does. The
+// native app has no URL bar, so a VITE_COOP=guest:CODE build does the same there.
+const coop = qs.get('coop') ?? (import.meta.env.VITE_COOP as string | undefined);
+if (coop) {
+  const [role, code] = coop.split(':');
+  const expose = (g: Phaser.Game): void => void ((window as unknown as { __deadlight?: Phaser.Game }).__deadlight = g);
+  if (role === 'host') {
+    void createHost(code, {
+      onJoin: () => {
+        console.log('COOP host: guest joined ' + code);
+        // give the guest's data channel a beat to open (a human clicks START later in the lobby)
+        setTimeout(() => {
+          hostNet.start(2);
+          setSession({ role: 'host', net: hostNet, players: 2 });
+          expose(launch());
+        }, 1500);
+      },
+    }).then((n) => {
+      hostNet = n;
+      console.log('COOP host ready ' + code);
+    });
+  } else {
+    void createGuest(code, {
+      onStart: () => {
+        console.log('COOP guest: match started ' + code);
+        setSession({ role: 'guest', net: guestNet, you: guestNet.you });
+        expose(launch());
+      },
+    }).then((n) => {
+      guestNet = n;
+      console.log('COOP guest connected, slot ' + n.you);
+    }).catch((e) => console.log('COOP guest FAILED ' + String(e)));
+  }
+} else if (debug) {
   const seedParam = qs.get('seed');
   const seed = seedParam ?? (qs.has('daily') ? dailySeedString(todayYYYYMMDD()) : undefined);
   const modeParam = qs.get('mode');
   const mode: GameMode | undefined =
     modeParam === 'extraction' || modeParam === 'defend' ? modeParam : undefined;
   setSession({ role: 'solo', seed, mode });
-  launch();
+  // Debug/playtest runs only: expose the game so automated playtests can read state.
+  (window as unknown as { __deadlight?: Phaser.Game }).__deadlight = launch();
 } else {
   showLobby().then((cfg) => {
     setSession(cfg);

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { stickVector } from '../../src/game/touch';
+import { buildPlacePoint, stickVector } from '../../src/game/touch';
+import { DEPLOY_PLACE_RANGE } from '../../src/config';
 
 describe('stickVector', () => {
   it('returns a zero vector (no NaN) for a zero offset', () => {
@@ -29,5 +30,21 @@ describe('stickVector', () => {
     expect(v.x).toBeCloseTo(-0.6);
     expect(v.y).toBeCloseTo(0.8);
     expect(v.mag).toBeCloseTo(1); // len 5 == radius
+  });
+});
+
+describe('buildPlacePoint (touch build placement)', () => {
+  it('sits along the aim direction, nearer at a light push and farther at full push', () => {
+    const near = buildPlacePoint({ x: 100, y: 100 }, 1, 0, 0);
+    const far = buildPlacePoint({ x: 100, y: 100 }, 1, 0, 1);
+    expect(near.y).toBe(100);
+    expect(far.y).toBe(100);
+    expect(far.x).toBeGreaterThan(near.x);
+    expect(near.x).toBeGreaterThan(100);
+  });
+
+  it('never leaves the sim placement range, even past a full push', () => {
+    const p = buildPlacePoint({ x: 0, y: 0 }, 0.6, 0.8, 5);
+    expect(Math.hypot(p.x, p.y)).toBeLessThanOrEqual(DEPLOY_PLACE_RANGE);
   });
 });
