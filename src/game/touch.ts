@@ -14,6 +14,16 @@ export function stickVector(dx: number, dy: number, radius: number): { x: number
   return { x: dx / len, y: dy / len, mag: Math.min(1, len / radius) };
 }
 
+/**
+ * Pure: the touch build-placement point — along the (unit) aim direction from the
+ * player, PLACE_MIN at a light push up to PLACE_MAX at full push (always in range).
+ */
+export function buildPlacePoint(player: { x: number; y: number }, dirX: number, dirY: number, mag: number): { x: number; y: number } {
+  const m = Math.max(0, Math.min(1, mag));
+  const d = PLACE_MIN + (PLACE_MAX - PLACE_MIN) * m;
+  return { x: player.x + dirX * d, y: player.y + dirY * d };
+}
+
 // Screen-space layout, authored on the base 960×540 view. The buttons are pinned to the
 // bottom-right (inside the safe area) and the stick split follows the view centre — see relayout().
 const HALF_W = 480;
@@ -23,6 +33,9 @@ const AIM_RADIUS = 60; // right aim stick travel
 const MOVE_DEADZONE = 0.12; // ignore tiny wobble
 const SPRINT_AT = 0.9; // near-full push also sprints
 const BTN_R = 27;
+// Build placement on touch: the preview sits along the aim stick, nearer → farther with push.
+const PLACE_MIN = 70;
+const PLACE_MAX = 200; // < DEPLOY_PLACE_RANGE (220) so a full push is always in range
 
 type BtnId = 'dash' | 'use' | 'ability' | 'ping' | 'build' | 'switch';
 interface ButtonDef {
@@ -66,6 +79,8 @@ export class TouchControls {
   private aimActive = false;
   private aimDirX = 1; // last aim direction (persists so PING has a target when the stick is idle)
   private aimDirY = 0;
+  private aimMag = 0; // right-stick push 0..1 (build preview distance)
+  private lastPlayer = { x: 0, y: 0 }; // local player pos from the last apply() (build placement)
   // one-shot edge flags for the discrete buttons
   private dashPressed = false;
   private usePressed = false;
@@ -201,6 +216,7 @@ export class TouchControls {
         this.aimDirX = v.x;
         this.aimDirY = v.y;
       }
+      this.aimMag = v.mag;
       this.rightKnob.setPosition(this.rightOrigin.x + v.x * v.mag * AIM_RADIUS, this.rightOrigin.y + v.y * v.mag * AIM_RADIUS);
     }
   }
@@ -215,7 +231,13 @@ export class TouchControls {
       this.leftKnob.setVisible(false);
     } else if (p.id === this.rightId) {
       this.rightId = null;
+      // build mode: releasing the aim stick places the deployable at the previewed spot
+      if (this.input.buildKind()) {
+        const at = this.buildPoint();
+        this.input.requestPlace(at.x, at.y);
+      }
       this.aimActive = false; // stop auto-firing
+      this.aimMag = 0;
       this.rightBase.setVisible(false);
       this.rightKnob.setVisible(false);
     }
@@ -247,6 +269,23 @@ export class TouchControls {
     this.scene.time.delayedCall(90, () => b.circle.setFillStyle(b.def.color, 0.18));
   }
 
+  /** World point the build preview / placement uses on touch: along the aim direction, push-scaled. */
+  buildPoint(): { x: number; y: number } {
+    return buildPlacePoint(this.lastPlayer, this.aimDirX, this.aimDirY, this.aimMag);
+  }
+
+  /** Screen x of the button cluster's left edge (HUD rows must stop before it). */
+  get clusterLeft(): number {
+    let x = Infinity;
+    for (const b of this.buttonNodes) x = Math.min(x, b.circle.x - BTN_R);
+    return Number.isFinite(x) ? x : this.scene.scale.width;
+  }
+
+  /** True while the right stick is held (build preview follows it). */
+  get aiming(): boolean {
+    return this.rightId !== null;
+  }
+
   /**
    * Overlay the current touch state onto a freshly-sampled PlayerInput. No-op on
    * desktop. The right stick is a DIRECTION; we convert it to the world point the
@@ -255,6 +294,8 @@ export class TouchControls {
    */
   apply(input: PlayerInput, playerPos: { x: number; y: number }): void {
     if (!this.enabled) return;
+    this.lastPlayer = { x: playerPos.x, y: playerPos.y };
+    const building = this.input.buildKind() !== null;
     if (this.moveX !== 0 || this.moveY !== 0) {
       input.moveX = this.moveX;
       input.moveY = this.moveY;
@@ -265,7 +306,7 @@ export class TouchControls {
     if (this.aimActive) {
       input.aimWorldX = aimX;
       input.aimWorldY = aimY;
-      input.fire = true; // auto-fire while the right stick is held
+      input.fire = !building; // auto-fire while the right stick is held (never while building)
     }
     if (this.dashPressed) input.dash = true;
     if (this.usePressed) input.use = true;

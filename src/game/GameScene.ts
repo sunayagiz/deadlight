@@ -302,6 +302,8 @@ export class GameScene extends Phaser.Scene {
   private tapTargets: { obj: Bounded; onTap: () => void; pad: number }[] = [];
   private shopPanelRect: Rect | null = null; // base coords
   private paused = false;
+  private weaponChips: { c: Phaser.GameObjects.Container; bg: Phaser.GameObjects.Rectangle; t: Phaser.GameObjects.Text }[] = [];
+  private static readonly CHIP_W = 92;
   private cashHud!: Phaser.GameObjects.Text;
   // B9 — onboarding: contextual just-in-time tips. A pure queue (one tip at a time)
   // + an in-memory mirror of the localStorage "seen" set so first-time detection runs
@@ -817,6 +819,49 @@ export class GameScene extends Phaser.Scene {
     return c;
   }
 
+  /**
+   * Touch: owned weapons as a row of tappable chips, bottom-centre (above the home
+   * indicator). Pool of 9 built on demand; each taps straight to its slot.
+   */
+  private updateWeaponChips(lp: PlayerState): void {
+    const show = this.touch.active && !this.state.gameOver;
+    const n = show ? Math.min(9, lp.owned.length) : 0;
+    while (this.weaponChips.length < n) {
+      const i = this.weaponChips.length;
+      const bg = this.add.rectangle(0, 0, GameScene.CHIP_W, 34, 0x0c120e, 0.82).setStrokeStyle(1, 0x3a4a3e, 0.9);
+      const t = this.add.text(0, 0, '', { fontFamily: 'monospace', fontSize: '12px', color: '#cfd8d2', fontStyle: 'bold' }).setOrigin(0.5);
+      const c = this.add.container(0, 0, [bg, t]).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setSize(GameScene.CHIP_W, 34);
+      this.addTap(c, () => this.inputCollector.requestWeaponSlot(i), 5);
+      this.weaponChips.push({ c, bg, t });
+    }
+    // The row lives between the weapon name/ammo text and the touch-button cluster;
+    // chips shrink (min 54) to fit, and any that still don't fit stay reachable via WPN.
+    const gap = 6;
+    const left = this.weaponHud.x + this.weaponHud.width + 14;
+    const avail = this.touch.clusterLeft - 12 - left;
+    const cw = n > 0 ? Math.max(54, Math.min(GameScene.CHIP_W, Math.floor((avail - (n - 1) * gap) / n))) : GameScene.CHIP_W;
+    const fit = Math.max(1, Math.min(n, Math.floor((avail + gap) / (cw + gap))));
+    const y = this.weaponHud.y + this.weaponHud.height / 2;
+    const maxChars = Math.max(3, Math.floor((cw - 10) / 7.2));
+    this.weaponChips.forEach((chip, i) => {
+      if (i >= n || i >= fit) {
+        chip.c.setVisible(false);
+        return;
+      }
+      const id = lp.owned[i];
+      const sel = id === lp.weapon;
+      const name = WEAPONS[id].name;
+      chip.c.setPosition(left + i * (cw + gap) + cw / 2, y).setVisible(true).setSize(cw, 34);
+      chip.t.setText(name.length > maxChars ? name.slice(0, maxChars - 1) + '…' : name).setColor(sel ? '#ffe08a' : '#cfd8d2');
+      chip.bg.setSize(cw, 34).setStrokeStyle(sel ? 2 : 1, sel ? 0xf2c14e : 0x3a4a3e, 0.95).setFillStyle(sel ? 0x2a2410 : 0x0c120e, 0.82);
+    });
+    // seeded-run strip sits above the chip row on touch
+    if (this.dailyHud && this.touch.active) {
+      const d = place(this.lay, 'bc', 480, 478);
+      this.dailyHud.setPosition(d.x, d.y);
+    }
+  }
+
   /** Leave the run and go back to the lobby (drops any co-op connection). */
   private backToLobby(): void {
     this.hostNet?.destroy();
@@ -929,7 +974,14 @@ export class GameScene extends Phaser.Scene {
   /** Age caption lines: fade over their lifetime and stack upward from the bottom. */
   private updateCaptions(dt: number): void {
     if (this.captionLines.length === 0) return;
-    const baseY = 470; // just under the HUD, above the mobile touch zone
+    // Desktop: a bottom-centre stack growing upward. Touch: the bottom is the thumbs'
+    // zone (chips, build bar, prompts), so captions stack DOWN from under the minimap.
+    const touch = this.touch.active;
+    if (touch) {
+      const o = place(this.lay, 'tr', 0, 0);
+      this.captionRoot.setPosition(o.x, o.y);
+    }
+    const baseY = touch ? 124 : 470;
     let y = baseY;
     for (let i = this.captionLines.length - 1; i >= 0; i--) {
       const line = this.captionLines[i];
@@ -940,8 +992,9 @@ export class GameScene extends Phaser.Scene {
         continue;
       }
       const fade = Math.min(1, line.life / 0.5); // fade out over the last 0.5s
-      line.t.setPosition(480, y).setAlpha(0.98 * fade);
-      y -= 22;
+      if (touch) line.t.setOrigin(1, 0).setPosition(944, y).setAlpha(0.98 * fade);
+      else line.t.setPosition(480, y).setAlpha(0.98 * fade);
+      y += touch ? 24 : -22;
     }
   }
 
@@ -1200,10 +1253,16 @@ export class GameScene extends Phaser.Scene {
     if (kind) {
       const lp = this.local();
       const ptr = this.input.activePointer;
-      const world = this.cameras.main.getWorldPoint(ptr.x, ptr.y);
+      const touch = this.touch.active;
+      // touch: preview rides the aim stick (placed on release); mouse: preview under the cursor
+      const world = touch ? this.touch.buildPoint() : this.cameras.main.getWorldPoint(ptr.x, ptr.y);
       const valid = canPlaceDeployable(s, lp, world.x, world.y, kind);
       this.buildBar
-        .setText(`BUILD: ${kind.toUpperCase()}  $${deployCost(kind)}     [B] cycle / off   ·   click to place`)
+        .setText(
+          touch
+            ? `BUILD: ${kind.toUpperCase()}  $${deployCost(kind)}   ·   aim + release to place   ·   BLD cycle / off`
+            : `BUILD: ${kind.toUpperCase()}  $${deployCost(kind)}     [B] cycle / off   ·   click to place`,
+        )
         .setVisible(true)
         .setColor(s.cash >= deployCost(kind) ? '#ffe08a' : '#c07a6a');
       const okC = kind === 'barricade' ? 0xffcf7a : 0x8affff;
@@ -2255,7 +2314,9 @@ export class GameScene extends Phaser.Scene {
     this.hud.setText(`WAVE ${w.index}  ·  ${status}  ·  kills ${w.killsThisWave}${squadTag}`);
 
     const ammo = def.startAmmo === undefined ? '∞' : String(Math.ceil(lp.ammo[def.id] ?? 0));
-    const slots = lp.owned.map((id, i) => `${i + 1}:${WEAPONS[id].name}${id === lp.weapon ? '*' : ''}`).join('  ');
+    // touch: the slot list becomes tappable chips (updateWeaponChips); keyboard keeps the text list
+    const slots = this.touch.active ? '' : lp.owned.map((id, i) => `${i + 1}:${WEAPONS[id].name}${id === lp.weapon ? '*' : ''}`).join('  ');
+    this.updateWeaponChips(lp);
     const hudSkin = weaponSkin(lp.weapon);
     this.weaponIcon.setTexture(hudSkin.key);
     if (hudSkin.tint !== null) this.weaponIcon.setTint(hudSkin.tint);
