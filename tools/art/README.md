@@ -114,3 +114,20 @@ How each clip is prepared:
 In the game, `GUN_VOICE` in `GameScene.ts` rotates two or three recordings per weapon. Each shot also gets a little pitch and level jitter, so sustained fire never sounds like a loop.
 
 Put the source packs (about 330 MB) in `art-src/sfx/firearms` and `art-src/sfx/reload`.
+
+### Feel pack (#33): footsteps, zombie voices, world
+
+`python3 tools/art/pack_sfx.py --fx` builds only this set (61 clips, mono, mostly 22.05 kHz).
+Every source is CC0; unpack them under `art-src/sfx/dl/` (paths in `FX` / `LOOPS`):
+- Kenney [Impact Sounds](https://kenney.nl/assets/impact-sounds) (footsteps, wood / metal / glass hits) and [RPG Audio](https://kenney.nl/assets/rpg-audio) (door slam).
+- OpenGameArt: [Zombies Sound Pack](https://opengameart.org/content/zombies-sound-pack), [zombie moans](https://opengameart.org/content/zombie-moans),
+  [zombie noises and moans](https://opengameart.org/content/zombie-noises-and-moans), [zomby sfx pack](https://opengameart.org/content/zomby-sfx-pack),
+  [different steps](https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud),
+  [40 CC0 water splash](https://opengameart.org/content/40-cc0-water-splash-slime-sfx), [6 short water splashes](https://opengameart.org/content/6-short-water-splashes),
+  [dripping water loop](https://opengameart.org/content/dripping-water-loop), [steam release](https://opengameart.org/content/steam-release-sounds),
+  [75 CC0 breaking/falling/hit](https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx),
+  [35 wooden cracks](https://opengameart.org/content/35-wooden-crackshitsdestructions), [glass break](https://opengameart.org/content/glass-break).
+- Synthesised: the generator hum (50 Hz + harmonics, loops seamlessly).
+
+Every zombie type gets its own voice set (rate-shifted in `soundscape.ts`); footsteps are
+picked by the floor under the walker (`ROOM_SURFACE` in `audiomix.ts`).

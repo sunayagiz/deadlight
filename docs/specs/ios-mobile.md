@@ -275,3 +275,29 @@ how to grow the map, optimal camera distance; report summarised in the PR).
   up → attack loop facing them; a kill plays the fall.
 - **HUD:** tactical plates (cut corners, amber accent) and slanted segmented gauges replace
   the rounded glass everywhere.
+
+### 2026-11-29: feel pack (#33)
+Patron: "how do we make it higher quality and more visceral?" → "do all of it".
+- **Sound (`audio.ts`, `audiomix.ts`, `soundscape.ts`):** our own WebAudio voice engine
+  on Phaser's context (Phaser built a node chain + Sound object per one-shot). Every sfx is
+  placed in the world: stereo pan, distance falloff + air absorption, muffled behind rock /
+  closed doors, and the room you stand in sets the reverb (sewer tunnel echo, cave, tiled
+  wards, steel warehouse …; synthetic impulse responses, two convolvers crossfaded, ≤3
+  cached). Voices capped per group (oldest stolen with a fade). Footsteps per floor surface
+  for survivors and the closest zombies; each zombie type has its own idle / attack / death
+  voice; teammates' guns are heard where they stand; sewer drips + generator hum beds;
+  distant glass / door slams. Low HP or being downed muffles the whole mix; a blast next to
+  you dulls everything and rings in your ears; the music ducks. All sources CC0.
+- **Hits:** render-only stagger along the shot, blood sprays away from the shooter, lasting
+  directional floor splatters + wall splats, headshot kills pop the head. Blasts shove
+  enemies outward (sim).
+- **World (sim `props.ts`):** 13 red barrels (some paired → chain reactions) and 19 supply
+  crates. Solid like barricades (mapSolids + flow-field key), damaged by bullets / blasts /
+  melee; crates spill cash + supplies, barrels explode. Only hp crosses the wire.
+  Dust in the flashlight beam, sewer ripples, generator steam, lamps that struggle as the
+  horde nears (eased, photosensitive-tested).
+- **Moments:** per-player run stats with last-hit kill credit → multi-kill callouts and
+  end-of-run awards (co-op) / your numbers (solo); damage-direction markers; boss intro
+  (camera leans ≤380 px toward it + name card; solo slow-mo).
+- **Cost:** all new per-frame JS ≈ 0.2 ms (headless A/B profile at wave 12, 30 zombies).
+

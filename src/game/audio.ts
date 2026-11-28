@@ -137,6 +137,7 @@ export class SoundEngine {
   /** Walk into a room → its reverb fades in over ~0.6 s (two convolvers crossfade). */
   setRoom(kind: ReverbKind): void {
     if (kind === this.room) return;
+    const left = this.room;
     this.room = kind;
     const preset = REVERB[kind];
     this.wet = preset.wet;
@@ -147,6 +148,11 @@ export class SoundEngine {
       ir.copyToChannel(l, 0);
       ir.copyToChannel(r, 1);
       this.irCache.set(kind, ir);
+      // keep at most 3 room responses decoded (a few MB each on a phone)
+      for (const k of this.irCache.keys()) {
+        if (this.irCache.size <= 3) break;
+        if (k !== kind && k !== left) this.irCache.delete(k);
+      }
     }
     const now = this.ctx.currentTime;
     const next = 1 - this.active;

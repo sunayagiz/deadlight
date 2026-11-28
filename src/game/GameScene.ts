@@ -693,6 +693,15 @@ export class GameScene extends Phaser.Scene {
       this.state.player.pos = { x: at[0], y: at[1] };
     }
     if (qs.has('power')) this.state.powerOn = true; // ?power — lights on from the start
+    if (qs.has('mute')) this.sound.mute = true; // ?mute — automated checks run the whole audio graph silently
+    if (qs.has('diag')) {
+      // ?diag — print any runtime error on screen (WebKit / simulator checks have no console)
+      const box = this.add.text(8, 120, '', { fontFamily: 'monospace', fontSize: '11px', color: '#ff5050', backgroundColor: '#000000c0', wordWrap: { width: 900 } }).setScrollFactor(0).setDepth(DEPTH_HUD + 5);
+      const show = (m: string): void => void box.setText(`${box.text}\n${m}`.slice(-1500));
+      window.addEventListener('error', (e) => show(`ERR ${e.message} @${e.filename?.split('/').pop()}:${e.lineno}`));
+      window.addEventListener('unhandledrejection', (e) => show(`REJ ${String((e as PromiseRejectionEvent).reason).slice(0, 200)}`));
+      this.time.delayedCall(6000, () => show(`DIAG eng=${!!this.eng} ctx=${this.eng?.ctx.state} sr=${this.eng?.ctx.sampleRate} pan=${typeof this.eng?.ctx.createStereoPanner} snd=${this.cache.audio.exists('zv_moan_1')} props=${this.state.props.length}`));
+    }
     if (qs.has('open')) for (const d of this.state.doors) d.open = true; // ?open — every door open
     const debugWave = Number(qs.get('wave'));
     if (debugWave > 0) {
