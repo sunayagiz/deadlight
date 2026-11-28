@@ -24,53 +24,63 @@ const MODES: GameMode[] = ['endless', 'extraction', 'defend'];
 const MODE_LABEL: Record<GameMode, string> = { endless: 'SURVIVE', extraction: 'EXTRACT', defend: 'DEFEND' };
 
 const CSS = `
-#lobby{position:fixed;inset:0;background:#06070a;display:grid;place-items:center;font-family:Menlo,monospace;color:#8fef9f;z-index:1000;overflow-y:auto;-webkit-overflow-scrolling:touch;box-sizing:border-box;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#lobby{position:fixed;inset:0;display:grid;place-items:center;font-family:Rajdhani,Menlo,sans-serif;font-weight:600;color:#e6ebf0;z-index:1000;overflow-y:auto;-webkit-overflow-scrolling:touch;box-sizing:border-box;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
+  background:#05070a url('./menu-keyart.jpg') right center / cover no-repeat}
+#lobby::before{content:'';position:fixed;inset:0;pointer-events:none;background:linear-gradient(90deg,rgba(4,6,9,.94) 0%,rgba(4,6,9,.78) 38%,rgba(4,6,9,.25) 72%,rgba(4,6,9,.45) 100%),radial-gradient(ellipse at 70% 55%,transparent 0%,rgba(0,0,0,.35) 70%)}
+#lobby>*{position:relative}
 #lobby input{-webkit-user-select:text;user-select:text}
 #lobby .grid{display:block}
-#lobby .box{width:min(440px,90vw);background:#0c0f14;border:1px solid #1c2a20;border-radius:10px;padding:28px;text-align:center;box-shadow:0 0 60px #000}
-#lobby h1{margin:0 0 4px;font-size:34px;letter-spacing:6px;color:#cfe8d4}
-#lobby .sub{color:#4d6b55;margin-bottom:22px;font-size:12px;letter-spacing:2px}
-#lobby button{width:100%;padding:13px;margin:6px 0;background:#101a12;color:#8fef9f;border:1px solid #2b4a34;border-radius:7px;font-family:Menlo,monospace;font-size:15px;cursor:pointer;letter-spacing:1px}
-#lobby button:hover{background:#16261a;border-color:#3ea45a}
-#lobby button.ghost{background:transparent;color:#5c7a63;border-color:#233}
-#lobby input{width:100%;box-sizing:border-box;padding:12px;margin:8px 0;background:#06090b;border:1px solid #2b4a34;border-radius:7px;color:#cfe8d4;font-family:Menlo,monospace;font-size:22px;letter-spacing:8px;text-align:center;text-transform:uppercase}
-#lobby .code{font-size:44px;letter-spacing:12px;color:#7dffa0;margin:14px 0}
-#lobby .msg{color:#6d8f74;font-size:13px;margin:10px 0;min-height:18px}
-#lobby .players{color:#cfe8d4;font-size:15px;margin:8px 0}
-#lobby .curr{color:#e8d27d;font-size:13px;letter-spacing:2px;margin:0 0 14px}
-#lobby .lo{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 12px;margin:7px 0;background:#0a1410;border:1px solid #223;border-radius:7px;text-align:left}
-#lobby .lo.sel{border-color:#3ea45a;background:#101f16;box-shadow:0 0 0 1px #2b4a34 inset}
-#lobby .lo .lname{color:#cfe8d4;font-size:14px;letter-spacing:1px}
-#lobby .lo .ldesc{color:#5c7a63;font-size:11px;margin-top:3px;line-height:1.4}
+#lobby .box{width:min(460px,90vw);background:rgba(8,11,16,.66);-webkit-backdrop-filter:blur(14px) saturate(120%);backdrop-filter:blur(14px) saturate(120%);border:1px solid rgba(255,255,255,.09);border-radius:20px;padding:30px 28px 22px;text-align:center;box-shadow:0 24px 80px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06)}
+#lobby h1{margin:0 0 2px;font-size:46px;font-weight:700;letter-spacing:14px;padding-left:14px;color:#f3eee6;text-shadow:0 0 24px rgba(255,120,80,.25),0 2px 0 rgba(0,0,0,.6)}
+#lobby .sub{color:#8f99a8;margin-bottom:20px;font-size:12px;letter-spacing:4px;font-weight:600}
+#lobby button{width:100%;padding:13px 14px;margin:6px 0;background:rgba(14,19,27,.78);color:#e6ebf0;border:1px solid rgba(255,255,255,.12);border-radius:12px;font-family:Rajdhani,Menlo,sans-serif;font-weight:700;font-size:17px;cursor:pointer;letter-spacing:3px;box-shadow:inset 0 1px 0 rgba(255,255,255,.06);transition:border-color .15s,background .15s,transform .08s}
+#lobby button:hover{border-color:rgba(255,190,110,.55);background:rgba(24,30,40,.9)}
+#lobby button:active{transform:scale(.98)}
+#lobby button.primary{background:linear-gradient(180deg,#ffbd5a,#e7902c);color:#1a1006;border-color:#ffcf86;box-shadow:0 6px 24px rgba(255,150,50,.28),inset 0 1px 0 rgba(255,255,255,.45)}
+#lobby button.primary:hover{background:linear-gradient(180deg,#ffc872,#ee9a36)}
+#lobby button.ghost{background:rgba(10,14,20,.45);color:#aab3bf;border-color:rgba(255,255,255,.08)}
+#lobby button:disabled{opacity:.45}
+#lobby input{width:100%;box-sizing:border-box;padding:12px;margin:8px 0;background:rgba(4,6,9,.8);border:1px solid rgba(255,255,255,.14);border-radius:12px;color:#f3eee6;font-family:Rajdhani,Menlo,sans-serif;font-weight:700;font-size:30px;letter-spacing:14px;text-align:center;text-transform:uppercase}
+#lobby .code{font-size:52px;font-weight:700;letter-spacing:16px;padding-left:16px;color:#ffc46a;margin:12px 0;text-shadow:0 0 22px rgba(255,170,80,.35)}
+#lobby .msg{color:#9aa4b2;font-size:14px;margin:10px 0;min-height:18px;letter-spacing:1px}
+#lobby .players{color:#e6ebf0;font-size:17px;margin:8px 0;letter-spacing:2px}
+#lobby .curr{color:#ffc46a;font-size:14px;letter-spacing:3px;margin:0 0 14px}
+#lobby .lo{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 12px;margin:7px 0;background:rgba(12,16,23,.7);border:1px solid rgba(255,255,255,.08);border-radius:12px;text-align:left}
+#lobby .lo.sel{border-color:rgba(255,190,110,.7);background:rgba(40,28,12,.55)}
+#lobby .lo .lname{color:#f3eee6;font-size:16px;letter-spacing:2px;font-weight:700}
+#lobby .lo .ldesc{color:#8f99a8;font-size:13px;margin-top:3px;line-height:1.35}
 #lobby .lo .lact{flex:0 0 auto}
-#lobby .lo button{width:auto;min-width:92px;margin:0;padding:9px 12px;font-size:12px}
-#lobby .lo .tag{color:#4d6b55;font-size:11px;letter-spacing:2px;white-space:nowrap}
-#lobby .lo .tag.on{color:#7dffa0}
-#lobby .lo .tag.lock{color:#c26b3b}
-#lobby .set{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 12px;margin:7px 0;background:#0a1410;border:1px solid #223;border-radius:7px;text-align:left}
+#lobby .lo button{width:auto;min-width:92px;margin:0;padding:9px 12px;font-size:14px}
+#lobby .lo .tag{color:#8f99a8;font-size:12px;letter-spacing:2px;white-space:nowrap}
+#lobby .lo .tag.on{color:#ffc46a}
+#lobby .lo .tag.lock{color:#e2734a}
+#lobby .set{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;margin:7px 0;background:rgba(12,16,23,.7);border:1px solid rgba(255,255,255,.08);border-radius:12px;text-align:left}
 #lobby .set.col{flex-direction:column;align-items:stretch;gap:9px}
-#lobby .set .sname{color:#cfe8d4;font-size:13px;letter-spacing:1px}
-#lobby .set button{width:auto;min-width:132px;margin:0;padding:8px 12px;font-size:12px}
+#lobby .set .sname{color:#e6ebf0;font-size:15px;letter-spacing:1px}
+#lobby .set button{width:auto;min-width:132px;margin:0;padding:8px 12px;font-size:14px}
 #lobby .set .srow{display:flex;justify-content:space-between;align-items:center;gap:10px}
-#lobby .set .sval{color:#7dffa0;font-size:12px;min-width:44px;text-align:right}
-#lobby .set input[type=range]{width:100%;margin:0;padding:0;accent-color:#3ea45a;cursor:pointer}
-#lobby .ctl{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:5px 4px;border-bottom:1px solid #16211a;text-align:left}
-#lobby .ctl .key{color:#7dffa0;font-size:12px;letter-spacing:1px;flex:0 0 auto;font-weight:bold}
-#lobby .ctl .cd{color:#8aa892;font-size:12px;text-align:right}
-#lobby .howtxt{color:#8aa892;font-size:12px;line-height:1.6;text-align:left;margin:14px 2px 4px}
-#lobby .howtxt b{color:#cfe8d4;font-weight:bold}
-/* Landscape phone (short viewport): wider box, two-column menu, tighter rhythm, so the
-   whole menu fits a ~440pt-tall screen without scrolling; sub-screens scroll if needed. */
+#lobby .set .sval{color:#ffc46a;font-size:14px;min-width:44px;text-align:right}
+#lobby .set input[type=range]{width:100%;margin:0;padding:0;accent-color:#f0a040;cursor:pointer}
+#lobby .ctl{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:6px 4px;border-bottom:1px solid rgba(255,255,255,.06);text-align:left}
+#lobby .ctl .key{color:#ffc46a;font-size:14px;letter-spacing:1px;flex:0 0 auto;font-weight:700}
+#lobby .ctl .cd{color:#b4bcc7;font-size:14px;text-align:right}
+#lobby .howtxt{color:#b4bcc7;font-size:15px;line-height:1.5;text-align:left;margin:14px 2px 4px;font-weight:500}
+#lobby .howtxt b{color:#f3eee6;font-weight:700}
+/* Landscape phone (short viewport): menu panel on the left over the key art, two-column
+   buttons, tighter rhythm — the whole menu fits a ~440pt screen without scrolling. */
 @media (max-height:560px) and (orientation:landscape){
-#lobby{place-items:start center}
-#lobby .box{width:min(760px,92vw);padding:14px 22px 12px;margin:10px 0}
-#lobby h1{font-size:26px;letter-spacing:5px}
+#lobby{place-items:center start;padding-left:max(4vw,env(safe-area-inset-left))}
+#lobby .box{width:min(560px,58vw);padding:14px 20px 12px;margin:10px 0}
+#lobby h1{font-size:34px;letter-spacing:12px}
 #lobby .sub{margin-bottom:10px}
 #lobby .grid{display:grid;grid-template-columns:1fr 1fr;column-gap:10px}
 #lobby .grid .wide{grid-column:1 / -1}
-#lobby button{padding:11px;margin:4px 0}
-#lobby .code{font-size:36px;margin:8px 0}
+#lobby button{padding:10px;margin:4px 0;font-size:15px}
+#lobby .code{font-size:40px;margin:6px 0}
 #lobby .ctlwrap{display:grid;grid-template-columns:1fr 1fr;column-gap:18px}
+}
+@media (min-width:900px) and (min-height:561px){
+#lobby{place-items:center start;padding-left:8vw}
 }
 `;
 
@@ -100,11 +110,11 @@ export function showLobby(): Promise<GameConfig> {
     };
 
     const menu = () => {
-      root.innerHTML = `<div class="box"><h1>DEADLIGHT</h1><div class="sub">CO-OP · UP TO 4</div>
+      root.innerHTML = `<div class="box"><h1>DEADLIGHT</h1><div class="sub">CO-OP ZOMBIE SURVIVAL · UP TO 4</div>
         <div class="grid">
         <button class="wide" id="mode">◎ MODE · ${MODE_LABEL[mode]}</button>
-        <div class="sub wide" style="margin:-2px 0 8px;color:#4d6b55">${MODE_DESC[mode]}</div>
-        <button id="solo">▶ SOLO</button>
+        <div class="sub wide" style="margin:-2px 0 8px;letter-spacing:2px">${MODE_DESC[mode]}</div>
+        <button class="primary" id="solo">▶ SOLO</button>
         <button id="daily">☠ DAILY CHALLENGE</button>
         <button id="host">⌂ HOST GAME</button>
         <button id="join">⇲ JOIN GAME</button>

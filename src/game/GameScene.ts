@@ -329,6 +329,9 @@ export class GameScene extends Phaser.Scene {
   private hpChip = 1; // white "damage chip" fraction trailing the real HP
   private hpChipHold = 0; // seconds before the chip starts draining
   private lastCash = -1;
+  private hitMarkT = 0; // >0 while the reticle / crosshair flashes a confirmed hit
+  private crosshair?: Phaser.GameObjects.Graphics; // desktop: drawn reticle replaces the OS cursor
+  private casings: Phaser.GameObjects.Rectangle[] = []; // pooled brass
   // warm additive light drawn OVER the darkness: flashlight pools + muzzle/explosion flares
   private warmCones: Phaser.GameObjects.Image[] = [];
   private warmGlows: Phaser.GameObjects.Image[] = [];
@@ -1137,6 +1140,47 @@ export class GameScene extends Phaser.Scene {
     this.inputCollector.requestPlaceKind(kind, lp.pos.x + Math.cos(a0) * 100, lp.pos.y + Math.sin(a0) * 100);
   }
 
+  /**
+   * Desktop: a drawn reticle follows the mouse (the OS cursor is hidden over the game)
+   * and snaps into an X for a moment on every confirmed hit. Touch devices use the
+   * target ring instead, so nothing is drawn there.
+   */
+  private updateCrosshair(hit: boolean): void {
+    if (this.touch.active) {
+      this.crosshair?.setVisible(false);
+      return;
+    }
+    if (!this.crosshair) {
+      this.crosshair = this.add.graphics().setScrollFactor(0).setDepth(DEPTH_HUD + 6);
+      this.game.canvas.style.cursor = 'none';
+    }
+    const p = this.input.activePointer;
+    const g = this.crosshair.clear().setPosition(p.x, p.y).setVisible(true);
+    const col = hit ? 0xffffff : 0xffd2c8;
+    g.lineStyle(2, 0x000000, 0.45);
+    g.strokeCircle(0, 0, 9);
+    g.lineStyle(1.5, col, 0.95);
+    g.strokeCircle(0, 0, 9);
+    g.fillStyle(col, 1).fillCircle(0, 0, 1.6);
+    if (hit) {
+      g.lineStyle(2.5, 0xffffff, 1);
+      for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) g.lineBetween(a * 6, b * 6, a * 13, b * 13);
+    }
+  }
+
+  /** Brass: a casing kicks out sideways from the gun, spins, drops and fades (pooled). */
+  private ejectCasing(x: number, y: number, aim: number): void {
+    const c = this.casings.find((k) => !k.visible) ?? (this.casings.length < 40 ? this.add.rectangle(0, 0, 5, 2.4, 0xd8ac4e).setDepth(DEPTH_FLOOR + 0.8) : null);
+    if (!c) return;
+    if (!this.casings.includes(c)) this.casings.push(c);
+    const side = aim + Math.PI / 2 + (Math.random() - 0.5) * 0.6; // ejection port: to the right of the aim
+    const d = 22 + Math.random() * 18;
+    c.setPosition(x + Math.cos(aim) * 10, y + Math.sin(aim) * 10).setRotation(Math.random() * 6).setAlpha(1).setVisible(true).setFillStyle(0xd8ac4e);
+    this.tweens.killTweensOf(c);
+    this.tweens.add({ targets: c, x: c.x + Math.cos(side) * d, y: c.y + Math.sin(side) * d, rotation: c.rotation + 7 + Math.random() * 5, duration: 260, ease: 'Quad.easeOut' });
+    this.tweens.add({ targets: c, alpha: 0, delay: 700, duration: 500, onComplete: () => c.setVisible(false) });
+  }
+
   /** Leave the run and go back to the lobby (drops any co-op connection). */
   private backToLobby(): void {
     this.hostNet?.destroy();
@@ -1804,10 +1848,18 @@ export class GameScene extends Phaser.Scene {
     });
     this.touch.apply(input, this.local().pos);
     const tgt = this.touch.target;
+    this.hitMarkT = Math.max(0, this.hitMarkT - dt);
+    const hit = this.hitMarkT > 0;
     if (this.reticle) {
       this.reticle.setVisible(!!tgt);
-      if (tgt) this.reticle.setPosition(tgt.x, tgt.y).setScale(1 + 0.08 * Math.sin(this.time.now / 90));
+      if (tgt) {
+        this.reticle
+          .setPosition(tgt.x, tgt.y)
+          .setScale(hit ? 1.25 : 1 + 0.08 * Math.sin(this.time.now / 90))
+          .setStrokeStyle(hit ? 3 : 2, hit ? 0xffffff : 0xff6a5a, hit ? 1 : 0.9);
+      }
     }
+    this.updateCrosshair(hit);
     this.updateFps(dt);
     if (this.bench) this.benchTick(input, deltaMs);
     // don't fire the weapon when clicking a shop button or picking a perk
@@ -1860,6 +1912,7 @@ export class GameScene extends Phaser.Scene {
       this.kickCamera(38 + kick * 14, Math.min(0.004, 0.0007 * kick * dmgFeel));
       const fx = now.pos.x + Math.cos(now.aimAngle) * 30;
       const fy = now.pos.y + Math.sin(now.aimAngle) * 30;
+      if (wdef.kind !== 'melee' && now.weapon !== 'raygun' && now.weapon !== 'rpg') this.ejectCasing(now.pos.x, now.pos.y, now.aimAngle);
       const flash = this.add.image(fx, fy, 'muzzle').setRotation(now.aimAngle).setAlpha(0.95);
       this.setSpriteHeight(flash, 20 + 14 * dmgFeel); // bigger guns flash bigger
       this.time.delayedCall(45, () => flash.destroy());
@@ -2096,6 +2149,7 @@ export class GameScene extends Phaser.Scene {
     let hitKick = 0; // strongest per-hit camera kick this frame (max, not sum → no pile-up)
     for (const e of this.state.enemies) {
       if (e.hitFlash > 0.065) {
+        this.hitMarkT = 0.14; // confirmed hit → the reticle/crosshair flashes
         // Impact punch (hit-stop, RENDER-ONLY): a brief squash-and-stretch on the struck
         // body + a tiny camera kick. The sim tick is never paused/scaled, so co-op stays
         // deterministic — this only tweens the Phaser sprite's scale.
@@ -2747,6 +2801,14 @@ export class GameScene extends Phaser.Scene {
     // cash: thousands separators + a little pop whenever it goes up
     if (this.state.cash !== this.lastCash) {
       if (this.lastCash >= 0 && this.state.cash > this.lastCash) {
+        // COD-style points popup rising from the cash readout
+        const gain = this.state.cash - this.lastCash;
+        const pop = this.add
+          .text(this.cashHud.x + this.cashHud.width + 10, this.cashHud.y + 4, `+${money(gain)}`, { fontFamily: DISPLAY, fontSize: '17px', color: '#b8ffcc', fontStyle: 'bold' })
+          .setScrollFactor(0)
+          .setDepth(DEPTH_HUD + 1)
+          .setShadow(0, 1, '#000000', 3, false, true);
+        this.tweens.add({ targets: pop, y: pop.y - 26, alpha: 0, duration: 700, ease: 'Quad.easeOut', onComplete: () => pop.destroy() });
         this.tweens.killTweensOf(this.cashHud);
         this.cashHud.setScale(1.16);
         this.tweens.add({ targets: this.cashHud, scale: 1, duration: 220, ease: 'Quad.easeOut' });
