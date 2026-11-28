@@ -14,7 +14,7 @@ import Phaser from 'phaser';
 import { flickerAt, lightOn, rectNear, shadowQuads, worldLights, type Rect, type WorldLight } from './lights';
 
 /** Lamp textures are baked at 1/LAMP_Q of world resolution (soft light, cheap memory). */
-const LAMP_Q = 3;
+const LAMP_Q = 4;
 /** Flashlight textures are half the screen resolution. */
 const FLASH_Q = 2;
 /**
@@ -30,8 +30,15 @@ const POWER_ON_SEQ = 1.7;
 
 interface Lamp {
   l: WorldLight;
-  rt: Phaser.GameObjects.RenderTexture; // baked shadowed glow (erase source, never displayed)
-  color: Phaser.GameObjects.Image; // world-space ADD colour pass of the same texture
+  /**
+   * Baked shadowed glow (erase source, never displayed) + its world-space ADD colour
+   * pass. Created only while the lamp is near the view and freed when it's far: 50
+   * resident render targets were too much GPU memory for iOS WebKit (the page was
+   * killed and reloaded on game start).
+   */
+  rt: Phaser.GameObjects.RenderTexture | null;
+  color: Phaser.GameObjects.Image | null;
+  baked: string; // the solids signature it was baked with
   seed: number;
 }
 
@@ -60,19 +67,38 @@ export class LightRig {
     this.shadowG = scene.make.graphics({}, false);
     this.glow = scene.make.image({ key: 'light_glow', add: false });
     this.cone = scene.make.image({ key: 'light_cone', add: false }).setOrigin(0.028, 0.5);
-    worldLights().forEach((l, i) => {
+    worldLights().forEach((l, i) => this.lamps.push({ l, rt: null, color: null, baked: '', seed: (i * 2.399) % 6.283 }));
+  }
+
+  /** Make (and bake) a lamp's textures on demand. */
+  private ensure(lamp: Lamp): void {
+    if (!lamp.rt) {
+      const l = lamp.l;
       const size = Math.ceil((2 * l.r) / LAMP_Q);
-      const rt = scene.make.renderTexture({ x: 0, y: 0, width: size, height: size }, false).setOrigin(0, 0);
-      const color = scene.add
-        .image(l.x - l.r, l.y - l.r, rt.texture)
+      lamp.rt = this.scene.make.renderTexture({ x: 0, y: 0, width: size, height: size }, false).setOrigin(0, 0);
+      lamp.color = this.scene.add
+        .image(l.x - l.r, l.y - l.r, lamp.rt.texture)
         .setOrigin(0, 0)
         .setScale(LAMP_Q)
         .setBlendMode(Phaser.BlendModes.ADD)
         .setTint(l.color)
-        .setDepth(depth)
+        .setDepth(this.depth)
         .setVisible(false);
-      this.lamps.push({ l, rt, color, seed: (i * 2.399) % 6.283 });
-    });
+      lamp.baked = '';
+    }
+    if (lamp.baked !== this.solidsSig) {
+      this.bake(lamp, this.tall, this.low);
+      lamp.baked = this.solidsSig;
+    }
+  }
+
+  /** Free a far-away lamp's GPU textures. */
+  private release(lamp: Lamp): void {
+    lamp.rt?.destroy();
+    lamp.color?.destroy();
+    lamp.rt = null;
+    lamp.color = null;
+    lamp.baked = '';
   }
 
   /**
@@ -84,12 +110,17 @@ export class LightRig {
     const sum = (rs: Rect[]): number => rs.reduce((a, r) => a + r.x * 3 + r.y * 7 + r.w * 11 + r.h * 13, 0);
     const sig = `${tall.length}:${sum(tall)}:${low.length}:${sum(low)}`;
     if (sig === this.solidsSig) return;
-    this.solidsSig = sig;
-    for (const lamp of this.lamps) this.bake(lamp, tall, low);
+    this.solidsSig = sig; // lamps re-bake lazily when next drawn
+    this.tall = tall;
+    this.low = low;
   }
+
+  private tall: Rect[] = [];
+  private low: Rect[] = [];
 
   private bake(lamp: Lamp, tall: Rect[], low: Rect[]): void {
     const { l, rt } = lamp;
+    if (!rt) return;
     const size = rt.width;
     rt.clear();
     this.glow.setPosition(size / 2, size / 2).setDisplaySize(size, size).setAlpha(1);
@@ -130,7 +161,13 @@ export class LightRig {
     this.powerSeqT += dt;
     const seq = this.powerSeqT;
     for (const lamp of this.lamps) {
-      const { l, rt, color } = lamp;
+      const l = lamp.l;
+      // keep textures only for lamps within ~half a screen of the view
+      const keep = rectNear({ x: view.x - view.w / 2, y: view.y - view.h / 2, w: view.w * 2, h: view.h * 2 }, l.x, l.y, l.r);
+      if (!keep) {
+        if (lamp.rt) this.release(lamp);
+        continue;
+      }
       let k = lightOn(l, powerOn) ? flickerAt(l.flicker, t, lamp.seed) : 0;
       // power just came on: the new banks stutter alive one after another
       if (k > 0 && l.when === 'power' && seq < POWER_ON_SEQ) {
@@ -141,9 +178,12 @@ export class LightRig {
       }
       const near = rectNear(view, l.x, l.y, l.r);
       if (k <= 0 || !near) {
-        color.setVisible(false);
+        lamp.color?.setVisible(false);
         continue;
       }
+      this.ensure(lamp);
+      const rt = lamp.rt!;
+      const color = lamp.color!;
       rt.setPosition(l.x - l.r - ox, l.y - l.r - oy).setScale(LAMP_Q).setAlpha(Math.min(1, l.power * k));
       this.dark.erase(rt);
       color.setVisible(true).setAlpha((l.color === 0xff3a2e ? 0.38 : 0.26) * k);

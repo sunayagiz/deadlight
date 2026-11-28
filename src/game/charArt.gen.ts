@@ -24,7 +24,7 @@ export const CHAR_ART: Record<string, CharArt> = {
     },
     "death": {
       "frames": 8,
-      "frame": 256,
+      "frame": 128,
       "sec": 0.967,
       "scale": 2.396
     }
@@ -49,7 +49,7 @@ export const CHAR_ART: Record<string, CharArt> = {
     },
     "death": {
       "frames": 8,
-      "frame": 256,
+      "frame": 128,
       "sec": 0.967,
       "scale": 2.069
     }
@@ -74,7 +74,7 @@ export const CHAR_ART: Record<string, CharArt> = {
     },
     "death": {
       "frames": 8,
-      "frame": 256,
+      "frame": 128,
       "sec": 0.967,
       "scale": 2.224
     }
@@ -99,7 +99,7 @@ export const CHAR_ART: Record<string, CharArt> = {
     },
     "death": {
       "frames": 8,
-      "frame": 256,
+      "frame": 128,
       "sec": 0.967,
       "scale": 1.841
     }
@@ -142,7 +142,7 @@ export const CHAR_ART: Record<string, CharArt> = {
     "attack": null,
     "death": {
       "frames": 8,
-      "frame": 256,
+      "frame": 128,
       "sec": 0.967,
       "scale": 2.04
     }
@@ -167,7 +167,7 @@ export const CHAR_ART: Record<string, CharArt> = {
     },
     "death": {
       "frames": 8,
-      "frame": 256,
+      "frame": 128,
       "sec": 0.967,
       "scale": 2.285
     }
@@ -192,7 +192,7 @@ export const CHAR_ART: Record<string, CharArt> = {
     },
     "death": {
       "frames": 8,
-      "frame": 256,
+      "frame": 128,
       "sec": 0.967,
       "scale": 2.773
     }
@@ -217,7 +217,7 @@ export const CHAR_ART: Record<string, CharArt> = {
     },
     "death": {
       "frames": 8,
-      "frame": 256,
+      "frame": 128,
       "sec": 0.967,
       "scale": 2.333
     }
@@ -242,7 +242,7 @@ export const CHAR_ART: Record<string, CharArt> = {
     },
     "death": {
       "frames": 8,
-      "frame": 256,
+      "frame": 128,
       "sec": 0.967,
       "scale": 2.675
     }
@@ -267,7 +267,7 @@ export const CHAR_ART: Record<string, CharArt> = {
     },
     "death": {
       "frames": 8,
-      "frame": 256,
+      "frame": 128,
       "sec": 0.967,
       "scale": 1.79
     }

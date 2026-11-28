@@ -5,7 +5,8 @@ import { loadFonts } from './game/fonts';
 import { todayYYYYMMDD } from './game/scores';
 import { showLobby } from './net/lobby';
 import { setSession } from './net/session';
-import { RES } from './game/res';
+import { RES, SAFE_MODE } from './game/res';
+import { bootMark } from './game/boot';
 import { createGuest, createHost, type GuestNet, type HostNet } from './net/net';
 
 let hostNet!: HostNet;
@@ -34,6 +35,8 @@ document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: fals
 // only ever reached after it resolves (see the awaits below), so canvas text never
 // rasterises with a fallback face.
 const fontsReady = loadFonts();
+// boot breadcrumb: the lobby is up (a later 'create' with no frames after it = a start crash)
+bootMark(SAFE_MODE ? 'lobby (safe mode)' : 'lobby');
 
 // Text rasterises at RES by default (Phaser forces resolution 1 when a style leaves it
 // unset), so HUD type stays crisp on the RES× canvas.
@@ -65,10 +68,14 @@ function launch(): Phaser.Game {
     },
     // Mipmaps for the power-of-two art (character sheets, floor/wall tiles): the Meshy
     // renders are drawn ~2× smaller than their source, so this keeps them crisp, not shimmery.
-    render: { mipmapFilter: 'LINEAR_MIPMAP_LINEAR' },
+    // antialiasGL off on the RES× canvas: 4× MSAA buffers at 2346×1080 are ~80 MB of GPU
+    // memory for edges that are already sharp at 2× — iOS WebKit killed the page on start.
+    render: { mipmapFilter: 'LINEAR_MIPMAP_LINEAR', antialiasGL: RES <= 1 },
     scene: [GameScene],
     pipeline: { [CinematicFX.KEY]: CinematicFX } as unknown as Phaser.Types.Core.PipelineConfig,
   });
+  // boot breadcrumbs: if iOS kills the page, the last stage reached survives in storage
+  game.canvas?.addEventListener('webglcontextlost', () => bootMark('webgl-context-lost'));
   // pointers report DESIGN units (canvas px ÷ RES): every hit test / stick stays as written
   if (RES !== 1) {
     const sm = game.scale;

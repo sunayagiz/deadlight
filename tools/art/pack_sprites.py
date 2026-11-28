@@ -126,7 +126,7 @@ def pack(name, meta_out):
         frames = [Image.open(os.path.join(src, f"death_{i}.png")).convert("RGBA") for i in range(meta["deathFrames"])]
         ex, ey = opaque_extent(frames, c, c)
         need = 2 * (int(max(ex, ey) * 1.05) + 4) * (meta["deadExtent"] / px) / (crop_m / fs)
-        dpx = 128 if need <= 160 else 256
+        dpx = 128  # GPU memory on iOS: 4x2 strips of 128 px (the fall is brief; the corpse soaks away)
         death = {"frames": meta["deathFrames"], "frame": dpx, "sec": round(meta["deathSec"], 3),
                  "scale": strip("death", meta["deathFrames"], meta["deadExtent"], dpx)}
     lat.sort()

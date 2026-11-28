@@ -76,6 +76,7 @@ import { haptic, setHapticsEnabled } from '../platform/haptics';
 import { emptyInput } from '../sim/state';
 import { clearEdges, mergeEdges } from '../sim/inputEdges';
 import { LightRig } from './lightrig';
+import { bootMark } from './boot';
 import { RES } from './res';
 import { FOLLOW_TAU, LEAD_TAU, ZOOM_MIN_FACTOR, ZOOM_TAU, baseZoom, cursorLead, leadVector, situationZoom, smoothK } from './camera';
 import { PROP_KEY, ROOMS, propFit, scatterDecals } from './decor';
@@ -328,6 +329,7 @@ export class GameScene extends Phaser.Scene {
   private hurtPopCd = 0; // ≤ 3 hit pops a second (photosensitive-safe)
   private hurtShown = 0; // eased vignette level actually drawn
   private perfMs: number[] = []; // passive frame-time log (perfSample)
+  private bootFrames = 0; // boot breadcrumbs for the first frames (src/game/boot.ts)
   private perfZeds = 0;
   // Accessibility settings (render-layer, localStorage). Loaded once in create()
   // — they change only in the lobby, never mid-run, so no netcode/determinism risk.
@@ -515,6 +517,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   preload(): void {
+    bootMark('preload');
     // Only images block first render; audio is loaded in the background after
     // create() so a slow/stalled audio decode can never keep the game black.
     for (const key of ASSETS) this.load.image(key, `${ASSET_BASE}assets/${key}.png`);
@@ -575,6 +578,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   create(): void {
+    bootMark('create');
     this.settings = getSettings(); // accessibility prefs (shake/flash/colour-blind/captions/contrast)
     setHapticsEnabled(this.settings.haptics);
     const map = buildMap();
@@ -2085,6 +2089,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   update(_time: number, deltaMs: number): void {
+    if (this.bootFrames < 121 && ++this.bootFrames % 60 === 1) bootMark(`frame ${this.bootFrames}`);
     const dt = deltaMs / 1000;
     // modal screens hide + disarm the touch controls; the touch pause button shows in play
     const modal = this.paused || !!this.state.perkDraft || this.state.gameOver;
