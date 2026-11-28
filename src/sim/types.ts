@@ -121,6 +121,33 @@ export interface PlayerState {
   reload: number; // seconds left in the current reload step (0 = not reloading)
   reloadW: string; // weapon id being reloaded ('' = none); a switch cancels it
   sinceFire: number; // seconds since this player last fired (drives the idle auto-reload)
+  stats?: PlayerStats; // run tallies for the end-of-run awards + multi-kill callouts (created on first use)
+}
+
+/** Per-player run tallies (serialized with the player; render reads them for callouts / awards). */
+export interface PlayerStats {
+  kills: number;
+  crits: number; // headshots landed
+  revives: number; // teammates picked up
+  downs: number; // times this player went down
+  taken: number; // damage taken
+  dealt: number; // damage dealt
+  props: number; // crates smashed + barrels blown
+}
+
+/**
+ * A breakable world prop (host-authoritative). Crates are smashable cover that
+ * spill supplies; red barrels explode (chain reactions included). Both are SOLID
+ * while standing (folded into mapSolids like a barricade). The set is fixed by the
+ * map — only `hp` changes — so the snapshot carries just the hp list.
+ */
+export type PropKind = 'crate' | 'barrel';
+export interface PropState {
+  kind: PropKind;
+  x: number; // centre
+  y: number;
+  hp: number; // <= 0 = broken / blown (stays in the list, no longer solid)
+  lh: number; // last player slot that damaged it (-1 = none) — kill credit for its blast
 }
 
 /** A player is a live combat threat only while up. */
@@ -215,6 +242,7 @@ export interface EnemyState {
   lunge?: number; // stalker: seconds left in an active lunge (dash toward the player)
   affix?: AffixId; // elite modifier (stats + on-death effect); absent = a normal enemy
   maxHp?: number; // spawn HP (post-affix) — caps vampiric self-regen; present on affixed enemies
+  lh?: number; // last player slot that damaged it — kill credit for the awards / multi-kill callouts
 }
 
 /** Axis-aligned solid rectangle. */
@@ -373,6 +401,7 @@ export interface GameState {
   // ── A7: buildable defences ──
   deployables: Deployable[]; // placed barricades + traps (host-authoritative, serialized)
   nextDeployableId: number;
+  props: PropState[]; // breakable crates + explosive barrels (fixed set from the map; hp serialized)
   // ── B10: host-side lag compensation ──
   lagHistory?: LagHistory; // rolling enemy-position history (host-only; NOT serialized — snapshot() skips it). Absent on guests (they never run the sim / hit test).
 }

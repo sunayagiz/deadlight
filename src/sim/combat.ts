@@ -1,4 +1,4 @@
-import { BOOMER_BLAST_DMG, BOOMER_BLAST_RADIUS, BULLET_KNOCKBACK, CASH_BOSS, CASH_PER_HIT, CASH_PER_KILL, CRIT_CHANCE, CRIT_LOG, CRIT_MULT, GENERATOR_RADIUS, PLAYER_RADIUS, POWERUP_DROP_CHANCE, ZED_CHARGE_PER_KILL } from '../config';
+import { BARREL_BLAST_DMG, BARREL_BLAST_RADIUS, BARREL_PLAYER_DMG, BOOMER_BLAST_DMG, BOOMER_BLAST_RADIUS, BULLET_KNOCKBACK, CASH_BOSS, CRATE_CASH, CRATE_LOOT_MULT, EXPLOSION_PUSH, CASH_PER_HIT, CASH_PER_KILL, CRIT_CHANCE, CRIT_LOG, CRIT_MULT, GENERATOR_RADIUS, PLAYER_RADIUS, POWERUP_DROP_CHANCE, ZED_CHARGE_PER_KILL } from '../config';
 import { affixBulletResist, affixExplodesOnDeath } from './affix';
 import { cashMult, dropPowerUp, rollPowerUp } from './cod';
 import { directorDropMult } from './director';
@@ -7,6 +7,7 @@ import { ZOMBIES } from './enemies';
 import { rewoundEnemyPos } from './lagcomp';
 import { dropLoot } from './loot';
 import { mapSolids } from './map';
+import { hitProp, propAt, propSize, resolveBrokenProps, statsOf } from './props';
 import { isInvulnerable } from './movement';
 import { applyLifesteal, greedMult, thornsDamage } from './perks';
 import { isUp, type BulletState, type GameState, type PlayerState, type Vec2, type Wall } from './types';
@@ -25,7 +26,20 @@ function hittable(p: PlayerState): boolean {
  */
 function hurt(state: GameState, p: PlayerState, dmg: number): void {
   p.hp -= dmg;
-  if (p.hp <= 0) downPlayer(p);
+  const st = statsOf(p);
+  st.taken += dmg;
+  if (p.hp <= 0) {
+    if (!p.downed) st.downs += 1;
+    downPlayer(p);
+  }
+}
+
+/** Damage-dealt + last-hitter credit for a player-sourced hit. */
+function credit(state: GameState, e: { lh?: number }, owner: number, dealt: number): void {
+  const by = state.players[owner];
+  if (!by) return;
+  e.lh = owner;
+  statsOf(by).dealt += dealt;
 }
 
 /** A death detonation (boomer, or a volatile elite): every standing player in the blast takes damage (dash dodges it). */
@@ -84,26 +98,44 @@ function logCrit(state: GameState, x: number, y: number, kill: boolean): void {
   if (state.crits.length > CRIT_LOG) state.crits.splice(0, state.crits.length - CRIT_LOG);
 }
 
-/** Area damage to every enemy in radius, plus the player if caught in the blast (RPG self-harm). */
-function explode(state: GameState, at: Vec2, radius: number, damage: number, owner: number): void {
+/**
+ * Area damage to every enemy in radius (+ a shove outward that fades with distance),
+ * to breakable props it reaches (a rocket sets off barrels), and to players caught
+ * in it (RPG self-harm / barrels: `playerDmg`, default half the blast).
+ */
+function explode(state: GameState, at: Vec2, radius: number, damage: number, owner: number, playerDmg = damage * 0.5): void {
   const r2 = radius * radius;
   const shooter = state.players[owner];
   for (const e of state.enemies) {
     const dx = e.pos.x - at.x;
     const dy = e.pos.y - at.y;
-    if (dx * dx + dy * dy <= r2) {
+    const d2 = dx * dx + dy * dy;
+    if (d2 <= r2) {
       // armor resists blasts too, and a shielded elite stacks on top of that
       const dealt = damage * (1 - (ZOMBIES[e.type].bulletResist ?? 0)) * (1 - affixBulletResist(e));
       e.hp -= dealt;
       e.hitFlash = HIT_FLASH;
+      credit(state, e, owner, dealt);
       applyLifesteal(state, shooter, dealt);
+      // blast shove: strongest at the centre, heavier bodies (and bosses) budge less
+      const d = Math.sqrt(d2);
+      if (d > 0.5) {
+        const k = EXPLOSION_PUSH * (1 - d / radius) * (13 / ZOMBIES[e.type].radius) * (e.boss ? 0.3 : 1);
+        e.pos.x += (dx / d) * k;
+        e.pos.y += (dy / d) * k;
+      }
     }
+  }
+  for (const pr of state.props) {
+    if (pr.hp <= 0) continue;
+    const reach = radius + propSize(pr.kind) / 2;
+    if ((pr.x - at.x) ** 2 + (pr.y - at.y) ** 2 <= reach * reach) hitProp(state, pr, damage, owner);
   }
   for (const p of state.players) {
     if (!hittable(p)) continue;
     const dx = p.pos.x - at.x;
     const dy = p.pos.y - at.y;
-    if (dx * dx + dy * dy <= r2) hurt(state, p, damage * 0.5); // self/friendly-fire risk, halved
+    if (dx * dx + dy * dy <= r2) hurt(state, p, playerDmg); // self/friendly-fire risk
   }
 }
 
@@ -146,8 +178,13 @@ export function updateCombat(state: GameState, dt: number, rng: () => number = M
         const dealt = b.damage * (crit ? CRIT_MULT : 1) * (1 - (ZOMBIES[hit.type].bulletResist ?? 0)) * (1 - affixBulletResist(hit));
         if (state.instaKillT > 0 && !hit.boss) hit.hp = 0; // Insta-Kill power-up ignores armor
         else hit.hp -= dealt;
-        if (crit) logCrit(state, hit.pos.x, hit.pos.y, hit.hp <= 0);
+        if (crit) {
+          logCrit(state, hit.pos.x, hit.pos.y, hit.hp <= 0);
+          const by = state.players[b.owner];
+          if (by) statsOf(by).crits += 1;
+        }
         hit.hitFlash = HIT_FLASH;
+        credit(state, hit, b.owner, dealt);
         applyLifesteal(state, state.players[b.owner], dealt); // leech perk credit
         if (hit.hp > 0) state.cash += Math.round(CASH_PER_HIT * cashMult(state)); // COD points-per-hit
         // Shove along the bullet's travel direction; heavier bodies budge less.
@@ -162,12 +199,29 @@ export function updateCombat(state: GameState, dt: number, rng: () => number = M
     }
 
     if (struck || blocked || expired) {
+      // a player round that stopped inside a crate / barrel damages it
+      if (blocked && !struck && !b.hostile) {
+        const pr = propAt(state, b.pos.x, b.pos.y);
+        if (pr) hitProp(state, pr, b.damage, b.owner);
+      }
       if (b.splashRadius > 0) explode(state, b.pos, b.splashRadius, b.splashDamage, b.owner);
       continue; // bullet consumed
     }
     surviving.push(b);
   }
   state.bullets = surviving;
+
+  // Props that broke this tick (bullets, blasts, melee): crates spill supplies +
+  // cash, barrels detonate — a blast can break more barrels, which resolve in the
+  // same sweep (chain reaction), all before the dead are cleared below.
+  resolveBrokenProps(
+    state,
+    (pr) => {
+      state.cash += Math.round(CRATE_CASH * cashMult(state));
+      dropLoot(state, { x: pr.x, y: pr.y }, rng, CRATE_LOOT_MULT);
+    },
+    (pr) => explode(state, { x: pr.x, y: pr.y }, BARREL_BLAST_RADIUS, BARREL_BLAST_DMG, pr.lh, BARREL_PLAYER_DMG),
+  );
 
   // Clear the dead, tally kills, award cash, drop loot / power-ups.
   const greed = greedMult(state);
@@ -182,6 +236,8 @@ export function updateCombat(state: GameState, dt: number, rng: () => number = M
     } else {
       state.wave.killsThisWave += 1;
       state.totalKills += 1; // run-wide tally for the daily score
+      const killer = e.lh !== undefined ? state.players[e.lh] : undefined;
+      if (killer) statsOf(killer).kills += 1;
       state.zedCharge = Math.min(1, state.zedCharge + ZED_CHARGE_PER_KILL); // A9: kills charge the Zed-Time meter
       const bounty = ZOMBIES[e.type].boss ? CASH_BOSS : CASH_PER_KILL * ZOMBIES[e.type].cost;
       state.cash += Math.round(bounty * greed * cm); // Double Points doubles kill cash too

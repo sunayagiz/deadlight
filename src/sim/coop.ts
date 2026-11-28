@@ -5,6 +5,7 @@ import {
   REVIVE_TIME,
   SELF_REVIVE_TIME,
 } from '../config';
+import { statsOf } from './props';
 import { isUp, type GameState, type PlayerInput, type PlayerState } from './types';
 
 /** Put a player into the downed state (lethal hit) instead of killing outright. */
@@ -40,7 +41,7 @@ export function updateRevives(state: GameState, inputs: PlayerInput[], dt: numbe
     if (!p.downed || !p.alive) continue;
 
     // any standing teammate nearby who isn't shooting counts as reviving
-    const reviver = players.some((q, j) => {
+    const rj = players.findIndex((q, j) => {
       if (j === i || !isUp(q)) return false;
       const firing = inputs[j]?.fire ?? false;
       const dx = q.pos.x - p.pos.x;
@@ -48,9 +49,12 @@ export function updateRevives(state: GameState, inputs: PlayerInput[], dt: numbe
       return !firing && dx * dx + dy * dy <= REVIVE_RADIUS * REVIVE_RADIUS;
     });
 
-    if (reviver) {
+    if (rj >= 0) {
       p.reviveProgress += dt / REVIVE_TIME;
-      if (p.reviveProgress >= 1) reviveUp(p);
+      if (p.reviveProgress >= 1) {
+        reviveUp(p);
+        statsOf(players[rj]).revives += 1;
+      }
     } else if (solo && p.selfReviveCharges > 0) {
       // Quick Revive: pick yourself up, slower than a teammate would, once per charge
       p.reviveProgress += dt / SELF_REVIVE_TIME;

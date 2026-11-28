@@ -1,4 +1,5 @@
 import { BARRICADE_SIZE, DOOR_OPEN_RADIUS } from '../config';
+import { propSolids, type PropSpot } from './props';
 import type { Door, GameState, Interactable, SpawnZone, Wall } from './types';
 
 /** What a solid cover block is (the render layer draws the matching prop over it). */
@@ -16,6 +17,7 @@ export interface MapDef {
   extractionPoint: { x: number; y: number }; // the escape exit (extraction-mode win point)
   generatorPoint: { x: number; y: number }; // A8 defend-mode: where the protected generator stands
   interactables: Interactable[]; // COD buyables: Mystery Box / Pack-a-Punch / wall guns / power
+  props: PropSpot[]; // breakable supply crates + explosive red barrels (#33)
 }
 
 // ── Carving engine ───────────────────────────────────────────────────────────
@@ -175,7 +177,31 @@ export function buildMap(): MapDef {
     // holds a defensible starting room from wave 1 rather than a gated deep room.
     generatorPoint: { x: px(78) + 30, y: px(30) + 30 },
     interactables: buildInteractables(),
+    props: buildProps(),
   };
+}
+
+/**
+ * Breakable props on open floor (cell coords, centred in the cell): red barrels
+ * where the fights happen (some in pairs so one blast sets off the next) and
+ * supply crates tucked along the walls. Kept off doors, spawns and buyables —
+ * tests/sim/props.test.ts checks every room still paths with all of them standing.
+ */
+function buildProps(): PropSpot[] {
+  const B = (cx: number, cy: number): PropSpot => ({ kind: 'barrel', x: px(cx) + 30, y: px(cy) + 30 });
+  const K = (cx: number, cy: number): PropSpot => ({ kind: 'crate', x: px(cx) + 30, y: px(cy) + 30 });
+  return [
+    // lobby
+    B(60, 35), K(67, 38), K(83, 31),
+    // west wing (lab) + parking
+    B(26, 38), B(44, 25), K(7, 24), K(36, 31), K(17, 40), B(6, 18), K(19, 12),
+    // east wing (ward) + warehouse
+    B(101, 40), B(137, 25), K(110, 24), K(127, 40), K(121, 31), B(124, 18), B(126, 18), K(125, 5), K(138, 12),
+    // grand hall
+    B(45, 16), K(47, 12), B(100, 15), K(78, 6),
+    // sewer, cave, generator
+    B(36, 51), B(38, 52), K(56, 47), K(84, 47), B(92, 51), K(20, 57), B(118, 61), B(138, 60), K(131, 61),
+  ];
 }
 
 /** COD buyables placed on open floor across the building. */
@@ -207,6 +233,7 @@ export function mapSolids(state: GameState): Wall[] {
   for (const d of state.doors) {
     if (!d.open) solids.push({ x: d.x, y: d.y, w: d.w, h: d.h });
   }
+  for (const r of propSolids(state)) solids.push(r); // standing crates + barrels (#33)
   const half = BARRICADE_SIZE / 2;
   for (const dp of state.deployables) {
     if (dp.kind === 'barricade' && (dp.hp ?? 0) > 0) {

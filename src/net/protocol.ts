@@ -64,6 +64,8 @@ export interface Snapshot {
   ndep: number; // nextDeployableId
   crits: CritEvent[]; // rolling headshot log (guests pop HEADSHOT cues off new ids)
   nci: number; // nextCritId
+  pr?: number[]; // #33: breakable prop hp, index-aligned with state.props (the set itself is static)
+  prl?: number[]; // #33: last hitter slot per prop (blast credit)
 }
 
 export function snapshot(s: GameState): Snapshot {
@@ -109,6 +111,8 @@ export function snapshot(s: GameState): Snapshot {
     ndep: s.nextDeployableId,
     crits: s.crits,
     nci: s.nextCritId,
+    pr: s.props.map((p) => Math.ceil(p.hp)),
+    prl: s.props.map((p) => p.lh),
   };
 }
 
@@ -158,6 +162,12 @@ export function applySnapshot(s: GameState, snap: Snapshot): void {
   s.zedCharge = snap.zc;
   s.deployables = snap.dep;
   s.nextDeployableId = snap.ndep;
+  snap.pr?.forEach((hp, i) => {
+    if (s.props[i]) {
+      s.props[i].hp = hp;
+      s.props[i].lh = snap.prl?.[i] ?? -1;
+    }
+  });
 }
 
 // Wire messages
