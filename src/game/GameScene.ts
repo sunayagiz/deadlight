@@ -410,6 +410,8 @@ export class GameScene extends Phaser.Scene {
   private clutterKeys = new Set<string>(); // "x,y,w,h" of the low cover blocks (props, not rock)
   private bulletLast = new Map<number, { x: number; y: number; vx: number; vy: number; w?: string; splash: number }>(); // last frame's player rounds → wall impacts
   private impactSfxCd = 0;
+  private burnBarrels: { x: number; y: number }[] = []; // burn-barrel centres (embers)
+  private emberT = 0;
   private hitstopT = 0; // >0: sim frozen (kill punch)
   private hitstopCd = 0;
   private slowmoT = 0; // >0: wave-clear slow motion
@@ -734,6 +736,7 @@ export class GameScene extends Phaser.Scene {
       edges.strokePath();
     }
     for (const c of map.clutter) {
+      if (c.kind === 'firebarrel') this.burnBarrels.push({ x: c.x + c.w / 2, y: c.y + c.h / 2 });
       const key = PROP_KEY[c.kind];
       const tex = this.textures.get(key).getSourceImage() as { width: number; height: number };
       const fit = propFit(c, tex.width, tex.height);
@@ -2857,6 +2860,7 @@ export class GameScene extends Phaser.Scene {
     const vh = cam.height / cam.zoom;
     const lampView = { x: cam.scrollX + (cam.width - vw) / 2, y: cam.scrollY + (cam.height - vh) / 2, w: vw, h: vh };
     this.lightRig.drawLamps(this.state.time, dt, this.state.powerOn, ox, oy, lampView);
+    this.burnEmbers(dt, lampView);
     // every standing survivor's flashlight + halo, occluded by walls / clutter / doors
     // (+ placed barricades, which are low objects too)
     const lowAll = lowSolids.slice();
@@ -3437,6 +3441,29 @@ export class GameScene extends Phaser.Scene {
    * gun bullets → a hot tracer streak + bright head; Ray Gun → green energy bolt,
    * Wunderwaffe → blue; Dragon's Breath → fire pellets; enemy acid → green globs.
    */
+  /** Burn barrels breathe embers: a few sparks rise, drift and die (only on screen). */
+  private burnEmbers(dt: number, view: { x: number; y: number; w: number; h: number }): void {
+    this.emberT -= dt;
+    if (this.emberT > 0) return;
+    this.emberT = 0.07;
+    for (const b of this.burnBarrels) {
+      if (b.x < view.x - 60 || b.x > view.x + view.w + 60 || b.y < view.y - 60 || b.y > view.y + view.h + 60) continue;
+      const x = b.x + (Math.random() - 0.5) * 22;
+      const y = b.y + (Math.random() - 0.5) * 22;
+      const e = this.getCircle(x, y, 0.9 + Math.random() * 1.4, Math.random() < 0.5 ? 0xffb347 : 0xff7a2a, 1, DEPTH_DARK + 0.35);
+      this.tweens.add({
+        targets: e,
+        x: x + (Math.random() - 0.5) * 40,
+        y: y - 30 - Math.random() * 40,
+        alpha: 0,
+        scale: 0.3,
+        duration: 600 + Math.random() * 500,
+        ease: 'Sine.easeOut',
+        onComplete: () => this.freeCircle(e),
+      });
+    }
+  }
+
   /**
    * Sim time multiplier for this frame: 0 during a kill hitstop, a slow ease back to
    * full speed after a wave clear, else 1. Solo only (callers' guard) — the host's

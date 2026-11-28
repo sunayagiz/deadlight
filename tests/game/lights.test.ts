@@ -73,3 +73,20 @@ describe('shadow quads', () => {
     expect(rectNear(r, 0, 0, 120)).toBe(true);
   });
 });
+
+describe('grazing shadows', () => {
+  it('a light hugging a long wall still shadows the area straight behind it', () => {
+    // wall face at x=1320 from y=240..1200; light 20 px west of it at mid-height
+    const wall = { x: 1320, y: 240, w: 400, h: 960 };
+    const [q] = shadowQuads(wall, 1300, 800, 20000);
+    // point-in-polygon: (1600, 800) — right behind the wall — must be inside the shadow
+    const pts = [[q[0], q[1]], [q[2], q[3]], [q[4], q[5]], [q[6], q[7]]];
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [xi, yi] = pts[i];
+      const [xj, yj] = pts[j];
+      if (yi > 800 !== yj > 800 && 1600 < ((xj - xi) * (800 - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    expect(inside).toBe(true);
+  });
+});

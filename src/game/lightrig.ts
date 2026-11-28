@@ -17,6 +17,12 @@ import { flickerAt, lightOn, rectNear, shadowQuads, worldLights, type Rect, type
 const LAMP_Q = 3;
 /** Flashlight textures are half the screen resolution. */
 const FLASH_Q = 2;
+/**
+ * How far full shadows are extruded (world px). Must be huge, not "a bit past the
+ * light's reach": a light grazing a long wall projects the wall's ends almost parallel
+ * to it, and a short extrusion leaves the area straight behind the wall lit.
+ */
+const SHADOW_FAR = 20000;
 /** Ceiling lamps: how far a low object's shadow reaches behind it (world px). */
 const LOW_SHADOW = 46;
 /** How long the power-up "tubes stutter on" sequence lasts (s). */
@@ -91,7 +97,7 @@ export class LightRig {
     const ox = l.x - l.r;
     const oy = l.y - l.r;
     this.shadowG.clear();
-    this.fillShadows(tall, l.x, l.y, l.r, ox, oy, LAMP_Q, 'body', l.r * 2.5);
+    this.fillShadows(tall, l.x, l.y, l.r, ox, oy, LAMP_Q, 'body', SHADOW_FAR);
     this.fillShadows(low, l.x, l.y, l.r, ox, oy, LAMP_Q, 'behind', LOW_SHADOW);
     rt.erase(this.shadowG);
   }
@@ -213,8 +219,8 @@ export class LightRig {
     // matches line of sight — what you can't see, you can't light)
     const reach = aim !== null ? coneLen : haloR * 1.5;
     this.shadowG.clear();
-    this.fillShadows(tall, px, py, reach, ox, oy, q, 'body', reach * 2.5);
-    this.fillShadows(low, px, py, reach, ox, oy, q, 'behind', reach * 2.5);
+    this.fillShadows(tall, px, py, reach, ox, oy, q, 'body', SHADOW_FAR);
+    this.fillShadows(low, px, py, reach, ox, oy, q, 'behind', SHADOW_FAR);
     f.rt.erase(this.shadowG);
     f.rt.setPosition(0, 0).setScale(q).setAlpha(1);
     this.dark.erase(f.rt);
