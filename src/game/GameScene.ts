@@ -967,7 +967,7 @@ export class GameScene extends Phaser.Scene {
     for (const r of this.fullRects) r.setPosition(this.lay.cx, this.lay.cy).setSize(w, h);
     this.draftDim?.setSize(w, h);
     if (this.darkRT && (this.darkRT.width !== w || this.darkRT.height !== h)) this.darkRT.resize(w, h);
-    this.touch?.relayout(this.lay);
+    this.touch?.relayout(this.lay, cssW / w);
   }
 
   /**

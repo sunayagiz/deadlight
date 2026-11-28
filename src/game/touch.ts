@@ -49,13 +49,15 @@ interface ButtonDef {
 // Compact 3×2 cluster in the bottom-right corner — thumb-reachable, out of the
 // top-of-screen action sightline.
 const BUTTONS: ButtonDef[] = [
-  { id: 'ability', label: 'ZED', x: 788, y: 402, color: 0x2b6bff },
-  { id: 'build', label: 'BLD', x: 858, y: 402, color: 0xffcf7a },
-  { id: 'switch', label: 'WPN', x: 928, y: 402, color: 0x8affbf },
-  { id: 'ping', label: 'PING', x: 788, y: 470, color: 0xff8a3a },
-  { id: 'use', label: 'USE', x: 858, y: 470, color: 0x4ec6ff },
-  { id: 'dash', label: 'DASH', x: 928, y: 470, color: 0xffe08a },
+  { id: 'ability', label: 'ZED', x: 778, y: 398, color: 0x2b6bff },
+  { id: 'build', label: 'BLD', x: 848, y: 398, color: 0xffcf7a },
+  { id: 'switch', label: 'WPN', x: 918, y: 398, color: 0x8affbf },
+  { id: 'ping', label: 'PING', x: 778, y: 466, color: 0xff8a3a },
+  { id: 'use', label: 'USE', x: 848, y: 466, color: 0x4ec6ff },
+  { id: 'dash', label: 'DASH', x: 918, y: 466, color: 0xffe08a },
 ];
+/** Apple HIG minimum hit target, in CSS px (= pt): the cluster scales up so a button is never smaller. */
+const MIN_TARGET_PT = 46;
 
 interface ButtonNode {
   def: ButtonDef;
@@ -98,6 +100,7 @@ export class TouchControls {
   private rightKnob!: Phaser.GameObjects.Arc;
   private buttonNodes: ButtonNode[] = [];
   private splitX = HALF_W; // left half = move stick, right half = aim stick
+  private btnR = BTN_R; // live button radius (game units), grows on small phones
   private suppressed = false;
 
   constructor(
@@ -132,13 +135,21 @@ export class TouchControls {
     scene.input.on('pointerupoutside', this.onUp, this);
   }
 
-  /** Re-anchor the button cluster to the bottom-right of the live view (safe-area aware). */
-  relayout(lay: Layout): void {
+  /**
+   * Re-anchor the button cluster to the bottom-right of the live view (safe-area
+   * aware). `ptPerUnit` = CSS px per game unit: on small phones (iPhone SE ≈ 0.69)
+   * the cluster scales up around its bottom-right corner so every button stays at
+   * least MIN_TARGET_PT across (Apple HIG 44 pt).
+   */
+  relayout(lay: Layout, ptPerUnit = 1): void {
     this.splitX = lay.cx;
+    const f = Math.max(1, MIN_TARGET_PT / 2 / Math.max(0.01, ptPerUnit) / BTN_R);
+    this.btnR = BTN_R * f;
     for (const b of this.buttonNodes) {
-      const q = place(lay, 'br', b.def.x, b.def.y);
-      b.circle.setPosition(q.x, q.y);
-      b.text.setPosition(q.x, q.y);
+      // scale each button's offset from the cluster's bottom-right corner (950, 500)
+      const q = place(lay, 'br', 950 + (b.def.x - 950) * f, 500 + (b.def.y - 500) * f);
+      b.circle.setPosition(q.x, q.y).setRadius(this.btnR);
+      b.text.setPosition(q.x, q.y).setFontSize(Math.round(11 * f));
     }
   }
 
@@ -200,7 +211,7 @@ export class TouchControls {
     for (const b of this.buttonNodes) {
       const dx = p.x - b.circle.x;
       const dy = p.y - b.circle.y;
-      if (dx * dx + dy * dy <= (BTN_R + 6) * (BTN_R + 6)) {
+      if (dx * dx + dy * dy <= (this.btnR + 6) * (this.btnR + 6)) {
         this.pressButton(b);
         return;
       }
@@ -302,7 +313,7 @@ export class TouchControls {
   /** Screen x of the button cluster's left edge (HUD rows must stop before it). */
   get clusterLeft(): number {
     let x = Infinity;
-    for (const b of this.buttonNodes) x = Math.min(x, b.circle.x - BTN_R);
+    for (const b of this.buttonNodes) x = Math.min(x, b.circle.x - this.btnR);
     return Number.isFinite(x) ? x : this.scene.scale.width;
   }
 

@@ -6,6 +6,23 @@ import { setSession } from './net/session';
 import { dailySeedString } from './sim/rng';
 import type { GameMode } from './sim/types';
 
+// iOS hardening: block pinch-zoom gestures (Safari/WKWebView ignore user-scalable=no
+// for gestures) and the double-tap-to-zoom on anything outside the canvas.
+document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
+// Audio: 'ambient' = respects the ring/silent switch and mixes with the player's own
+// music (Spotify keeps playing) instead of hijacking the audio session.
+{
+  const nav = navigator as Navigator & { audioSession?: { type: string } };
+  if (nav.audioSession) {
+    try {
+      nav.audioSession.type = 'ambient';
+    } catch {
+      /* older WebKit: no Audio Session API */
+    }
+  }
+}
+
 function launch(): Phaser.Game {
   return new Phaser.Game({
     type: Phaser.AUTO,
