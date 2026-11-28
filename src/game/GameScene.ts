@@ -700,7 +700,7 @@ export class GameScene extends Phaser.Scene {
       const show = (m: string): void => void box.setText(`${box.text}\n${m}`.slice(-1500));
       window.addEventListener('error', (e) => show(`ERR ${e.message} @${e.filename?.split('/').pop()}:${e.lineno}`));
       window.addEventListener('unhandledrejection', (e) => show(`REJ ${String((e as PromiseRejectionEvent).reason).slice(0, 200)}`));
-      this.time.delayedCall(6000, () => show(`DIAG eng=${!!this.eng} ctx=${this.eng?.ctx.state} sr=${this.eng?.ctx.sampleRate} pan=${typeof this.eng?.ctx.createStereoPanner} snd=${this.cache.audio.exists('zv_moan_1')} props=${this.state.props.length}`));
+      this.time.delayedCall(6000, () => show(`DIAG eng=${!!this.eng} ctx=${this.eng?.ctx.state} sr=${this.eng?.ctx.sampleRate} pan=${typeof this.eng?.ctx.createStereoPanner} snd=${this.cache.audio.exists('zv_moan_1')} props=${this.state.props.length} play=${this.eng?.play('step_con_1', { vol: 0.3 })} voices=${(this.eng as unknown as { voices?: unknown[] })?.voices?.length}`));
     }
     if (qs.has('open')) for (const d of this.state.doors) d.open = true; // ?open — every door open
     const debugWave = Number(qs.get('wave'));
