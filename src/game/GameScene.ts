@@ -68,7 +68,7 @@ import { applySnapshot, snapshot } from '../net/protocol';
 import { getSession } from '../net/session';
 import { InputCollector } from './input';
 import { TouchControls } from './touch';
-import { uiClaims, inRect, type Rect } from './uihit';
+import { uiClaims, inRect, sizedRect, type Rect } from './uihit';
 import { BASE_H, BASE_W, anchorOffset, cssInsetsToGame, makeLayout, place, readSafeInsetsCss, type Anchor, type Layout } from './layout';
 import { FixedLoop } from './loop';
 import { onAppHidden } from '../platform/lifecycle';
@@ -910,6 +910,13 @@ export class GameScene extends Phaser.Scene {
   }
 
   private static boundsRect(o: Bounded): Rect {
+    // A sized Container is its own hit box (centred on x,y). Container.getBounds() only
+    // unions children that HAVE bounds — Graphics don't — so a glass-drawn button (pause)
+    // would otherwise come back 0×0 and could never be tapped.
+    if (o instanceof Phaser.GameObjects.Container) {
+      const r = sizedRect(o);
+      if (r) return r;
+    }
     const b = o.getBounds();
     return { x0: b.x, y0: b.y, x1: b.right, y1: b.bottom };
   }
@@ -1067,7 +1074,7 @@ export class GameScene extends Phaser.Scene {
 
   /** Build the pause overlay (dim + title + RESUME / LOBBY) and the touch pause button. */
   private buildPauseUI(): void {
-    const dim = this.add.rectangle(480, 270, 960, 540, 0x02040a, 0.7).setScrollFactor(0).setDepth(DEPTH_HUD + 3).setVisible(false);
+    const dim = this.add.rectangle(480, 270, 960, 540, 0x02040a, 0.9).setScrollFactor(0).setDepth(DEPTH_HUD + 3).setVisible(false); // dark enough that the shop behind never competes
     this.fullRects.push(dim);
     const title = this.pin(
       this.add.text(480, 205, 'PAUSED', { fontFamily: DISPLAY, fontSize: '52px', color: '#e8eef2', fontStyle: 'bold' }).setLetterSpacing(12).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD + 4).setVisible(false),

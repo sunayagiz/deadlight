@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { inRect, uiClaims, type UiFlags } from '../../src/game/uihit';
+import { inRect, sizedRect, uiClaims, type UiFlags } from '../../src/game/uihit';
 
 const idle: UiFlags = { gameOver: false, draftOpen: false, paused: false, shopOpen: false };
 const shop = { x0: 320, y0: 262, x1: 640, y1: 530 };
@@ -41,5 +41,20 @@ describe('inRect', () => {
     expect(inRect(10, 10, r)).toBe(true);
     expect(inRect(12, 5, r)).toBe(false);
     expect(inRect(12, 5, r, 3)).toBe(true);
+  });
+});
+
+describe('sizedRect', () => {
+  it('gives a graphics-only glass button its full hit box (it used to be 0×0)', () => {
+    const r = sizedRect({ x: 921, y: 34, width: 44, height: 44, scaleX: 1, scaleY: 1 });
+    expect(r).toEqual({ x0: 899, y0: 12, x1: 943, y1: 56 });
+    expect(inRect(921, 34, r!)).toBe(true);
+  });
+  it('follows the squash tween scale', () => {
+    const r = sizedRect({ x: 0, y: 0, width: 100, height: 40, scaleX: 0.9, scaleY: 0.9 });
+    expect(r!.x1 - r!.x0).toBeCloseTo(90, 5);
+  });
+  it('returns null for an unsized container (caller falls back to getBounds)', () => {
+    expect(sizedRect({ x: 0, y: 0, width: 0, height: 0, scaleX: 1, scaleY: 1 })).toBeNull();
   });
 });

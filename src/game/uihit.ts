@@ -42,3 +42,15 @@ export function uiClaims(
   for (const r of buttons) if (inRect(screen.x, screen.y, r)) return true;
   return f.shopOpen && !!shopPanel && inRect(base.x, base.y, shopPanel);
 }
+
+/**
+ * Hit box of a sized, centred container (x,y = centre; width/height before scale).
+ * Used instead of Container.getBounds(), which only unions children that HAVE bounds —
+ * a button drawn purely with Graphics (the glass pause button) would come back 0×0.
+ */
+export function sizedRect(o: { x: number; y: number; width: number; height: number; scaleX: number; scaleY: number }): Rect | null {
+  if (!(o.width > 0 && o.height > 0)) return null;
+  const w = o.width * Math.abs(o.scaleX);
+  const h = o.height * Math.abs(o.scaleY);
+  return { x0: o.x - w / 2, y0: o.y - h / 2, x1: o.x + w / 2, y1: o.y + h / 2 };
+}
