@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { RES } from './res';
 import { DISPLAY } from './fonts';
 import type { PlayerInput } from '../sim/types';
 import type { InputCollector } from './input';
@@ -440,7 +441,7 @@ export class TouchControls {
       const s = b.shape as Phaser.GameObjects.Arc;
       x = Math.min(x, s.x - s.radius);
     }
-    return Number.isFinite(x) ? x : this.scene.scale.width;
+    return Number.isFinite(x) ? x : this.scene.scale.width / RES;
   }
 
   /**

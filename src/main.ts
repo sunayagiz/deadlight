@@ -5,6 +5,7 @@ import { loadFonts } from './game/fonts';
 import { todayYYYYMMDD } from './game/scores';
 import { showLobby } from './net/lobby';
 import { setSession } from './net/session';
+import { RES } from './game/res';
 import { createGuest, createHost, type GuestNet, type HostNet } from './net/net';
 
 let hostNet!: HostNet;
@@ -34,12 +35,26 @@ document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: fals
 // rasterises with a fallback face.
 const fontsReady = loadFonts();
 
+// Text rasterises at RES by default (Phaser forces resolution 1 when a style leaves it
+// unset), so HUD type stays crisp on the RES× canvas.
+if (RES !== 1) {
+  type StyleProto = { setStyle: (s: unknown, u?: boolean, d?: boolean) => unknown; resolution: number };
+  const proto = Phaser.GameObjects.TextStyle.prototype as unknown as StyleProto;
+  const setStyle = proto.setStyle;
+  proto.setStyle = function (this: StyleProto, style: unknown, updateText?: boolean, setDefaults?: boolean) {
+    const out = setStyle.call(this, style, updateText, setDefaults);
+    if (!this.resolution) this.resolution = RES;
+    return out;
+  };
+}
+
 function launch(): Phaser.Game {
-  return new Phaser.Game({
+  const game = new Phaser.Game({
     type: Phaser.AUTO,
     parent: 'game',
-    width: 960,
-    height: 540,
+    // RES× the 960×540 design grid (src/game/res.ts): a sharp canvas on high-DPI panels
+    width: 960 * RES,
+    height: 540 * RES,
     backgroundColor: '#0a0a0f',
     scale: {
       // EXPAND: 960×540 is the MINIMUM logical view; wider phones / taller tablets grow
@@ -54,6 +69,15 @@ function launch(): Phaser.Game {
     scene: [GameScene],
     pipeline: { [CinematicFX.KEY]: CinematicFX } as unknown as Phaser.Types.Core.PipelineConfig,
   });
+  // pointers report DESIGN units (canvas px ÷ RES): every hit test / stick stays as written
+  if (RES !== 1) {
+    const sm = game.scale;
+    const tx = sm.transformX.bind(sm);
+    const ty = sm.transformY.bind(sm);
+    sm.transformX = (pageX: number): number => tx(pageX) / RES;
+    sm.transformY = (pageY: number): number => ty(pageY) / RES;
+  }
+  return game;
 }
 
 // Debug params skip the lobby and go straight to solo.

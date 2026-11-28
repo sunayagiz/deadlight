@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { RES } from './res';
 
 /**
  * Premium HUD primitives: rounded "glass" panels and simple vector icons.
@@ -41,14 +42,24 @@ export function drawGlass(g: Phaser.GameObjects.Graphics, x: number, y: number, 
   }
 }
 
-/** Bake a rounded glass rect into a reusable texture (once per key). Returns the key. */
+/**
+ * Bake a rounded glass rect into a reusable texture (once per key), rasterised at RES×
+ * so it stays crisp on the high-res canvas. Returns the key — show it with
+ * `glassImage` (which sizes it back to w×h design units).
+ */
 export function glassTexture(scene: Phaser.Scene, key: string, w: number, h: number, s: GlassStyle): string {
   if (scene.textures.exists(key)) return key;
+  const k = RES;
   const g = scene.make.graphics({ x: 0, y: 0 }, false);
-  drawGlass(g, 0, 0, w, h, s);
-  g.generateTexture(key, Math.ceil(w), Math.ceil(h));
+  drawGlass(g, 0, 0, w * k, h * k, { ...s, radius: s.radius * k, strokeWidth: (s.strokeWidth ?? 0) * k });
+  g.generateTexture(key, Math.ceil(w * k), Math.ceil(h * k));
   g.destroy();
   return key;
+}
+
+/** A baked glass panel as an Image of w×h design units. */
+export function glassImage(scene: Phaser.Scene, x: number, y: number, key: string, w: number, h: number, s: GlassStyle): Phaser.GameObjects.Image {
+  return scene.add.image(x, y, glassTexture(scene, key, w, h, s)).setDisplaySize(w, h);
 }
 
 /** A horizontal rounded bar (HP / Zed / boss): track + fill (+ optional trailing "chip"). */

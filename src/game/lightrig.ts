@@ -142,19 +142,44 @@ export class LightRig {
     }
   }
 
-  /** Keep the flashlight textures matched to the screen size. */
-  resize(w: number, h: number): void {
-    for (const f of this.flashes) f.rt.resize(Math.ceil(w / FLASH_Q), Math.ceil(h / FLASH_Q));
+  private screenW = 0;
+  private screenH = 0;
+  private screenX0 = 0;
+  private screenY0 = 0;
+
+  /** Match the darkness texture: its size and where it sits on screen. */
+  resize(w: number, h: number, x0: number, y0: number): void {
+    const sized = Math.abs(w - this.screenW) <= 2 && Math.abs(h - this.screenH) <= 2;
+    this.screenW = w;
+    this.screenH = h;
+    this.screenX0 = x0;
+    this.screenY0 = y0;
+    if (sized) {
+      for (const f of this.flashes) if (f) f.warm.setPosition(x0, y0);
+      return;
+    }
+    // re-create (not resize — Phaser 3.90 keeps a resized RenderTexture's old projection)
+    for (const f of this.flashes) {
+      if (!f) continue;
+      f.rt.destroy();
+      f.warm.destroy();
+    }
+    this.flashes = [];
+  }
+
+  /** The darkness texture was re-created (screen resize). */
+  setDark(rt: Phaser.GameObjects.RenderTexture): void {
+    this.dark = rt;
   }
 
   private flash(i: number): Flash {
     let f = this.flashes[i];
     if (!f) {
-      const w = Math.ceil(this.scene.scale.width / FLASH_Q);
-      const h = Math.ceil(this.scene.scale.height / FLASH_Q);
+      const w = Math.ceil((this.screenW || this.scene.scale.width) / FLASH_Q);
+      const h = Math.ceil((this.screenH || this.scene.scale.height) / FLASH_Q);
       const rt = this.scene.make.renderTexture({ x: 0, y: 0, width: w, height: h }, false).setOrigin(0, 0);
       const warm = this.scene.add
-        .image(0, 0, rt.texture)
+        .image(this.screenX0, this.screenY0, rt.texture)
         .setOrigin(0, 0)
         .setScale(FLASH_Q)
         .setScrollFactor(0)

@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { DISPLAY, MONO } from './fonts';
-import { GLASS, GlassBox, drawBar, drawGlass, drawIcon, glassTexture, money } from './ui';
+import { GLASS, GlassBox, drawBar, drawGlass, drawIcon, glassImage, glassTexture, money } from './ui';
 import { CinematicFX } from './cinematic';
 import { CHAR_ART, PLAYER_LOOP_SEC, charFrameSize, frameAt, seedPhase, stepPhase } from './charanim';
 import {
@@ -55,12 +55,12 @@ import { isUp, type AffixId, type Door, type EnemyType, type GameState, type Pla
 
 /** Static base for runtime asset URLs so the build works under any deploy path. */
 const ASSET_BASE = import.meta.env.BASE_URL;
-/**
- * World camera zoom. The world renders through the zoomed main camera; every
- * screen-space HUD object renders through a separate, unzoomed UI camera (see
- * routeCameras), so text/buttons stay crisp and the HUD never shakes with the world.
+/*
+ * World camera zoom is computed (src/game/camera.ts). The world renders through the
+ * zoomed main camera; every screen-space HUD object renders through a separate,
+ * unzoomed UI camera (see routeCameras), so text/buttons stay crisp and the HUD
+ * never shakes with the world.
  */
-const WORLD_ZOOM = 1.0;
 /** Anything with screen-space bounds + visibility (text, shapes, containers) — a tap target. */
 type Bounded = { getBounds(): Phaser.Geom.Rectangle; visible: boolean };
 import type { GuestNet, HostNet } from '../net/net';
@@ -76,6 +76,8 @@ import { haptic, setHapticsEnabled } from '../platform/haptics';
 import { emptyInput } from '../sim/state';
 import { clearEdges, mergeEdges } from '../sim/inputEdges';
 import { LightRig } from './lightrig';
+import { RES } from './res';
+import { FOLLOW_TAU, LEAD_TAU, ZOOM_MIN_FACTOR, ZOOM_TAU, baseZoom, cursorLead, leadVector, situationZoom, smoothK } from './camera';
 import { PROP_KEY, ROOMS, propFit, scatterDecals } from './decor';
 import type { Rect as LightRect } from './lights';
 
@@ -162,9 +164,6 @@ const PING_KIND_LABEL: Record<string, string> = { enemy: 'ENEMY', loot: 'LOOT', 
 const DEPTH_FLOOR = -3;
 const DEPTH_BLOOD = -2;
 const DEPTH_DARK = 10;
-/** Camera look-ahead toward the aim (world px; wider than tall — the screen is landscape). */
-const LOOK_X = 95;
-const LOOK_Y = 48;
 /** Kill hitstop (solo only — in co-op a freeze would stall everyone's sim). */
 const HITSTOP = 0.032;
 const HITSTOP_BIG = 0.075;
@@ -415,6 +414,12 @@ export class GameScene extends Phaser.Scene {
   private slowmoT = 0; // >0: wave-clear slow motion
   private lookX = 0; // eased camera look-ahead offset
   private lookY = 0;
+  private zoomBase = 0.9; // shows ≥1067×600 world px on this screen (relayout)
+  private zoomCur = 0.9; // eased toward base × situation (bosses / hounds pull out)
+  private zoomPunch = 0; // tweened push-in (wave clear)
+  private darkX0 = 0; // where the darkness texture sits in screen space (it is sized for the widest zoom)
+  private darkY0 = 0;
+  private lastInput: PlayerInput | null = null; // this frame's local intent (camera lead)
   private worldCamScreen = new Set<Phaser.GameObjects.GameObject>(); // screen-space but drawn by the world camera
   private warmFlares: Phaser.GameObjects.Image[] = [];
   private routed = new WeakSet<Phaser.GameObjects.GameObject>();
@@ -755,11 +760,7 @@ export class GameScene extends Phaser.Scene {
     // erase soft light textures out of it (in screen space). Screen-sized + camera
     // -relative scales to any map size. (RenderTexture.erase works identically on
     // WebGL and Canvas; geometry-mask invertAlpha silently fails on Canvas.)
-    this.darkRT = this.add
-      .renderTexture(0, 0, this.scale.width, this.scale.height)
-      .setOrigin(0, 0)
-      .setScrollFactor(0)
-      .setDepth(DEPTH_DARK);
+    this.darkRT = this.makeDarkRT(this.scale.width, this.scale.height); // re-made at its real size in relayout
     this.tracerG = this.add.graphics().setDepth(DEPTH_DARK + 0.3).setBlendMode(Phaser.BlendModes.ADD);
     this.reloadG = this.add.graphics().setDepth(DEPTH_DARK + 0.4);
     this.glowImg = this.make.image({ key: 'light_glow', add: false });
@@ -768,12 +769,13 @@ export class GameScene extends Phaser.Scene {
     // Camera: follow the player across the building (lerp + deadzone per the
     // Phaser top-down recipe; roundPixels kills sub-pixel shimmer).
     this.cameras.main.setBounds(0, 0, map.width, map.height);
-    this.cameras.main.startFollow(this.camTarget, true, 0.1, 0.1);
-    this.cameras.main.setDeadzone(120, 80);
-    this.cameras.main.setZoom(WORLD_ZOOM);
+    // follow lerp is set per frame from dt (time-based); the aim lead replaces a deadzone
+    this.cameras.main.startFollow(this.camTarget, true, 1, 1);
+    this.cameras.main.setZoom(RES * this.zoomCur);
     // cinematic grade/vignette/grain on the WORLD only (WebGL); the HUD camera stays clean
     if (this.settings.cinematic && this.game.renderer.type === Phaser.WEBGL) this.cameras.main.setPostPipeline(CinematicFX.KEY);
-    this.uiCam = this.cameras.add(0, 0, this.scale.width, this.scale.height, false, 'ui');
+    // UI camera: design units → canvas pixels (zoom RES about the top-left corner)
+    this.uiCam = this.cameras.add(0, 0, this.scale.width, this.scale.height, false, 'ui').setOrigin(0, 0).setZoom(RES);
     this.events.on(Phaser.Scenes.Events.PRE_RENDER, this.routeCameras, this);
     // Weapon switching is handled inside InputCollector (netcode-safe via PlayerInput).
 
@@ -786,7 +788,7 @@ export class GameScene extends Phaser.Scene {
     );
     // Top-centre wave badge: glass plate, "WAVE", the big number, and a status line (this.hud).
     this.pin(
-      this.add.image(480, 6, glassTexture(this, 'hud_wave_plate', 184, 70, { ...GLASS, fillAlpha: 0.5, radius: 16 })).setOrigin(0.5, 0).setScrollFactor(0).setDepth(DEPTH_HUD),
+      glassImage(this, 480, 6, 'hud_wave_plate', 184, 70, { ...GLASS, fillAlpha: 0.5, radius: 16 }).setOrigin(0.5, 0).setScrollFactor(0).setDepth(DEPTH_HUD),
       'tc',
     );
     this.pin(
@@ -806,11 +808,11 @@ export class GameScene extends Phaser.Scene {
     this.pin(this.hud, 'tc');
     // Bottom-left weapon panel: icon, name, upgrade tags, big ammo count; cash above it.
     this.weaponPanel = this.pin(
-      this.add.image(16, 462, glassTexture(this, 'hud_wpn_panel', 264, 56, { ...GLASS, radius: 14 })).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD),
+      glassImage(this, 16, 462, 'hud_wpn_panel', 264, 56, { ...GLASS, radius: 14 }).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD),
       'bl',
     );
     this.pin(
-      this.add.image(43, 490, glassTexture(this, 'hud_icon_well', 40, 40, { fill: 0x8a98ad, fillAlpha: 0.16, radius: 10 })).setScrollFactor(0).setDepth(DEPTH_HUD),
+      glassImage(this, 43, 490, 'hud_icon_well', 40, 40, { fill: 0x8a98ad, fillAlpha: 0.16, radius: 10 }).setScrollFactor(0).setDepth(DEPTH_HUD),
       'bl',
     );
     this.weaponIcon = this.add
@@ -1360,6 +1362,11 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /** The darkness overlay: screen-pinned, drawn by the (zoomed) world camera — see routeCameras. */
+  private makeDarkRT(w: number, h: number): Phaser.GameObjects.RenderTexture {
+    return this.add.renderTexture(0, 0, w, h).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_DARK);
+  }
+
   /** Screen point → base (960×540) coords of the centre-pinned overlays (shop/draft). */
   private toBase(sx: number, sy: number): { x: number; y: number } {
     const o = anchorOffset(this.lay, 'mc');
@@ -1372,20 +1379,42 @@ export class GameScene extends Phaser.Scene {
    * shortly after boot (iOS can report safe-area insets a beat late).
    */
   private relayout(): void {
-    const w = this.scale.width;
-    const h = this.scale.height;
+    // canvas pixels vs DESIGN units (the RES× canvas, src/game/res.ts): layout, hit
+    // tests and the world framing think in design units; cameras are sized in pixels
+    const pw = this.scale.width;
+    const ph = this.scale.height;
+    const w = pw / RES;
+    const h = ph / RES;
     const cssW = this.game.canvas?.getBoundingClientRect().width ?? w;
     this.lay = makeLayout(w, h, cssInsetsToGame(readSafeInsetsCss(), cssW, w));
-    this.cameras.main.setSize(w, h);
-    this.uiCam?.setSize(w, h);
+    this.cameras.main.setSize(pw, ph);
+    this.uiCam?.setSize(pw, ph);
     for (const p of this.pinned) {
       const q = place(this.lay, p.a, p.bx, p.by);
       p.obj.setPosition(q.x, q.y);
     }
     for (const r of this.fullRects) r.setPosition(this.lay.cx, this.lay.cy).setSize(w, h);
     this.draftDim?.setSize(w, h);
-    if (this.darkRT && (this.darkRT.width !== w || this.darkRT.height !== h)) this.darkRT.resize(w, h);
-    this.lightRig?.resize(w, h);
+    // the darkness is pinned to the screen but zooms with the world: size it for the
+    // widest the camera ever gets, centred, so it always covers the view
+    this.zoomBase = baseZoom(w, h);
+    if (!this.zoomCur || Math.abs(this.zoomCur - this.zoomBase) > 0.25) this.zoomCur = this.zoomBase;
+    const zMin = this.zoomBase * ZOOM_MIN_FACTOR * 0.98;
+    const dw = Math.ceil(w / zMin);
+    const dh = Math.ceil(h / zMin);
+    this.darkX0 = (pw - dw) / 2;
+    this.darkY0 = (ph - dh) / 2;
+    if (this.darkRT) {
+      // re-create rather than resize: Phaser 3.90's RenderTexture.resize keeps the old
+      // draw projection, so fills/erases would land in a corner of the new texture
+      if (Math.abs(this.darkRT.width - dw) > 2 || Math.abs(this.darkRT.height - dh) > 2) {
+        this.darkRT.destroy();
+        this.darkRT = this.makeDarkRT(dw, dh);
+        this.lightRig?.setDark(this.darkRT);
+      }
+      this.darkRT.setPosition(this.darkX0, this.darkY0);
+    }
+    this.lightRig?.resize(dw, dh, this.darkX0, this.darkY0);
     this.touch?.relayout(this.lay, cssW / w);
   }
 
@@ -1579,6 +1608,7 @@ export class GameScene extends Phaser.Scene {
     this.shopRoot = this.pin(this.add.container(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD + 2).setVisible(false), 'mc');
     const panel = this.add
       .image(480, top + panelH / 2, glassTexture(this, `shop_panel_${panelW}x${panelH}`, panelW, panelH, { ...GLASS, fillAlpha: 0.88, radius: 18, sheen: 0.035 }))
+      .setDisplaySize(panelW, panelH)
       .setOrigin(0.5);
     const title = this.add
       .text(480, top + 19, 'SHOP  ·  BETWEEN WAVES', { fontFamily: DISPLAY, fontSize: '15px', color: '#dfe9e2', fontStyle: 'bold' })
@@ -1765,7 +1795,7 @@ export class GameScene extends Phaser.Scene {
       const ptr = this.input.activePointer;
       const touch = this.touch.active;
       // touch: preview rides the aim stick (placed on release); mouse: preview under the cursor
-      const world = touch ? this.touch.buildPoint() : this.cameras.main.getWorldPoint(ptr.x, ptr.y);
+      const world = touch ? this.touch.buildPoint() : this.cameras.main.getWorldPoint(ptr.x * RES, ptr.y * RES);
       const valid = canPlaceDeployable(s, lp, world.x, world.y, kind);
       this.buildBar
         .setText(
@@ -2003,6 +2033,7 @@ export class GameScene extends Phaser.Scene {
     const ptr = this.input.activePointer;
     this.pointerOverUI = this.uiClaimsAt(ptr.x, ptr.y);
     const input = this.inputCollector.sample();
+    this.lastInput = input;
     // A10: overlay virtual-stick + button state onto the sampled input (no-op on
     // desktop). Right stick: held = auto-target, dragged = aim (+assist) — see touch.ts.
     this.frameSolids = null;
@@ -2663,13 +2694,30 @@ export class GameScene extends Phaser.Scene {
     this.recoil = Math.max(0, this.recoil - dt * 60);
     const lx = this.role === 'guest' ? renderLocal.pos.x : lerp(this.prevPlayerPos.x, lp.pos.x, alpha);
     const ly = this.role === 'guest' ? renderLocal.pos.y : lerp(this.prevPlayerPos.y, lp.pos.y, alpha);
-    // look-ahead: the camera leans the way you aim, so you see more of what's coming
+    // look-ahead: the camera leads the way you aim, so you see more of what's coming
+    // (touch: along the aim × intent; desktop: 30% toward the cursor)
     const lookSrc = this.role === 'guest' ? renderLocal : lp;
-    const lookOn = isUp(lookSrc) ? 1 : 0;
-    const ease = 1 - Math.exp(-dt * 3.2);
-    this.lookX += (Math.cos(lookSrc.aimAngle) * LOOK_X * lookOn - this.lookX) * ease;
-    this.lookY += (Math.sin(lookSrc.aimAngle) * LOOK_Y * lookOn - this.lookY) * ease;
+    const inp = this.lastInput;
+    let lead = { x: 0, y: 0 };
+    if (isUp(lookSrc) && inp) {
+      if (this.touch.active) {
+        const moving = Math.hypot(inp.moveX, inp.moveY) > 0.1;
+        lead = leadVector(lookSrc.aimAngle, this.touch.aiming || inp.fire ? 1 : moving ? 0.5 : 0);
+      } else {
+        lead = cursorLead(inp.aimWorldX - lx, inp.aimWorldY - ly);
+      }
+    }
+    const ease = smoothK(dt, LEAD_TAU);
+    this.lookX += (lead.x - this.lookX) * ease;
+    this.lookY += (lead.y - this.lookY) * ease;
     this.camTarget.setPosition(lx + this.lookX, ly + this.lookY);
+    const camK = smoothK(dt, FOLLOW_TAU);
+    this.cameras.main.setLerp(camK, camK);
+    // zoom: the base framing, pulled out a little when the fight needs room
+    const bossNear = this.state.enemies.some((e) => e.boss && Math.hypot(e.pos.x - lx, e.pos.y - ly) < 900);
+    const zTarget = this.zoomBase * situationZoom(bossNear, !!this.state.dogRound);
+    this.zoomCur += (zTarget - this.zoomCur) * smoothK(dt, ZOOM_TAU);
+    this.cameras.main.setZoom(RES * this.zoomCur * (1 + this.zoomPunch));
     this.drawReload(lx, ly);
     const posOf = (i: number, pl: PlayerState) => {
       if (i === this.localIndex) return { x: lx, y: ly };
@@ -2775,8 +2823,9 @@ export class GameScene extends Phaser.Scene {
 
     // Darkness: every standing player's flashlight cone + glow cuts it (screen-space).
     const cam = this.cameras.main;
-    const ox = cam.scrollX;
-    const oy = cam.scrollY;
+    // darkness-texture space: the texture sits at (darkX0, darkY0) on screen (sized for the widest zoom)
+    const ox = cam.scrollX + this.darkX0;
+    const oy = cam.scrollY + this.darkY0;
     const flicker = 1 + Math.sin(this.state.time * 13) * 0.012 + Math.sin(this.state.time * 47) * 0.008;
     const coneLen = FLASHLIGHT_RANGE * 1.12 * flicker;
     this.darkRT.clear();
@@ -2796,7 +2845,9 @@ export class GameScene extends Phaser.Scene {
     for (const w of this.state.walls) (this.clutterKeys.has(`${w.x},${w.y},${w.w},${w.h}`) ? lowSolids : tall).push(w);
     for (const d of this.state.doors) if (!d.open) tall.push(d);
     this.lightRig.setSolids(tall, lowSolids);
-    const lampView = { x: ox, y: oy, w: cam.width / cam.zoom, h: cam.height / cam.zoom };
+    const vw = cam.width / cam.zoom;
+    const vh = cam.height / cam.zoom;
+    const lampView = { x: cam.scrollX + (cam.width - vw) / 2, y: cam.scrollY + (cam.height - vh) / 2, w: vw, h: vh };
     this.lightRig.drawLamps(this.state.time, dt, this.state.powerOn, ox, oy, lampView);
     // every standing survivor's flashlight + halo, occluded by walls / clutter / doors
     // (+ placed barricades, which are low objects too)
@@ -3369,10 +3420,9 @@ export class GameScene extends Phaser.Scene {
       this.slowmoT = SLOWMO_LEN;
       this.hitstopT = 0;
     }
-    const cam = this.cameras.main;
-    this.tweens.killTweensOf(cam);
-    cam.setZoom(WORLD_ZOOM);
-    this.tweens.add({ targets: cam, zoom: WORLD_ZOOM * 1.07, duration: 420, ease: 'Sine.easeOut', yoyo: true, hold: 260 });
+    this.tweens.killTweensOf(this);
+    this.zoomPunch = 0;
+    this.tweens.add({ targets: this, zoomPunch: 0.07, duration: 420, ease: 'Sine.easeOut', yoyo: true, hold: 260 });
   }
 
   /**
