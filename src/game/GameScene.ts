@@ -3078,7 +3078,7 @@ export class GameScene extends Phaser.Scene {
     const low = hpFrac < 0.3 && lp.hp > 0;
     const beat = 0.5 + 0.5 * Math.sin(this.state.time * 9);
     this.hpG.clear();
-    drawBar(this.hpG, 16, 16, 238, 16, hpFrac, this.settings.highContrast ? 0xff4d4d : low ? 0xff2f2f : 0xd83a3f, {
+    drawBar(this.hpG, 16, 16, 238, 16, hpFrac, this.settings.highContrast ? 0xff4d4d : low ? 0xff2f2f : 0xd83a3f, { ticks: 10,
       chip: this.hpChip,
       chipColor: 0xffe3e3,
       glow: low ? 0.18 + 0.22 * beat : 0,
