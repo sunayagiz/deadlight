@@ -135,3 +135,24 @@ describe('spawns fan out across zones', () => {
     expect(nearB).toBeGreaterThan(0); // AND zone B — not all from one point
   });
 });
+
+describe('spawn distance band', () => {
+  it('prefers zones a short walk away over the far end of the map', () => {
+    // player in the middle; one zone ~900 px away (in band), one ~3000 px away
+    const s = createGameState([], [{ x: 2900, y: 2000 }, { x: 5000, y: 2000 }], [], { x: 2000, y: 2000 }, { width: 6000, height: 4000 }, 1);
+    s.wave.index = 2;
+    s.wave.phase = 'intermission';
+    s.wave.timer = 0.05;
+    s.players[0].aimAngle = Math.PI; // looking away from both zones
+    const rng = () => 0.5;
+    for (let i = 0; i < 60 * 6; i++) {
+      s.players[0].hp = 9999;
+      s.players[0].pos = { x: 2000, y: 2000 };
+      stepSim(s, [{ ...emptyInput(), aimWorldX: 0, aimWorldY: 2000 }], SIM_DT, rng);
+    }
+    const near = s.enemies.filter((e) => e.pos.x < 4000).length;
+    const far = s.enemies.filter((e) => e.pos.x >= 4000).length;
+    expect(near).toBeGreaterThan(0);
+    expect(far).toBe(0); // nobody trekked in from 3 km away
+  });
+});

@@ -12,6 +12,8 @@ export interface FlowField {
   cell: number;
   dirX: Float32Array; // unit direction toward the target, per cell (0,0 = unreachable)
   dirY: Float32Array;
+  /** path cost to the nearest source per cell (10 per straight cell, 14 diagonal; -1 = unreachable) */
+  dist: Int32Array;
 }
 
 function buildBlocked(cols: number, rows: number, cell: number, solids: Wall[]): Uint8Array {
@@ -114,10 +116,19 @@ export function computeFlowField(
       }
     }
   }
-  return { cols, rows, cell, dirX, dirY };
+  return { cols, rows, cell, dirX, dirY, dist };
 }
 
 /** Unit direction toward the target from this position, or null when unreachable/off-grid. */
+/** Walking distance (px) from (x, y) to the nearest flow source, or -1 when unreachable. */
+export function pathDistance(field: FlowField, x: number, y: number): number {
+  const cx = Math.floor(x / field.cell);
+  const cy = Math.floor(y / field.cell);
+  if (cx < 0 || cy < 0 || cx >= field.cols || cy >= field.rows) return -1;
+  const d = field.dist[cy * field.cols + cx];
+  return d < 0 ? -1 : (d / 10) * field.cell;
+}
+
 export function sampleFlow(field: FlowField, x: number, y: number): Vec2 | null {
   const cx = Math.floor(x / field.cell);
   const cy = Math.floor(y / field.cell);
