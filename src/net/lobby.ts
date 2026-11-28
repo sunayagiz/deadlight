@@ -5,6 +5,7 @@ import { getProfile, getSelectedLoadout, isUnlocked, selectLoadout, spend, unloc
 import { COLORBLIND_LABEL, cycleColorblind, getSettings, setSettings } from '../game/settings';
 import { resetTips } from '../game/tips';
 import type { GameMode } from '../sim/types';
+import { hapticsAvailable } from '../platform/haptics';
 import { createGuest, createHost, makeRoomCode, type GuestNet, type HostNet } from './net';
 
 // `seed` present ⇒ a deterministic seeded run (daily challenge / shared seed).
@@ -195,6 +196,8 @@ export function showLobby(): Promise<GameConfig> {
             <button id="cap">${s.captions ? 'ON' : 'OFF'}</button></div>
           <div class="set"><span class="sname">High contrast</span>
             <button id="hc">${s.highContrast ? 'ON' : 'OFF'}</button></div>
+          ${hapticsAvailable() ? `<div class="set"><span class="sname">Haptics</span>
+            <button id="hap">${s.haptics ? 'ON' : 'OFF'}</button></div>` : ''}
           <div class="set col"><div class="srow"><span class="sname">Screen shake</span>
             <span class="sval" id="shakeV">${pct(s.shake)}</span></div>
             <input type="range" id="shake" min="0" max="100" step="5" value="${Math.round(s.shake * 100)}"></div>
@@ -213,6 +216,10 @@ export function showLobby(): Promise<GameConfig> {
         });
         root.querySelector('#hc')!.addEventListener('click', () => {
           setSettings({ highContrast: !getSettings().highContrast });
+          render();
+        });
+        root.querySelector('#hap')?.addEventListener('click', () => {
+          setSettings({ haptics: !getSettings().haptics });
           render();
         });
         const shake = root.querySelector('#shake') as HTMLInputElement;

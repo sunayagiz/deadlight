@@ -28,6 +28,8 @@ export interface Settings {
   flash: number;
   /** Brighten enemy outlines + HUD for low-vision / high-glare play. */
   highContrast: boolean;
+  /** Taptic feedback on hits / dash / bosses (native app only; ignored on the web). */
+  haptics: boolean;
 }
 
 /** Colour-blind mode cycle order (used by the lobby's cycle button). */
@@ -43,7 +45,7 @@ export const COLORBLIND_LABEL: Record<ColorblindMode, string> = {
 
 /** Defaults preserve the current look/feel: everything on, full intensity. */
 function fresh(): Settings {
-  return { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false };
+  return { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true };
 }
 
 /** Clamp any input to 0..1 (bad/NaN → 0). Pure — exported for unit tests + reuse. */
@@ -65,6 +67,7 @@ function load(): Settings {
       shake: p.shake === undefined ? d.shake : clamp01(p.shake),
       flash: p.flash === undefined ? d.flash : clamp01(p.flash),
       highContrast: typeof p.highContrast === 'boolean' ? p.highContrast : d.highContrast,
+      haptics: typeof p.haptics === 'boolean' ? p.haptics : d.haptics,
     };
   } catch {
     return fresh(); // storage disabled / private mode / bad JSON → defaults
@@ -94,6 +97,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
     shake: clamp01(next.shake),
     flash: clamp01(next.flash),
     highContrast: !!next.highContrast,
+    haptics: next.haptics === undefined ? true : !!next.haptics,
   };
   save(clean);
   return clean;

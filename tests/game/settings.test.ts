@@ -16,6 +16,7 @@ const base = (over: Partial<Settings> = {}): Settings => ({
   shake: 1,
   flash: 1,
   highContrast: false,
+  haptics: true,
   ...over,
 });
 

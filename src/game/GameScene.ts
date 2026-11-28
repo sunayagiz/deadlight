@@ -59,6 +59,7 @@ import { uiClaims, inRect, type Rect } from './uihit';
 import { BASE_H, BASE_W, anchorOffset, cssInsetsToGame, makeLayout, place, readSafeInsetsCss, type Anchor, type Layout } from './layout';
 import { FixedLoop } from './loop';
 import { onAppHidden } from '../platform/lifecycle';
+import { haptic, setHapticsEnabled } from '../platform/haptics';
 import { emptyInput } from '../sim/state';
 
 /** Per-slot accent so teammates are distinguishable. */
@@ -248,7 +249,7 @@ export class GameScene extends Phaser.Scene {
   private hurtOverlay!: Phaser.GameObjects.Rectangle;
   // Accessibility settings (render-layer, localStorage). Loaded once in create()
   // — they change only in the lobby, never mid-run, so no netcode/determinism risk.
-  private settings: Settings = { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false };
+  private settings: Settings = { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true };
   // Captions: a small pooled stack of fading lines under the HUD for key audio cues.
   private captionRoot!: Phaser.GameObjects.Container;
   private captionLines: { t: Phaser.GameObjects.Text; life: number; max: number }[] = [];
@@ -419,6 +420,7 @@ export class GameScene extends Phaser.Scene {
 
   create(): void {
     this.settings = getSettings(); // accessibility prefs (shake/flash/colour-blind/captions/contrast)
+    setHapticsEnabled(this.settings.haptics);
     const map = buildMap();
     const session = getSession();
     this.role = session.role;
@@ -1074,6 +1076,7 @@ export class GameScene extends Phaser.Scene {
   private handleUiClick(sx: number, sy: number): void {
     for (const t of this.tapTargets) {
       if (this.tapLive(t) && inRect(sx, sy, GameScene.boundsRect(t.obj), t.pad)) {
+        haptic('tick');
         t.onTap();
         return;
       }
@@ -1089,11 +1092,11 @@ export class GameScene extends Phaser.Scene {
         if (this.state.cash >= rerollCost(this.state)) this.inputCollector.requestReroll();
         return; // swallow the click even when unaffordable (don't fall through to a pick)
       }
-      for (const c of this.draftHit) if (GameScene.hit(px, py, c)) { this.inputCollector.requestPerk(c.i); return; }
+      for (const c of this.draftHit) if (GameScene.hit(px, py, c)) { this.inputCollector.requestPerk(c.i); haptic('medium'); return; }
       return;
     }
     if (this.state.wave.phase === 'intermission') {
-      for (const c of this.shopHit) if (GameScene.hit(px, py, c)) { this.inputCollector.requestBuy(c.i); return; }
+      for (const c of this.shopHit) if (GameScene.hit(px, py, c)) { this.inputCollector.requestBuy(c.i); haptic('light'); return; }
     }
   }
 
@@ -1610,6 +1613,7 @@ export class GameScene extends Phaser.Scene {
       this.recoil = 5 * kick; // sprite shoved back along aim, decays fast in renderState
       this.lightPulses.push({ x: fx, y: fy, life: 0.09, max: 0.09, size: 110 + 60 * dmgFeel });
       this.sfx(GUN_SOUND[now.weapon] ?? 'shot', now.weapon === 'shotgun' || now.weapon === 'rpg' ? 0.55 : 0.42);
+      haptic(kick >= 2 ? 'medium' : 'tick'); // heavy guns thump, the rest tick (rate-limited)
     }
     this.gameFeelEvents(dt);
     this.updateTips(dt);
@@ -1716,6 +1720,7 @@ export class GameScene extends Phaser.Scene {
         this.shakeCam(110, 0.005);
         this.sfx('hurt', 0.55);
         this.caption('[hurt]');
+        haptic(lost >= 20 ? 'heavy' : 'medium');
       }
     }
     this.prevHp = p.hp;
@@ -1730,6 +1735,7 @@ export class GameScene extends Phaser.Scene {
       const ff = scaledFlash(1, this.settings);
       if (ff > 0) this.cameras.main.flash(180, Math.round(30 * ff), Math.round(90 * ff), Math.round(200 * ff));
       this.sfx('whoosh', 0.6, 0.7); // deep, pitched-down time-dilation whoosh
+      haptic('heavy');
       this.caption('[zed-time]');
       this.lightPulses.push({ x: p.pos.x, y: p.pos.y, life: 0.45, max: 0.45, size: 340 }); // radial shockwave
     }
@@ -1753,8 +1759,13 @@ export class GameScene extends Phaser.Scene {
     // wave transitions → banner
     const phase = this.state.wave.phase;
     if (phase !== this.prevWavePhase) {
-      if (phase === 'active') this.banner(`WAVE ${this.state.wave.index}`, '#c23b3b');
-      else this.banner('WAVE CLEARED', '#7a9c6a');
+      if (phase === 'active') {
+        this.banner(`WAVE ${this.state.wave.index}`, '#c23b3b');
+        haptic('light');
+      } else {
+        this.banner('WAVE CLEARED', '#7a9c6a');
+        haptic('success');
+      }
       this.prevWavePhase = phase;
     }
 
@@ -1767,6 +1778,7 @@ export class GameScene extends Phaser.Scene {
       const b = this.state.enemies.find((e) => e.boss);
       this.caption(b ? `[${ZOMBIES[b.type].name.toUpperCase()} INCOMING]` : '[boss incoming]');
       this.stinger('sting_boss', 0.6); // dread hit under the boss bar reveal
+      haptic('warn');
     }
     this.prevBossCount = bossCount;
 
@@ -1818,7 +1830,10 @@ export class GameScene extends Phaser.Scene {
     // melee swing / dash start → whoosh
     if (p.meleeSwing > this.prevMeleeSwing + 0.05) this.sfx('whoosh', 0.45);
     this.prevMeleeSwing = p.meleeSwing;
-    if (p.dash.timeLeft > this.prevDashLeft + 0.05) this.sfx('whoosh', 0.3, 1.4);
+    if (p.dash.timeLeft > this.prevDashLeft + 0.05) {
+      this.sfx('whoosh', 0.3, 1.4);
+      haptic('light');
+    }
     this.prevDashLeft = p.dash.timeLeft;
 
     // fresh hits → armored bodies SPARK (bullets ping off), everything else bleeds.
@@ -2458,6 +2473,7 @@ export class GameScene extends Phaser.Scene {
       const reward = runReward(this.state.wave.index, this.state.totalKills);
       addCurrency(reward);
       const won = this.state.won;
+      haptic(won ? 'success' : 'error');
       // A8: mode-flavoured end-screen headline. Defend: DEFENDED! / GENERATOR LOST;
       // extraction + endless keep the existing YOU ESCAPED / YOU DIED.
       const genLost = this.state.mode === 'defend' && !!this.state.objective && this.state.objective.hp <= 0;
@@ -2657,6 +2673,10 @@ export class GameScene extends Phaser.Scene {
         this.tweens.add({ targets: boom, alpha: 0, scale: boom.scale * 1.7, duration: 300, onComplete: () => boom.destroy() });
         this.shakeCam(120, 0.006);
         this.caption('[explosion]');
+        { // felt in the hands only when it's close enough to matter
+          const lp = this.local();
+          if ((pos.x - lp.pos.x) ** 2 + (pos.y - lp.pos.y) ** 2 < 420 * 420) haptic('heavy');
+        }
         this.lightPulses.push({ x: pos.x, y: pos.y, life: 0.28, max: 0.28, size: 340 }); // blast floods the room with light
         this.explosiveBullets.delete(id);
       }
