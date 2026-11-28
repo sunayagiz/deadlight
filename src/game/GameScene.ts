@@ -48,6 +48,8 @@ import { isUp, type AffixId, type Door, type EnemyType, type GameState, type Pla
 
 /** Static base for runtime asset URLs so the build works under any deploy path. */
 const ASSET_BASE = import.meta.env.BASE_URL;
+/** Anything with screen-space bounds + visibility (text, shapes, containers) — a tap target. */
+type Bounded = { getBounds(): Phaser.Geom.Rectangle; visible: boolean };
 import type { GuestNet, HostNet } from '../net/net';
 import { applySnapshot, snapshot } from '../net/protocol';
 import { getSession } from '../net/session';
@@ -297,7 +299,7 @@ export class GameScene extends Phaser.Scene {
   private draftDim?: Phaser.GameObjects.Rectangle;
   // Touch-first HUD buttons (screen space, edge-pinned): tapped via handleUiClick and
   // claimed in uiClaimsAt() so a tap on them never starts an aim stick / fires.
-  private tapTargets: { obj: Phaser.GameObjects.Components.GetBounds & { visible: boolean }; onTap: () => void; pad: number }[] = [];
+  private tapTargets: { obj: Bounded; onTap: () => void; pad: number }[] = [];
   private shopPanelRect: Rect | null = null; // base coords
   private paused = false;
   private cashHud!: Phaser.GameObjects.Text;
@@ -494,6 +496,9 @@ export class GameScene extends Phaser.Scene {
       this.state.doors.forEach((d) => (d.open = true));
       this.state.player.pos = { x: map.extractionPoint.x - 260, y: map.extractionPoint.y };
     }
+    // ?hp=N: start the local player at N HP (playtest the death / game-over flow fast)
+    const debugHp = Number(qs.get('hp'));
+    if (debugHp > 0) this.state.players[this.localIndex].hp = debugHp;
     const debugCash = Number(qs.get('cash'));
     if (debugCash > 0) this.state.cash = debugCash;
     if (qs.has('perk'))
@@ -768,12 +773,12 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Register a screen-space HUD button (any shape/text): tap → onTap, and claimed from the sticks. */
-  private addTap<T extends Phaser.GameObjects.Components.GetBounds & { visible: boolean }>(obj: T, onTap: () => void, pad = 6): T {
+  private addTap<T extends Bounded>(obj: T, onTap: () => void, pad = 6): T {
     this.tapTargets.push({ obj, onTap, pad });
     return obj;
   }
 
-  private static boundsRect(o: Phaser.GameObjects.Components.GetBounds): Rect {
+  private static boundsRect(o: Bounded): Rect {
     const b = o.getBounds();
     return { x0: b.x, y0: b.y, x1: b.right, y1: b.bottom };
   }
@@ -793,6 +798,30 @@ export class GameScene extends Phaser.Scene {
       this.shopPanelRect,
       buttons,
     );
+  }
+
+  /**
+   * A screen-space button: rounded-feel panel + mono label in a container pinned to the
+   * view centre ('mc', authored at base bx,by) and registered as a tap target.
+   */
+  private makeButton(bx: number, by: number, w: number, h: number, label: string, color: number, onTap: () => void): Phaser.GameObjects.Container {
+    const css = '#' + color.toString(16).padStart(6, '0');
+    const bg = this.add.rectangle(0, 0, w, h, 0x0b140e, 0.94).setStrokeStyle(2, color, 0.85);
+    const t = this.add.text(0, 0, label, { fontFamily: 'monospace', fontSize: '16px', color: css, fontStyle: 'bold' }).setOrigin(0.5);
+    const c = this.add.container(bx, by, [bg, t]).setScrollFactor(0).setDepth(DEPTH_HUD + 4).setSize(w, h);
+    this.pin(c, 'mc');
+    this.addTap(c, () => {
+      bg.setFillStyle(color, 0.35); // press flash
+      onTap();
+    });
+    return c;
+  }
+
+  /** Leave the run and go back to the lobby (drops any co-op connection). */
+  private backToLobby(): void {
+    this.hostNet?.destroy();
+    this.guestNet?.destroy();
+    window.location.href = window.location.pathname; // strip debug params → lobby
   }
 
   /** Screen point → base (960×540) coords of the centre-pinned overlays (shop/draft). */
@@ -1573,7 +1602,8 @@ export class GameScene extends Phaser.Scene {
 
     // heartbeat when near death
     const dying = p.hp > 0 && p.hp < 30 && !this.state.gameOver;
-    if (dying && !this.heartbeat) {
+    // guard: low HP can hit before the deferred audio finishes loading (sound.add would throw and kill the loop)
+    if (dying && !this.heartbeat && this.cache.audio.exists('heartbeat')) {
       this.heartbeat = this.sound.add('heartbeat', { loop: true, volume: 0.6 });
       this.heartbeat.play();
     } else if (!dying && this.heartbeat) {
@@ -2309,7 +2339,7 @@ export class GameScene extends Phaser.Scene {
           })()
         : '';
       this.overlay = this.add
-        .text(480, seeded ? 250 : 270, `${head}${scoreLines}\n\n[R] ${won ? 'play again' : 'restart'}`, {
+        .text(480, seeded ? 215 : 235, `${head}${scoreLines}`, {
           fontFamily: 'monospace',
           fontSize: seeded ? '34px' : '48px',
           color: won ? '#7dffa0' : '#c23b3b',
@@ -2320,21 +2350,19 @@ export class GameScene extends Phaser.Scene {
         .setDepth(DEPTH_HUD);
       this.pin(this.overlay, 'mc');
       this.relayout();
+      // Touch-first end-screen actions (R still restarts on desktop).
+      const btnY = seeded ? 440 : 330;
+      const kb = !this.touch.active;
+      this.makeButton(480 - 115, btnY, 210, 46, `↻ ${won ? 'PLAY AGAIN' : 'RESTART'}${kb ? '  [R]' : ''}`, 0x7dffa0, () => this.restartRun());
+      this.makeButton(480 + 115, btnY, 210, 46, '⌂ LOBBY', 0x8fc4ff, () => this.backToLobby());
       if (seeded) {
-        // click-to-copy the seed string so players can share/challenge a run
-        const copy = this.add
-          .text(480, 400, '⧉ click to copy seed', { fontFamily: 'monospace', fontSize: '15px', color: '#8affbf' })
-          .setOrigin(0.5)
-          .setScrollFactor(0)
-          .setDepth(DEPTH_HUD)
-          .setInteractive({ useHandCursor: true });
-        this.pin(copy, 'mc');
-        this.relayout();
-        copy.on('pointerdown', () => {
+        // tap-to-copy the seed string so players can share/challenge a run
+        const copy = this.makeButton(480, 385, 260, 36, '⧉ COPY SEED', 0x8affbf, () => {
           void navigator.clipboard?.writeText(this.seed!);
-          copy.setText('✓ seed copied');
+          (copy.getAt(1) as Phaser.GameObjects.Text).setText('✓ SEED COPIED');
         });
       }
+      this.relayout();
       if (won) this.banner(this.state.mode === 'defend' ? 'GENERATOR DEFENDED' : 'EXTRACTION COMPLETE', '#7dffa0');
     }
 

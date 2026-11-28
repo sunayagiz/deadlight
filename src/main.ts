@@ -6,8 +6,8 @@ import { setSession } from './net/session';
 import { dailySeedString } from './sim/rng';
 import type { GameMode } from './sim/types';
 
-function launch(): void {
-  new Phaser.Game({
+function launch(): Phaser.Game {
+  return new Phaser.Game({
     type: Phaser.AUTO,
     parent: 'game',
     width: 960,
@@ -29,9 +29,9 @@ function launch(): void {
 //   ?seed=<str>       → replay a specific seed (e.g. share/verify a run)
 //   ?mode=extraction|defend → A8 objective mode (default endless)
 //   ?ext              → jump straight to the open extraction exit (any mode)
-//   ?zoo/?wave/?at/?wpn/?solo → normal (unseeded) solo playtest
+//   ?zoo/?wave/?at/?wpn/?solo/?hp → normal (unseeded) solo playtest
 const qs = new URLSearchParams(window.location.search);
-const debug = ['zoo', 'wave', 'at', 'wpn', 'solo', 'daily', 'seed', 'mode', 'ext'].some((k) => qs.has(k));
+const debug = ['zoo', 'wave', 'at', 'wpn', 'solo', 'daily', 'seed', 'mode', 'ext', 'hp'].some((k) => qs.has(k));
 
 if (debug) {
   const seedParam = qs.get('seed');
@@ -40,7 +40,8 @@ if (debug) {
   const mode: GameMode | undefined =
     modeParam === 'extraction' || modeParam === 'defend' ? modeParam : undefined;
   setSession({ role: 'solo', seed, mode });
-  launch();
+  // Debug/playtest runs only: expose the game so automated playtests can read state.
+  (window as unknown as { __deadlight?: Phaser.Game }).__deadlight = launch();
 } else {
   showLobby().then((cfg) => {
     setSession(cfg);
