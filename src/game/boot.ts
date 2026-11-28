@@ -12,3 +12,17 @@ export function bootMark(stage: string): void {
     /* storage unavailable */
   }
 }
+
+/**
+ * Drop the WebGL context and the game's textures before the page goes away, so the GPU
+ * memory is free before the next page (the lobby → a new run) allocates its own.
+ */
+export function releaseGpu(game: { canvas?: HTMLCanvasElement; destroy: (removeCanvas: boolean, noReturn?: boolean) => void }): void {
+  try {
+    const gl = (game.canvas?.getContext('webgl2') ?? game.canvas?.getContext('webgl')) as WebGLRenderingContext | null;
+    game.destroy(true, true);
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  } catch {
+    /* already gone */
+  }
+}

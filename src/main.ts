@@ -6,7 +6,7 @@ import { todayYYYYMMDD } from './game/scores';
 import { showLobby } from './net/lobby';
 import { setSession } from './net/session';
 import { RES, SAFE_MODE } from './game/res';
-import { bootMark } from './game/boot';
+import { bootMark, releaseGpu } from './game/boot';
 import { createGuest, createHost, type GuestNet, type HostNet } from './net/net';
 
 let hostNet!: HostNet;
@@ -76,6 +76,8 @@ function launch(): Phaser.Game {
   });
   // boot breadcrumbs: if iOS kills the page, the last stage reached survives in storage
   game.canvas?.addEventListener('webglcontextlost', () => bootMark('webgl-context-lost'));
+  // leaving the page any way (reload, navigation): hand the GPU memory back first
+  window.addEventListener('pagehide', () => releaseGpu(game), { once: true });
   // pointers report DESIGN units (canvas px ÷ RES): every hit test / stick stays as written
   if (RES !== 1) {
     const sm = game.scale;

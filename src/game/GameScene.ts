@@ -76,7 +76,7 @@ import { haptic, setHapticsEnabled } from '../platform/haptics';
 import { emptyInput } from '../sim/state';
 import { clearEdges, mergeEdges } from '../sim/inputEdges';
 import { LightRig } from './lightrig';
-import { bootMark } from './boot';
+import { bootMark, releaseGpu } from './boot';
 import { RES } from './res';
 import { FOLLOW_TAU, LEAD_TAU, ZOOM_MIN_FACTOR, ZOOM_TAU, baseZoom, cursorLead, leadVector, situationZoom, smoothK } from './camera';
 import { PROP_KEY, ROOMS, propFit, scatterDecals } from './decor';
@@ -1363,7 +1363,12 @@ export class GameScene extends Phaser.Scene {
   private backToLobby(): void {
     this.hostNet?.destroy();
     this.guestNet?.destroy();
-    window.location.href = window.location.pathname; // strip debug params → lobby
+    // Free the GPU NOW: the old page's WebGL context + textures otherwise linger while
+    // the lobby reloads, and an immediate SOLO stacked a second game on top — on iOS
+    // that got the web view killed (page reload). replace() keeps the old page out of
+    // the back/forward cache too.
+    releaseGpu(this.game);
+    window.location.replace(window.location.pathname); // strip debug params → lobby
   }
 
   /**
