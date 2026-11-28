@@ -53,6 +53,7 @@ import { applySnapshot, snapshot } from '../net/protocol';
 import { getSession } from '../net/session';
 import { InputCollector } from './input';
 import { TouchControls } from './touch';
+import { uiClaims, inRect, type Rect } from './uihit';
 import { BASE_H, BASE_W, anchorOffset, cssInsetsToGame, makeLayout, place, readSafeInsetsCss, type Anchor, type Layout } from './layout';
 import { FixedLoop } from './loop';
 
@@ -294,6 +295,11 @@ export class GameScene extends Phaser.Scene {
   private pinned: { obj: Phaser.GameObjects.Components.Transform; a: Anchor; bx: number; by: number }[] = [];
   private fullRects: Phaser.GameObjects.Rectangle[] = []; // full-screen vignettes, sized to the view
   private draftDim?: Phaser.GameObjects.Rectangle;
+  // Touch-first HUD buttons (screen space, edge-pinned): tapped via handleUiClick and
+  // claimed in uiClaimsAt() so a tap on them never starts an aim stick / fires.
+  private tapTargets: { obj: Phaser.GameObjects.Components.GetBounds & { visible: boolean }; onTap: () => void; pad: number }[] = [];
+  private shopPanelRect: Rect | null = null; // base coords
+  private paused = false;
   private cashHud!: Phaser.GameObjects.Text;
   // B9 — onboarding: contextual just-in-time tips. A pure queue (one tip at a time)
   // + an in-memory mirror of the localStorage "seen" set so first-time detection runs
@@ -550,7 +556,7 @@ export class GameScene extends Phaser.Scene {
     this.inputCollector = new InputCollector(this);
     // A10: virtual touch controls. Reads multi-touch and overlays PlayerInput in
     // update(); hidden + inert on non-touch devices so desktop is unaffected.
-    this.touch = new TouchControls(this, this.inputCollector);
+    this.touch = new TouchControls(this, this.inputCollector, (x, y) => this.uiClaimsAt(x, y));
 
     // Darkness overlay: fill a screen-sized render texture pinned to the camera,
     // erase soft light textures out of it (in screen space). Screen-sized + camera
@@ -761,6 +767,34 @@ export class GameScene extends Phaser.Scene {
     return obj;
   }
 
+  /** Register a screen-space HUD button (any shape/text): tap → onTap, and claimed from the sticks. */
+  private addTap<T extends Phaser.GameObjects.Components.GetBounds & { visible: boolean }>(obj: T, onTap: () => void, pad = 6): T {
+    this.tapTargets.push({ obj, onTap, pad });
+    return obj;
+  }
+
+  private static boundsRect(o: Phaser.GameObjects.Components.GetBounds): Rect {
+    const b = o.getBounds();
+    return { x0: b.x, y0: b.y, x1: b.right, y1: b.bottom };
+  }
+
+  /** Does a pointer at screen (sx,sy) belong to the UI rather than the sticks / the gun? */
+  private uiClaimsAt(sx: number, sy: number): boolean {
+    if (!this.state) return false;
+    const shopOpen = this.state.wave.phase === 'intermission' && !this.state.perkDraft && !this.state.gameOver;
+    const buttons = this.tapTargets.filter((t) => t.obj.visible).map((t) => {
+      const r = GameScene.boundsRect(t.obj);
+      return { x0: r.x0 - t.pad, y0: r.y0 - t.pad, x1: r.x1 + t.pad, y1: r.y1 + t.pad };
+    });
+    return uiClaims(
+      { gameOver: this.state.gameOver, draftOpen: !!this.state.perkDraft, paused: this.paused, shopOpen },
+      this.toBase(sx, sy),
+      { x: sx, y: sy },
+      this.shopPanelRect,
+      buttons,
+    );
+  }
+
   /** Screen point → base (960×540) coords of the centre-pinned overlays (shop/draft). */
   private toBase(sx: number, sy: number): { x: number; y: number } {
     const o = anchorOffset(this.lay, 'mc');
@@ -884,6 +918,12 @@ export class GameScene extends Phaser.Scene {
 
   /** Route a click to a shop row or a perk card (screen-space). */
   private handleUiClick(sx: number, sy: number): void {
+    for (const t of this.tapTargets) {
+      if (t.obj.visible && inRect(sx, sy, GameScene.boundsRect(t.obj), t.pad)) {
+        t.onTap();
+        return;
+      }
+    }
     if (this.state.gameOver) return;
     // shop/draft hit rects are authored in base 960×540 coords inside 'mc'-pinned containers
     const { x: px, y: py } = this.toBase(sx, sy);
@@ -944,6 +984,7 @@ export class GameScene extends Phaser.Scene {
     const panel = this.add.rectangle(480, y0 + (SHOP.length * rowH) / 2 + 6, w + 20, SHOP.length * rowH + 52, 0x06100b, 0.92).setStrokeStyle(1, 0x2b4a34);
     const title = this.add.text(480, y0 - 30, 'SHOP  ·  between waves', { fontFamily: 'monospace', fontSize: '14px', color: '#8fef9f' }).setOrigin(0.5);
     this.shopRoot.add([panel, title]);
+    this.shopPanelRect = { x0: 480 - (w + 20) / 2, y0: y0 - 40, x1: 480 + (w + 20) / 2, y1: y0 + SHOP.length * rowH + 32 };
     SHOP.forEach((item, i) => {
       const y = y0 + i * rowH;
       const bg = this.add.rectangle(480, y, w, rowH - 4, 0x101a12).setStrokeStyle(1, 0x233);
@@ -1324,9 +1365,7 @@ export class GameScene extends Phaser.Scene {
     const dt = deltaMs / 1000;
     // pointer-over-UI (screen space) — suppresses firing while shopping/drafting
     const ptr = this.input.activePointer;
-    const shopOpen = this.state.wave.phase === 'intermission' && !this.state.perkDraft && !this.state.gameOver;
-    this.pointerOverUI =
-      !!this.state.perkDraft || (shopOpen && ptr.x > 318 && ptr.x < 642 && ptr.y > 262 && ptr.y < 552);
+    this.pointerOverUI = this.uiClaimsAt(ptr.x, ptr.y);
     const input = this.inputCollector.sample();
     // A10: overlay virtual-stick + button state onto the sampled input (no-op on
     // desktop). Right stick is a direction → world point relative to the local player.

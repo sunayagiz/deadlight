@@ -87,6 +87,8 @@ export class TouchControls {
   constructor(
     private scene: Phaser.Scene,
     private input: InputCollector,
+    /** Returns true when a touch at (x,y) belongs to the HUD (shop, buttons, modals) — never start a stick there. */
+    private uiClaims: (x: number, y: number) => boolean = () => false,
   ) {
     // Enough simultaneous pointers for move + aim + a button tap at once.
     scene.input.addPointer(3);
@@ -152,6 +154,8 @@ export class TouchControls {
       if (!p.wasTouch) return; // desktop mouse: stay hidden, never intercept
       this.enable();
     }
+    // HUD/UI taps (shop rows, perk cards, pause, game-over buttons) are not stick input.
+    if (this.uiClaims(p.x, p.y)) return;
     // Buttons win over the sticks (any finger), so a tap in the aim zone still fires them.
     for (const b of this.buttonNodes) {
       const dx = p.x - b.circle.x;
