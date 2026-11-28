@@ -1,4 +1,4 @@
-import { BOOMER_BLAST_DMG, BOOMER_BLAST_RADIUS, BULLET_KNOCKBACK, CASH_BOSS, CASH_PER_HIT, CASH_PER_KILL, GENERATOR_RADIUS, PLAYER_RADIUS, POWERUP_DROP_CHANCE, ZED_CHARGE_PER_KILL } from '../config';
+import { BOOMER_BLAST_DMG, BOOMER_BLAST_RADIUS, BULLET_KNOCKBACK, CASH_BOSS, CASH_PER_HIT, CASH_PER_KILL, CRIT_CHANCE, CRIT_LOG, CRIT_MULT, GENERATOR_RADIUS, PLAYER_RADIUS, POWERUP_DROP_CHANCE, ZED_CHARGE_PER_KILL } from '../config';
 import { affixBulletResist, affixExplodesOnDeath } from './affix';
 import { cashMult, dropPowerUp, rollPowerUp } from './cod';
 import { directorDropMult } from './director';
@@ -78,6 +78,12 @@ function firstEnemyHit(state: GameState, b: BulletState) {
   return undefined;
 }
 
+/** Record a headshot for the render/audio layer (rolling log, newest last). */
+function logCrit(state: GameState, x: number, y: number, kill: boolean): void {
+  state.crits.push({ id: state.nextCritId++, x, y, kill });
+  if (state.crits.length > CRIT_LOG) state.crits.splice(0, state.crits.length - CRIT_LOG);
+}
+
 /** Area damage to every enemy in radius, plus the player if caught in the blast (RPG self-harm). */
 function explode(state: GameState, at: Vec2, radius: number, damage: number, owner: number): void {
   const r2 = radius * radius;
@@ -134,10 +140,13 @@ export function updateCombat(state: GameState, dt: number, rng: () => number = M
     } else {
       const hit = firstEnemyHit(state, b);
       if (hit) {
+        // headshot: a random share of hits are crits (deterministic — the sim's own rng)
+        const crit = rng() < CRIT_CHANCE;
         // armored bodies shrug off bullets — melee is the answer; shielded elites resist further
-        const dealt = b.damage * (1 - (ZOMBIES[hit.type].bulletResist ?? 0)) * (1 - affixBulletResist(hit));
+        const dealt = b.damage * (crit ? CRIT_MULT : 1) * (1 - (ZOMBIES[hit.type].bulletResist ?? 0)) * (1 - affixBulletResist(hit));
         if (state.instaKillT > 0 && !hit.boss) hit.hp = 0; // Insta-Kill power-up ignores armor
         else hit.hp -= dealt;
+        if (crit) logCrit(state, hit.pos.x, hit.pos.y, hit.hp <= 0);
         hit.hitFlash = HIT_FLASH;
         applyLifesteal(state, state.players[b.owner], dealt); // leech perk credit
         if (hit.hp > 0) state.cash += Math.round(CASH_PER_HIT * cashMult(state)); // COD points-per-hit

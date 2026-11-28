@@ -264,6 +264,7 @@ function useInteractable(state: GameState, p: PlayerState, it: Interactable, rng
         const base = WEAPONS[w].startAmmo!;
         p.ammo[w] = Math.max(p.ammo[w] ?? 0, base) + base * ((PAP_TIER_AMMO[next] ?? 1) - (PAP_TIER_AMMO[tier] ?? 1));
       }
+      delete p.mag[w]; // the machine hands it back with a fresh (now larger) magazine
       setNotice(state, `${WEAPONS[w].name.toUpperCase()} — PACK-A-PUNCH ${PAP_ROMAN[next]}`);
       break;
     }

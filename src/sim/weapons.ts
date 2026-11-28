@@ -1,4 +1,4 @@
-import { PAP_TIER_DMG } from '../config';
+import { AUTO_RELOAD_FRAC, AUTO_RELOAD_IDLE, PAP_MAG_PER_TIER, PAP_TIER_DMG } from '../config';
 import { bulletLagFor } from './lagcomp';
 import { damageMult, fireRateMult } from './perks';
 import type { GameState, PlayerInput, PlayerState, WeaponId, WeaponKind } from './types';
@@ -25,6 +25,9 @@ export interface WeaponDef {
   hold?: boolean; // chainsaw = continuous dps; others swing on cooldown
   // ammo
   startAmmo?: number; // undefined = infinite
+  mag?: number; // magazine size (undefined = no magazine: melee, or never reloads)
+  reloadTime?: number; // seconds for a full reload (or per round when reloadPerRound)
+  reloadPerRound?: boolean; // tube-fed: loads one shell per reloadTime; firing interrupts once one is in
 }
 
 /**
@@ -32,29 +35,29 @@ export interface WeaponDef {
  * other knob is data. New weapon = new row, not a new class.
  */
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
-  pistol: { id: 'pistol', name: 'Pistol', kind: 'gun', damage: 25, fireRate: 4, bulletSpeed: 900, bulletTtl: 0.8, pellets: 1, spread: 0, recoil: 1 },
-  smg: { id: 'smg', name: 'SMG', kind: 'gun', damage: 12, fireRate: 12, bulletSpeed: 950, bulletTtl: 0.7, spread: 0.05, recoil: 0.55 },
-  shotgun: { id: 'shotgun', name: 'Shotgun', kind: 'gun', damage: 14, fireRate: 1.3, bulletSpeed: 850, bulletTtl: 0.35, pellets: 8, spread: 0.35, recoil: 2.8 },
-  machinegun: { id: 'machinegun', name: 'Machine Gun', kind: 'gun', damage: 20, fireRate: 9, bulletSpeed: 1000, bulletTtl: 0.9, spread: 0.06, recoil: 1.2 },
-  minigun: { id: 'minigun', name: 'Minigun', kind: 'gun', damage: 18, fireRate: 20, bulletSpeed: 1050, bulletTtl: 0.9, spread: 0.1, spinUpTime: 1, startAmmo: 400, recoil: 1.7 },
-  rpg: { id: 'rpg', name: 'RPG', kind: 'rpg', damage: 80, fireRate: 0.7, bulletSpeed: 620, bulletTtl: 2.5, splashRadius: 110, splashDamage: 120, startAmmo: 8, recoil: 3.4 },
+  pistol: { id: 'pistol', name: 'Pistol', kind: 'gun', damage: 25, fireRate: 4, bulletSpeed: 900, bulletTtl: 0.8, pellets: 1, spread: 0, mag: 15, reloadTime: 1.0, recoil: 1 },
+  smg: { id: 'smg', name: 'SMG', kind: 'gun', damage: 12, fireRate: 12, bulletSpeed: 950, bulletTtl: 0.7, spread: 0.05, mag: 40, reloadTime: 1.5, recoil: 0.55 },
+  shotgun: { id: 'shotgun', name: 'Shotgun', kind: 'gun', damage: 14, fireRate: 1.3, bulletSpeed: 850, bulletTtl: 0.35, pellets: 8, spread: 0.35, mag: 6, reloadTime: 0.42, reloadPerRound: true, recoil: 2.8 },
+  machinegun: { id: 'machinegun', name: 'Machine Gun', kind: 'gun', damage: 20, fireRate: 9, bulletSpeed: 1000, bulletTtl: 0.9, spread: 0.06, mag: 120, reloadTime: 3.0, recoil: 1.2 },
+  minigun: { id: 'minigun', name: 'Minigun', kind: 'gun', damage: 18, fireRate: 20, bulletSpeed: 1050, bulletTtl: 0.9, spread: 0.1, spinUpTime: 1, startAmmo: 400, mag: 200, reloadTime: 3.5, recoil: 1.7 },
+  rpg: { id: 'rpg', name: 'RPG', kind: 'rpg', damage: 80, fireRate: 0.7, bulletSpeed: 620, bulletTtl: 2.5, splashRadius: 110, splashDamage: 120, startAmmo: 8, mag: 1, reloadTime: 1.5, recoil: 3.4 },
   katana: { id: 'katana', name: 'Katana', kind: 'melee', damage: 70, fireRate: 2.2, range: 64, arc: 0.9 },
   bat: { id: 'bat', name: 'Baseball Bat', kind: 'melee', damage: 50, fireRate: 2.6, range: 58, arc: 1.0 },
   chainsaw: { id: 'chainsaw', name: 'Chainsaw', kind: 'melee', damage: 60, fireRate: 1, range: 52, arc: 0.6, hold: true, startAmmo: 300 },
   // Wonder weapon — energy pistol with a nasty splash; Mystery Box only.
-  raygun: { id: 'raygun', name: 'Ray Gun', kind: 'gun', damage: 110, fireRate: 4, bulletSpeed: 820, bulletTtl: 1.2, pellets: 1, spread: 0.02, splashRadius: 55, splashDamage: 70, startAmmo: 160, recoil: 2 },
+  raygun: { id: 'raygun', name: 'Ray Gun', kind: 'gun', damage: 110, fireRate: 4, bulletSpeed: 820, bulletTtl: 1.2, pellets: 1, spread: 0.02, splashRadius: 55, splashDamage: 70, startAmmo: 160, mag: 20, reloadTime: 1.9, recoil: 2 },
   // ── Evolved super-weapons (A6) — reachable only via EVOLUTIONS at Pack-a-Punch.
   // Each is a qualitatively different super-version of its base, not just bigger
   // numbers, and stays gated by limited ammo so it never fully replaces the arsenal.
   // Wunderwaffe: the Ray Gun taken to its logical extreme — a huge energy blast that
   // detonates in a wide chain-splash, clearing whole packs, but on a scarcer reserve.
-  wunderwaffe: { id: 'wunderwaffe', name: 'Wunderwaffe', kind: 'gun', damage: 220, fireRate: 3, bulletSpeed: 900, bulletTtl: 1.3, pellets: 1, spread: 0.01, splashRadius: 150, splashDamage: 180, startAmmo: 120, recoil: 2.8 },
+  wunderwaffe: { id: 'wunderwaffe', name: 'Wunderwaffe', kind: 'gun', damage: 220, fireRate: 3, bulletSpeed: 900, bulletTtl: 1.3, pellets: 1, spread: 0.01, splashRadius: 150, splashDamage: 180, startAmmo: 120, mag: 3, reloadTime: 2.4, recoil: 2.8 },
   // Dragon's Breath: incendiary flak — twelve searing pellets that each leave a small
   // burning splash, so a single blast melts a crowd instead of a lone zombie.
-  dragonsbreath: { id: 'dragonsbreath', name: "Dragon's Breath", kind: 'gun', damage: 30, fireRate: 1.7, bulletSpeed: 880, bulletTtl: 0.45, pellets: 12, spread: 0.42, splashRadius: 45, splashDamage: 26, startAmmo: 96, recoil: 3.2 },
+  dragonsbreath: { id: 'dragonsbreath', name: "Dragon's Breath", kind: 'gun', damage: 30, fireRate: 1.7, bulletSpeed: 880, bulletTtl: 0.45, pellets: 12, spread: 0.42, splashRadius: 45, splashDamage: 26, startAmmo: 96, mag: 8, reloadTime: 0.4, reloadPerRound: true, recoil: 3.2 },
   // Death Machine: the Minigun with the brakes cut — near-instant spin-up, a firehose
   // rate, and a cavernous reserve. Pure suppression.
-  deathmachine: { id: 'deathmachine', name: 'Death Machine', kind: 'gun', damage: 30, fireRate: 28, bulletSpeed: 1150, bulletTtl: 0.95, spread: 0.09, spinUpTime: 0.35, startAmmo: 900, recoil: 2.1 },
+  deathmachine: { id: 'deathmachine', name: 'Death Machine', kind: 'gun', damage: 30, fireRate: 28, bulletSpeed: 1150, bulletTtl: 0.95, spread: 0.09, spinUpTime: 0.35, startAmmo: 900, mag: 300, reloadTime: 3.0, recoil: 2.1 },
 };
 
 /**
@@ -101,6 +104,81 @@ export function hasAmmo(p: PlayerState, def: WeaponDef): boolean {
   return (p.ammo[def.id] ?? 0) > 0;
 }
 
+/** Magazine size for a weapon right now (Pack-a-Punch tiers enlarge it); 0 = no magazine. */
+export function magSize(state: GameState, def: WeaponDef): number {
+  if (!def.mag) return 0;
+  const tier = state.papTier[def.id] ?? 0;
+  return Math.max(1, Math.round(def.mag * (1 + PAP_MAG_PER_TIER * tier)));
+}
+
+/** Rounds that can go into the mag: the total left for limited weapons, unlimited otherwise. */
+function available(p: PlayerState, def: WeaponDef): number {
+  return def.startAmmo === undefined ? Infinity : Math.max(0, Math.floor(p.ammo[def.id] ?? 0));
+}
+
+/** Rounds loaded right now (absent = a full mag, capped by what is left). */
+export function loadedRounds(state: GameState, p: PlayerState, def: WeaponDef): number {
+  const size = magSize(state, def);
+  if (!size) return Infinity;
+  return Math.min(p.mag[def.id] ?? size, size, available(p, def));
+}
+
+/** Seconds a full reload of this weapon takes right now (for the HUD ring). */
+export function reloadDuration(def: WeaponDef, size: number): number {
+  const t = def.reloadTime ?? 1;
+  return def.reloadPerRound ? t * Math.max(1, size) : t;
+}
+
+/**
+ * Magazine + reload step for the equipped weapon. Returns true when the weapon can
+ * fire this tick. Auto-reloads when empty, when asked (input.reload), and when a
+ * partly-spent mag has been idle a moment. Tube-fed guns load shell by shell and a
+ * trigger pull interrupts once at least one shell is in.
+ */
+function stepMagazine(state: GameState, p: PlayerState, input: PlayerInput, def: WeaponDef, dt: number): boolean {
+  const size = magSize(state, def);
+  if (!size) {
+    p.reload = 0;
+    p.reloadW = '';
+    return true;
+  }
+  if (p.reloadW && p.reloadW !== def.id) {
+    p.reload = 0; // switched weapons mid-reload: the old one stays as it was
+    p.reloadW = '';
+  }
+  let loaded = loadedRounds(state, p, def);
+  const canLoad = Math.min(size, available(p, def));
+  if (p.reloadW === def.id) {
+    if (def.reloadPerRound && input.fire && loaded > 0) {
+      p.reload = 0; // pump it now — the shells already in will do
+      p.reloadW = '';
+    } else {
+      p.reload -= dt;
+      if (p.reload <= 0) {
+        if (def.reloadPerRound) {
+          loaded = Math.min(canLoad, loaded + 1);
+          p.mag[def.id] = loaded;
+          if (loaded < canLoad) p.reload += def.reloadTime ?? 0.4;
+          else (p.reload = 0), (p.reloadW = '');
+        } else {
+          p.mag[def.id] = canLoad;
+          p.reload = 0;
+          p.reloadW = '';
+        }
+      }
+      return false; // can't fire mid-reload
+    }
+  }
+  const wantsTopUp = input.reload || (loaded <= size * AUTO_RELOAD_FRAC && p.sinceFire >= AUTO_RELOAD_IDLE && !input.fire);
+  if (loaded < canLoad && (loaded === 0 || wantsTopUp)) {
+    p.reloadW = def.id;
+    p.reload = def.reloadTime ?? 1;
+    p.mag[def.id] = loaded;
+    return false;
+  }
+  return loaded > 0;
+}
+
 /** Guns and the RPG spawn bullets here. Melee is resolved separately in melee.ts. */
 export function updateFiring(
   state: GameState,
@@ -119,8 +197,10 @@ export function updateFiring(
     ? Math.min(1, p.spin + dt / spinUp)
     : Math.max(0, p.spin - dt / (spinUp * 0.5));
 
+  p.sinceFire += dt;
   if (def.kind === 'melee') return; // handled by updateMelee
-  if (!input.fire || p.fireCooldown > 0 || !hasAmmo(p, def)) return;
+  const ready = stepMagazine(state, p, input, def, dt);
+  if (!input.fire || !ready || p.fireCooldown > 0 || !hasAmmo(p, def)) return;
 
   const rateScale = def.id === 'minigun' ? 0.2 + 0.8 * p.spin : 1;
   const pap = PAP_TIER_DMG[state.papTier[p.weapon] ?? 0] ?? 1; // Pack-a-Punch tier multiplier
@@ -145,10 +225,14 @@ export function updateFiring(
       splashDamage: (def.splashDamage ?? 0) * damageMult(state) * pap,
       hostile: false,
       owner,
+      wpn: def.id,
       lag,
     });
   }
+  const loadedBefore = def.mag ? loadedRounds(state, p, def) : 0;
   if (def.startAmmo !== undefined) p.ammo[def.id] = (p.ammo[def.id] ?? 0) - 1;
+  if (def.mag) p.mag[def.id] = loadedBefore - 1;
+  p.sinceFire = 0;
   p.fireCooldown = 1 / (def.fireRate * rateScale * fireRateMult(state));
 }
 

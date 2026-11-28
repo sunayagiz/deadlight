@@ -152,6 +152,14 @@ export const COST_PACK_A_PUNCH = 5000; // COD Pack-a-Punch
 export const COST_POWER = 0; // power switch is free to flip (a lever, not a purchase)
 export const BOX_TEDDY_MIN_USES = 3; // earliest spin the teddy can relocate the box
 export const BOX_TEDDY_CHANCE = 0.28; // per-spin chance (after the minimum) the box moves
+// --- Magazines / reload / headshots ---
+export const PAP_MAG_PER_TIER = 0.5; // each Pack-a-Punch tier adds +50% magazine size
+export const AUTO_RELOAD_IDLE = 1.1; // s without firing before a partly-empty mag tops itself up
+export const AUTO_RELOAD_FRAC = 0.4; // ... but only when the mag is at or below this fraction
+export const CRIT_CHANCE = 0.12; // chance a bullet that hits is a headshot
+export const CRIT_MULT = 2; // headshot damage multiplier
+export const CRIT_LOG = 12; // rolling headshot events kept in state (render/audio cues)
+
 export const PAP_DMG_MULT = 2.0; // Pack-a-Punch damage multiplier (tier I — kept for A6 comparisons)
 export const PAP_AMMO_MULT = 2.0; // Pack-a-Punch reserve-ammo multiplier (tier I)
 // B7 — Pack-a-Punch TIERS. Index by tier (0 = un-packed, 1..3 = I/II/III). The

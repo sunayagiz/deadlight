@@ -10,6 +10,7 @@ interface Keys {
   SHIFT: Phaser.Input.Keyboard.Key;
   F: Phaser.Input.Keyboard.Key; // interact / buy
   X: Phaser.Input.Keyboard.Key; // A9: trigger Zed-Time (when the meter is full)
+  R: Phaser.Input.Keyboard.Key;
 }
 
 // A7 build-bar cycle: B steps barricade → trap → off.
@@ -25,11 +26,12 @@ export class InputCollector {
   private pendingReroll = false; // draft reroll requested by the HUD since the last sample
   private pendingBanish = -1; // draft option to banish requested by the HUD since the last sample
   private pendingPing = false; // co-op ping requested (Z / middle-mouse) since the last sample
+  private pendingReload = false; // touch: weapon panel tapped → reload
   private buildIndex = -1; // A7 build mode: -1 = off, else index into BUILD_KINDS
   private pendingPlace: { x: number; y: number; kind: DeployableKind } | null = null; // build click since the last sample
 
   constructor(private scene: Phaser.Scene) {
-    this.keys = scene.input.keyboard!.addKeys('W,A,S,D,SPACE,SHIFT,F,X') as Keys;
+    this.keys = scene.input.keyboard!.addKeys('W,A,S,D,SPACE,SHIFT,F,X,R') as Keys;
     // Weapon switching is captured here as edge events, then folded into the
     // per-tick PlayerInput so it travels over the network like everything else.
     scene.input.keyboard!.on('keydown', (ev: KeyboardEvent) => {
@@ -75,6 +77,10 @@ export class InputCollector {
   requestBuildCycle(): void {
     this.buildIndex = this.buildIndex >= BUILD_KINDS.length - 1 ? -1 : this.buildIndex + 1;
   }
+  /** Touch: reload the equipped weapon (tap the weapon panel) — same path as [R]. */
+  requestReload(): void {
+    this.pendingReload = true;
+  }
   /** Touch: jump straight to an owned weapon slot (tapped weapon chip) — same path as [1-9]. */
   requestWeaponSlot(slot: number): void {
     this.pendingSlot = slot;
@@ -112,6 +118,8 @@ export class InputCollector {
     this.pendingBanish = -1;
     this.pendingPing = false;
     this.pendingPlace = null;
+    const reload = this.pendingReload || Phaser.Input.Keyboard.JustDown(this.keys.R);
+    this.pendingReload = false;
     return {
       moveX: (this.keys.D.isDown ? 1 : 0) - (this.keys.A.isDown ? 1 : 0),
       moveY: (this.keys.S.isDown ? 1 : 0) - (this.keys.W.isDown ? 1 : 0),
@@ -130,6 +138,7 @@ export class InputCollector {
       ability: Phaser.Input.Keyboard.JustDown(this.keys.X), // A9: pop Zed-Time (edge-triggered)
       ping,
       place,
+      reload,
       viewTick: 0, // B10: GameScene stamps this on the guest before sendInput; 0 = live/host/solo (no lag comp)
     };
   }

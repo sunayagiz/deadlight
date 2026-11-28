@@ -20,6 +20,10 @@ export function createPlayer(x: number, y: number): PlayerState {
     reviveProgress: 0,
     selfReviveCharges: SELF_REVIVE_CHARGES,
     catalysts: 0,
+    mag: {},
+    reload: 0,
+    reloadW: '',
+    sinceFire: 99,
   };
 }
 
@@ -54,6 +58,8 @@ export function createGameState(
     player: players[0],
     bullets: [],
     nextBulletId: 1,
+    crits: [],
+    nextCritId: 1,
     enemies: [],
     nextEnemyId: 1,
     loot: [],
@@ -123,6 +129,7 @@ export function emptyInput(): PlayerInput {
     ability: false,
     ping: null,
     place: null,
+    reload: false,
     viewTick: 0, // B10: no view stamp → host/solo/live → no lag compensation
   };
 }
