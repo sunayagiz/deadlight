@@ -1,5 +1,6 @@
 import type {
   BulletState,
+  CritEvent,
   Deployable,
   DraftOption,
   EnemyState,
@@ -61,6 +62,8 @@ export interface Snapshot {
   zc: number; // A9: zedCharge — 0..1 meter (all clients render the same HUD gauge)
   dep: Deployable[]; // A7: placed barricades + traps (all clients render them)
   ndep: number; // nextDeployableId
+  crits: CritEvent[]; // rolling headshot log (guests pop HEADSHOT cues off new ids)
+  nci: number; // nextCritId
 }
 
 export function snapshot(s: GameState): Snapshot {
@@ -104,6 +107,8 @@ export function snapshot(s: GameState): Snapshot {
     zc: s.zedCharge,
     dep: s.deployables,
     ndep: s.nextDeployableId,
+    crits: s.crits,
+    nci: s.nextCritId,
   };
 }
 
@@ -148,6 +153,8 @@ export function applySnapshot(s: GameState, snap: Snapshot): void {
   s.boxReveal = snap.boxR;
   s.intensity = snap.int;
   s.zedTime = snap.zt;
+  s.crits = snap.crits ?? [];
+  s.nextCritId = snap.nci ?? s.nextCritId;
   s.zedCharge = snap.zc;
   s.deployables = snap.dep;
   s.nextDeployableId = snap.ndep;

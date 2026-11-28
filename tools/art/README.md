@@ -69,3 +69,33 @@ those few with `meshy_image.py` instead.
 - **Meshy:** read from `~/.config/ogtd/meshy.key`.
 
 Neither key is ever committed.
+
+## Weapon sounds
+
+```bash
+python3 tools/art/pack_sfx.py                                   # → public/assets/audio/*.wav (mono 44.1 kHz)
+```
+
+All sources are CC0, so no credit is required. They are listed here anyway, for provenance:
+- **Gunshots:** [The Free Firearm Sound Library](https://opengameart.org/content/the-free-firearm-sound-library).
+  - Pistol: Walther PPQ, Bersa.
+  - SMG: Carl Gustav M45.
+  - Shotgun: Benelli Nova, Winchester Model 12.
+  - LMG: AK-47, AR-15.
+  - Minigun: PPSh.
+  - RPG blast: Springfield 1917, pitched down.
+- **Reloads:** these OpenGameArt CC0 packs:
+  - [gun-reload-sound-effects](https://opengameart.org/content/gun-reload-sound-effects)
+  - [gun-reload-sounds](https://opengameart.org/content/gun-reload-sounds)
+  - [shotgun-reload-sound-effects](https://opengameart.org/content/shotgun-reload-sound-effects)
+  - [handgun-reload-sound-effect](https://opengameart.org/content/handgun-reload-sound-effect)
+- **Synthesised in `pack_sfx.py`:** the Ray Gun zap, the Wunderwaffe crackle and the headshot crack.
+
+How each clip is prepared:
+- Every gunshot is cut at its first transient (peak-based onset).
+- It is trimmed to a length that suits the weapon, with an exponential tail fade, so full-auto fire doesn't smear.
+- It is then lightly compressed and peak-normalised.
+
+In the game, `GUN_VOICE` in `GameScene.ts` rotates two or three recordings per weapon. Each shot also gets a little pitch and level jitter, so sustained fire never sounds like a loop.
+
+Put the source packs (about 330 MB) in `art-src/sfx/firearms` and `art-src/sfx/reload`.

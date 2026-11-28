@@ -22,6 +22,7 @@ export interface PlayerInput {
   ability: boolean; // A9: trigger Zed-Time this tick (fires only when the shared meter is full)
   ping: { x: number; y: number } | null; // world point the player pinged this tick; null = no ping
   place: { x: number; y: number; kind: DeployableKind } | null; // A7: request to build a deployable at a world point; null = none
+  reload: boolean; // start a reload of the equipped weapon this tick (R / tap the weapon panel); auto-reload also kicks in when empty or idle
   viewTick: number; // B10: sim tick of the snapshot the sender was viewing when it built this input. A guest stamps its last-applied snapshot tick; the host derives per-bullet rewind (lag) from currentTick - viewTick. 0 = live/host/solo view → no rewind. Off-wire host-internal derivation; carried on the input only.
 }
 
@@ -113,6 +114,13 @@ export interface PlayerState {
   reviveProgress: number; // 0..1 while a teammate (or a solo self-revive) is reviving this one
   selfReviveCharges: number; // solo "Quick Revive" charges left; a downed solo player self-revives while >0
   catalysts: number; // A6: unspent Weapon Catalyst tokens — each fuels one weapon evolution at Pack-a-Punch (serialized wholesale with the player)
+  // magazines (weapons with a `mag` in their def): rounds loaded per weapon id; absent = full.
+  // For limited weapons `ammo[id]` stays the TOTAL left (loaded included), so every refill
+  // path (shop / Max Ammo / loot / PaP) keeps working unchanged.
+  mag: Record<string, number>;
+  reload: number; // seconds left in the current reload step (0 = not reloading)
+  reloadW: string; // weapon id being reloaded ('' = none); a switch cancels it
+  sinceFire: number; // seconds since this player last fired (drives the idle auto-reload)
 }
 
 /** A player is a live combat threat only while up. */
@@ -130,6 +138,7 @@ export interface BulletState {
   splashDamage: number;
   hostile: boolean; // true = enemy projectile that damages the player
   owner: number; // firing player's slot (-1 = enemy/hostile); used for life-steal credit
+  wpn?: WeaponId; // render-only: which weapon fired it (energy bolts vs rockets vs incendiary pellets)
   lag: number; // B10: ticks to rewind the enemy overlap test for this bullet (favor-the-shooter). 0 = host/solo/live-view — the unchanged current-position path. Only guest shots with a stale view get lag > 0 (clamped to LAGCOMP_HISTORY).
 }
 
@@ -303,6 +312,14 @@ export interface LagHistory {
 }
 
 /** Serializable plain data — this is what will go over the wire in the netcode slice. */
+/** A critical (head) shot landed this tick — a render/audio cue, kept as a short rolling log so 30 Hz snapshots never drop one. */
+export interface CritEvent {
+  id: number;
+  x: number;
+  y: number;
+  kill: boolean; // the headshot finished the enemy
+}
+
 export interface GameState {
   time: number; // seconds
   mode: GameMode; // A8: run objective (set at run start; part of the initial serialized state)
@@ -312,6 +329,8 @@ export interface GameState {
   players: PlayerState[]; // 1..4; host-authoritative
   player: PlayerState; // alias to players[0], kept live by the sim (host/solo convenience)
   bullets: BulletState[];
+  crits: CritEvent[]; // last few headshots (rolling, newest last)
+  nextCritId: number;
   nextBulletId: number;
   enemies: EnemyState[];
   nextEnemyId: number;

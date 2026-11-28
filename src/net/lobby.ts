@@ -151,6 +151,7 @@ export function showLobby(): Promise<GameConfig> {
         ['Pop-up button', 'appears next to doors / box / walls / Pack-a-Punch / power — tap it'],
         ['ZED', 'appears when the Zed-Time meter is full'],
         ['Weapon chips', 'tap to switch guns'],
+        ['Reload', 'automatic — when the mag runs dry, or as soon as you stop firing on a low mag'],
         ['Shop', 'between waves: guns, ammo, barricades & traps'],
         ['PING', 'co-op only: mark where you aim'],
         ['II', 'pause'],
@@ -165,7 +166,7 @@ export function showLobby(): Promise<GameConfig> {
         ['B', 'build (barricade / trap)'],
         ['Z', 'ping (mark enemy / loot / go)'],
         ['X', 'Zed-Time (slow enemies when the meter is full)'],
-        ['R', 'restart after death'],
+        ['R', 'reload · restart after death'],
         ['Esc / P', 'pause'],
       ];
       const controls = touch ? touchControls : keyControls;
@@ -178,7 +179,8 @@ export function showLobby(): Promise<GameConfig> {
         <div class="howtxt">Survive endless waves of the dead. Every hit and kill earns
         shared <b>cash</b> — spend it to open <b>doors</b>, buy guns off the <b>wall</b>
         or the <b>Mystery Box</b>, flip the <b>power</b>, and <b>Pack-a-Punch</b> your
-        weapon. Between waves, <b>draft a perk</b> (rarer = more levels). Stay together:
+        weapon. Every gun has a <b>magazine</b> — watch the count and reload in cover; a lucky
+        hit is a <b>headshot</b> for double damage. Between waves, <b>draft a perk</b> (rarer = more levels). Stay together:
         reviving a downed teammate beats going down alone.</div>
         <div class="msg" id="msg" style="min-height:0"></div>
         <button class="ghost" id="rt">↺ RESET TIPS</button>

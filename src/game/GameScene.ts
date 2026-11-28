@@ -48,7 +48,7 @@ import { applyLoadout } from './loadouts';
 import { addCurrency, runReward } from './profile';
 import { lerp } from '../sim/vec';
 import { segmentClear } from '../sim/vision';
-import { updateAim } from '../sim/weapons';
+import { loadedRounds, magSize, updateAim } from '../sim/weapons';
 import { updateDash, updateMovement } from '../sim/movement';
 import { WEAPONS } from '../sim/weapons';
 import { isUp, type AffixId, type Door, type EnemyType, type GameState, type PlayerInput, type PlayerState, type WeaponId } from '../sim/types';
@@ -74,6 +74,7 @@ import { FixedLoop } from './loop';
 import { onAppHidden } from '../platform/lifecycle';
 import { haptic, setHapticsEnabled } from '../platform/haptics';
 import { emptyInput } from '../sim/state';
+import { clearEdges, mergeEdges } from '../sim/inputEdges';
 
 /** Per-slot accent so teammates are distinguishable. */
 const TEAM_TINT = [0xffffff, 0x6fb8ff, 0xffd45e, 0x8affa0];
@@ -178,7 +179,12 @@ const ASSETS = [
 ] as const;
 
 const SOUNDS = [
-  'shot', 'smg', 'shotgun', 'mg', 'minigun', 'rpglaunch',
+  'shot', 'rpglaunch',
+  // real CC0 gunshot recordings, 2-3 variants per gun (tools/art/pack_sfx.py)
+  'pistol_a', 'pistol_b', 'pistol_c', 'smg_a', 'smg_b', 'shotgun_a', 'shotgun_b', 'shotgun_c',
+  'mg_a', 'mg_b', 'mini_a', 'mini_b', 'rpg_boom', 'ray', 'wunder',
+  // reloads + headshot
+  'reload_out', 'reload_in', 'rifle_out', 'rifle_in', 'shell', 'pump', 'rpg_load', 'dryfire', 'headshot',
   'explosion', 'squelch', 'whoosh', 'hurt', 'door', 'heartbeat',
   'growl', 'snarl', 'baby', 'knock', 'creak',
   // B5 — dynamic music: a boss/dog-round stinger (one-shot) + the tension stem.
@@ -187,15 +193,41 @@ const SOUNDS = [
   'sting_boss', 'music_tension',
 ] as const;
 
-/** Per-weapon fire sound. */
-const GUN_SOUND: Record<string, (typeof SOUNDS)[number]> = {
-  pistol: 'shot',
-  smg: 'smg',
-  shotgun: 'shotgun',
-  machinegun: 'mg',
-  minigun: 'minigun',
-  rpg: 'rpglaunch',
+type SoundKey = (typeof SOUNDS)[number];
+
+/**
+ * Per-weapon fire voice: several real recordings rotated (never the same one twice in
+ * a row) with a little pitch/volume jitter, so sustained fire never sounds looped.
+ */
+const GUN_VOICE: Record<string, { keys: SoundKey[]; vol: number; rate?: number }> = {
+  pistol: { keys: ['pistol_a', 'pistol_b', 'pistol_c'], vol: 0.5 },
+  smg: { keys: ['smg_a', 'smg_b'], vol: 0.36 },
+  shotgun: { keys: ['shotgun_a', 'shotgun_b', 'shotgun_c'], vol: 0.6 },
+  dragonsbreath: { keys: ['shotgun_a', 'shotgun_b', 'shotgun_c'], vol: 0.62, rate: 0.9 },
+  machinegun: { keys: ['mg_a', 'mg_b'], vol: 0.42 },
+  minigun: { keys: ['mini_a', 'mini_b'], vol: 0.3, rate: 1.06 },
+  deathmachine: { keys: ['mini_a', 'mini_b'], vol: 0.32, rate: 0.94 },
+  rpg: { keys: ['rpg_boom'], vol: 0.55 },
+  raygun: { keys: ['ray'], vol: 0.42 },
+  wunderwaffe: { keys: ['wunder'], vol: 0.55 },
 };
+
+/** Reload voice per weapon: [start, finish]; tube-fed guns add a shell per round + a pump. */
+const RELOAD_VOICE: Record<string, [SoundKey | null, SoundKey]> = {
+  pistol: ['reload_out', 'reload_in'],
+  raygun: ['reload_out', 'reload_in'],
+  wunderwaffe: ['rifle_out', 'rifle_in'],
+  smg: ['rifle_out', 'rifle_in'],
+  machinegun: ['rifle_out', 'rifle_in'],
+  minigun: ['rifle_out', 'rifle_in'],
+  deathmachine: ['rifle_out', 'rifle_in'],
+  rpg: [null, 'rpg_load'],
+  shotgun: [null, 'pump'],
+  dragonsbreath: [null, 'pump'],
+};
+
+/** Muzzle flash / light tint for the energy and incendiary weapons (others burn warm). */
+const MUZZLE_TINT: Record<string, number> = { raygun: 0x6dff7a, wunderwaffe: 0x6ac8ff, dragonsbreath: 0xff8a3a };
 
 /** View-only room decor: subtle floor tint per area so rooms feel distinct. */
 const ROOM_TINTS: { x: number; y: number; w: number; h: number; color: number; alpha: number }[] = [
@@ -248,7 +280,16 @@ export class GameScene extends Phaser.Scene {
   private prevLocalFireCd = 0;
   private meleeArc!: Phaser.GameObjects.Arc;
   private doorSprites: Phaser.GameObjects.Image[] = [];
-  private bulletShapes = new Map<number, Phaser.GameObjects.Arc>();
+  /** Tracers / energy bolts / acid globs, redrawn each frame ABOVE the dark (they glow). */
+  private tracerG!: Phaser.GameObjects.Graphics;
+  /** Reload progress ring around the local player. */
+  private reloadG!: Phaser.GameObjects.Graphics;
+  private reloadBarG!: Phaser.GameObjects.Graphics;
+  private reserveText!: Phaser.GameObjects.Text;
+  private lastCritId = 0;
+  private critPopT = 0; // throttle HEADSHOT popups (a shotgun can crit several pellets at once)
+  private prevReload = { w: '', mag: -1, weapon: '' }; // local reload state last frame (drives reload sounds)
+  private dryFireT = 0;
   private rocketSprites = new Map<number, Phaser.GameObjects.Image>();
   private enemySprites = new Map<number, Phaser.GameObjects.Image>();
   /** Walk-cycle phase per enemy id / player slot (render-only). */
@@ -263,12 +304,12 @@ export class GameScene extends Phaser.Scene {
   private volatileIds = new Set<number>(); // volatile elites, so their death fires the boomer blast fx
   private lootSprites = new Map<number, Phaser.GameObjects.Image>();
   private bloodDecals: Phaser.GameObjects.Image[] = [];
-  private explosiveBullets = new Map<number, { x: number; y: number }>();
+  private explosiveBullets = new Map<number, { x: number; y: number; wpn?: string }>();
   private prevPlayerPos = { x: 0, y: 0 };
   private darkRT!: Phaser.GameObjects.RenderTexture;
   private coneImg!: Phaser.GameObjects.Image; // erase sources, never displayed
   private glowImg!: Phaser.GameObjects.Image;
-  private lightPulses: { x: number; y: number; life: number; max: number; size: number }[] = [];
+  private lightPulses: { x: number; y: number; life: number; max: number; size: number; tint?: number }[] = [];
   private recoil = 0;
   private dashGhostCd = 0;
   private hurtFx = 0;
@@ -288,7 +329,11 @@ export class GameScene extends Phaser.Scene {
   private zedMeterFill!: Phaser.GameObjects.Rectangle; // A9: charge-meter fill
   private zedMeterLabel!: Phaser.GameObjects.Text; // A9: "ZED n%" / "[X] READY" / countdown
   private prevZedActive = false; // A9: rising-edge detect to pop the activation flash
+  private edgeCarry: PlayerInput | null = null; // local one-shots a zero-step frame didn't consume yet
   private prevNotice = ''; // rising-edge detect for announcer callouts → captions
+  /** Announcer line timeline (render-only): queued behind a wave banner so the two never print on top of each other. */
+  private noticeShow = { text: '', from: 0, until: 0 };
+  private bannerUntil = 0; // time.now when the current big banner has faded
   private prevBossCount = 0; // rising-edge detect for boss spawns → caption
   private prevHp = 0;
   private prevWavePhase = '';
@@ -473,8 +518,22 @@ export class GameScene extends Phaser.Scene {
     this.load.start();
   }
 
-  private sfx(key: (typeof SOUNDS)[number], volume = 0.5, rate = 1): void {
-    if (this.cache.audio.exists(key)) this.sound.play(key, { volume, rate }); // skip until loaded
+  /** One-shot sound. `jitter` (± fraction) varies the pitch every play so repeats never sound looped. */
+  private sfx(key: SoundKey, volume = 0.5, rate = 1, jitter = 0.04): void {
+    if (!this.cache.audio.exists(key)) return; // skip until loaded
+    this.sound.play(key, { volume, rate: rate * (1 - jitter + Math.random() * 2 * jitter) });
+  }
+
+  private lastGunKey = '';
+  /** One shot of a weapon's voice: a random recording (not the last one) with pitch/level jitter. */
+  private playGun(weapon: string): void {
+    const v = GUN_VOICE[weapon];
+    if (!v) return this.sfx('shot', 0.42);
+    let k = v.keys[Math.floor(Math.random() * v.keys.length)];
+    if (k === this.lastGunKey && v.keys.length > 1) k = v.keys[(v.keys.indexOf(k) + 1) % v.keys.length];
+    this.lastGunKey = k;
+    this.sfx(k, v.vol * (0.9 + Math.random() * 0.15), v.rate ?? 1, 0.05);
+    if (weapon === 'rpg') this.sfx('rpglaunch', 0.3); // the rocket motor whoosh on top of the blast
   }
 
   create(): void {
@@ -651,6 +710,8 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0, 0)
       .setScrollFactor(0)
       .setDepth(DEPTH_DARK);
+    this.tracerG = this.add.graphics().setDepth(DEPTH_DARK + 0.3).setBlendMode(Phaser.BlendModes.ADD);
+    this.reloadG = this.add.graphics().setDepth(DEPTH_DARK + 0.4);
     this.coneImg = this.make.image({ key: 'light_cone', add: false }).setOrigin(0.028, 0.5);
     this.glowImg = this.make.image({ key: 'light_glow', add: false });
 
@@ -719,9 +780,17 @@ export class GameScene extends Phaser.Scene {
       'bl',
     );
     this.ammoText = this.pin(
-      this.add.text(268, 490, '', { fontFamily: DISPLAY, fontSize: '28px', color: '#ffffff', fontStyle: 'bold' }).setOrigin(1, 0.5).setScrollFactor(0).setDepth(DEPTH_HUD),
+      this.add.text(268, 496, '', { fontFamily: DISPLAY, fontSize: '28px', color: '#ffffff', fontStyle: 'bold' }).setOrigin(1, 0.5).setScrollFactor(0).setDepth(DEPTH_HUD),
       'bl',
     );
+    // reserve ("/ 120", "/ ∞") sits small above the loaded count, FPS-HUD style
+    this.reserveText = this.pin(
+      this.add.text(268, 471, '', { fontFamily: DISPLAY, fontSize: '12px', color: '#9aa6b5', fontStyle: 'bold' }).setOrigin(1, 0.5).setScrollFactor(0).setDepth(DEPTH_HUD),
+      'bl',
+    );
+    // reload progress bar along the panel's bottom edge. Touch reloads are automatic (empty
+    // mag, or a low mag once you stop firing) — no extra button under the move thumb; [R] on keys.
+    this.reloadBarG = this.pin(this.add.graphics({ x: 16, y: 462 }).setScrollFactor(0).setDepth(DEPTH_HUD + 0.5), 'bl');
     this.cashHud = this.add
       .text(18, 426, '', { fontFamily: DISPLAY, fontSize: '25px', color: '#7dffa0', fontStyle: 'bold' })
       .setScrollFactor(0)
@@ -1746,9 +1815,15 @@ export class GameScene extends Phaser.Scene {
     this.touchUse = this.touch.active && actionable ? prompt.slice(4).toUpperCase() : null;
     this.codPrompt.setText(prompt).setVisible(prompt !== '' && !this.touchUse);
     // announcer banner (+ caption its callouts on the rising edge, e.g. "[MAX AMMO]")
-    if (s.noticeT > 0 && s.notice) {
-      this.codNotice.setText(s.notice).setVisible(true).setAlpha(Math.min(1, s.noticeT));
-      if (s.notice !== this.prevNotice) this.caption(`[${s.notice}]`);
+    const now = this.time.now;
+    if (s.noticeT > 0 && s.notice && s.notice !== this.prevNotice) {
+      const from = Math.max(now, this.bannerUntil);
+      this.noticeShow = { text: s.notice, from, until: from + Math.max(1800, s.noticeT * 1000) };
+      this.caption(`[${s.notice}]`);
+    }
+    const ns = this.noticeShow;
+    if (ns.text && now >= ns.from && now < ns.until) {
+      this.codNotice.setText(ns.text).setVisible(true).setAlpha(Math.min(1, (ns.until - now) / 450, (now - ns.from) / 150));
     } else this.codNotice.setVisible(false);
     this.prevNotice = s.noticeT > 0 ? s.notice : '';
     // active power-up timers + power state
@@ -1856,6 +1931,10 @@ export class GameScene extends Phaser.Scene {
     p.spin = auth.spin;
     p.meleeSwing = auth.meleeSwing;
     p.fireCooldown = auth.fireCooldown;
+    p.mag = auth.mag;
+    p.reload = auth.reload;
+    p.reloadW = auth.reloadW;
+    p.sinceFire = auth.sinceFire;
     p.downed = auth.downed;
     p.alive = auth.alive;
   }
@@ -1926,7 +2005,16 @@ export class GameScene extends Phaser.Scene {
       const inputs = this.role === 'host' ? this.hostNet!.inputs : [input];
       // Seeded run threads this.simRng; a normal run passes undefined so stepSim's
       // default (Math.random) kicks in — normal play is unchanged.
-      alpha = this.loop.tick(dt * GAME_SPEED, () => stepSim(this.state, inputs, SIM_DT, this.simRng));
+      // one-shots (buy / dash / switch / reload…) reach the sim exactly once: carried over a
+      // frame that runs no step, cleared after the first step that consumes them
+      mergeEdges(input, this.edgeCarry);
+      let steps = 0;
+      alpha = this.loop.tick(dt * GAME_SPEED, () => {
+        stepSim(this.state, inputs, SIM_DT, this.simRng);
+        steps++;
+        for (const inp of inputs) if (inp) clearEdges(inp);
+      });
+      this.edgeCarry = steps === 0 ? input : null;
       if (this.role === 'host') {
         this.bcastAccum += dt;
         if (this.bcastAccum >= 1 / 30) {
@@ -1947,14 +2035,25 @@ export class GameScene extends Phaser.Scene {
       this.kickCamera(38 + kick * 14, Math.min(0.004, 0.0007 * kick * dmgFeel));
       const fx = now.pos.x + Math.cos(now.aimAngle) * 30;
       const fy = now.pos.y + Math.sin(now.aimAngle) * 30;
-      if (wdef.kind !== 'melee' && now.weapon !== 'raygun' && now.weapon !== 'rpg') this.ejectCasing(now.pos.x, now.pos.y, now.aimAngle);
+      if (wdef.kind !== 'melee' && now.weapon !== 'raygun' && now.weapon !== 'wunderwaffe' && now.weapon !== 'rpg') this.ejectCasing(now.pos.x, now.pos.y, now.aimAngle);
       const flash = this.add.image(fx, fy, 'muzzle').setRotation(now.aimAngle).setAlpha(0.95);
+      const mtint = MUZZLE_TINT[now.weapon];
+      if (mtint !== undefined) flash.setTint(mtint);
       this.setSpriteHeight(flash, 16 + 11 * dmgFeel); // bigger guns flash bigger
       this.time.delayedCall(45, () => flash.destroy());
       this.recoil = 5 * kick; // sprite shoved back along aim, decays fast in renderState
-      this.lightPulses.push({ x: fx, y: fy, life: 0.09, max: 0.09, size: 110 + 60 * dmgFeel });
-      this.sfx(GUN_SOUND[now.weapon] ?? 'shot', now.weapon === 'shotgun' || now.weapon === 'rpg' ? 0.55 : 0.42);
+      this.lightPulses.push({ x: fx, y: fy, life: 0.09, max: 0.09, size: 110 + 60 * dmgFeel, tint: mtint });
+      this.playGun(now.weapon);
       haptic(kick >= 2 ? 'medium' : 'tick'); // heavy guns thump, the rest tick (rate-limited)
+    }
+    this.reloadAudio(input.fire, dt);
+    // headshots (host log → every client): cue each new one once
+    this.critPopT = Math.max(0, this.critPopT - dt);
+    for (const c of this.state.crits) {
+      if (c.id > this.lastCritId) {
+        this.lastCritId = c.id;
+        this.onCrit(c);
+      }
     }
     this.gameFeelEvents(dt);
     this.updateTips(dt);
@@ -2275,6 +2374,15 @@ export class GameScene extends Phaser.Scene {
   }
 
   private banner(text: string, color: string): void {
+    const now = this.time.now;
+    this.bannerUntil = now + 1950;
+    // an announcer line already on screen steps aside until the banner has gone
+    const ns = this.noticeShow;
+    if (ns.text && now < ns.until) {
+      const left = Math.max(1200, ns.until - Math.max(now, ns.from));
+      ns.from = this.bannerUntil;
+      ns.until = ns.from + left;
+    }
     const y = place(this.lay, 'mc', 480, 196).y;
     const t = this.add
       .text(0, 0, text, { fontFamily: DISPLAY, fontSize: '58px', color, fontStyle: 'bold' })
@@ -2308,8 +2416,9 @@ export class GameScene extends Phaser.Scene {
     const p = this.local();
     const pcx = Math.floor(p.pos.x / cell);
     const pcy = Math.floor(p.pos.y / cell);
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (Math.abs(dx) + Math.abs(dy) > 3) continue; // a rounded ~flashlight-sized reveal
         const cx = pcx + dx;
         const cy = pcy + dy;
         if (cx < 0 || cy < 0 || cx >= cols || cy >= rows) continue;
@@ -2326,9 +2435,20 @@ export class GameScene extends Phaser.Scene {
       const g = this.minimapG;
       g.clear();
       drawGlass(g, mx - 8, my - 8, 208 + 16, this.mapH * scale + 16, { ...GLASS, fillAlpha: 0.66, radius: 12 });
-      g.fillStyle(0x555b66, 0.9);
+      const cw0 = cell * scale;
+      // explored floor reads as a lit plan; rock stays dark — so the map is legible at a glance
+      g.fillStyle(0x4a5466, 0.55);
+      for (const i of this.explored) g.fillRect(mx + (i % cols) * cw0, my + Math.floor(i / cols) * cw0, cw0 + 0.5, cw0 + 0.5);
+      g.fillStyle(0x0a0c11, 1);
       for (const w of this.state.walls) {
         g.fillRect(mx + w.x * scale, my + w.y * scale, Math.max(1, w.w * scale), Math.max(1, w.h * scale));
+      }
+      // key buyables once discovered (box / Pack-a-Punch / power / wall guns)
+      for (const it of this.state.interactables) {
+        const ci = Math.floor(it.y / cell) * cols + Math.floor(it.x / cell);
+        if (!this.explored.has(ci)) continue;
+        g.fillStyle(KIND_COLOR[it.kind] ?? 0xffffff, 0.95);
+        g.fillRect(mx + it.x * scale - 2, my + it.y * scale - 2, 4, 4);
       }
       for (const d of this.state.doors) {
         g.fillStyle(d.open ? 0x3a4a3a : 0x8a5a2a, 1);
@@ -2346,8 +2466,12 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.minimapDot.clear();
-    this.minimapDot.fillStyle(0xe8eaed, 1);
-    this.minimapDot.fillCircle(mx + p.pos.x * scale, my + p.pos.y * scale, 2.4);
+    // you: a dot with a short tick along your aim (which way the flashlight points)
+    const ppx = mx + p.pos.x * scale;
+    const ppy = my + p.pos.y * scale;
+    this.minimapDot.lineStyle(1.5, 0xffd27a, 0.95).lineBetween(ppx, ppy, ppx + Math.cos(p.aimAngle) * 7, ppy + Math.sin(p.aimAngle) * 7);
+    this.minimapDot.fillStyle(0xffffff, 1);
+    this.minimapDot.fillCircle(ppx, ppy, 2.4);
     // co-op ping blips on the minimap, kind-coloured, fading with the ping's ttl
     for (const pg of this.state.pings) {
       this.minimapDot.fillStyle(PING_KIND_COLOR[pg.kind] ?? 0xffffff, Math.min(1, pg.ttl / 1.2));
@@ -2487,6 +2611,7 @@ export class GameScene extends Phaser.Scene {
     const lx = this.role === 'guest' ? renderLocal.pos.x : lerp(this.prevPlayerPos.x, lp.pos.x, alpha);
     const ly = this.role === 'guest' ? renderLocal.pos.y : lerp(this.prevPlayerPos.y, lp.pos.y, alpha);
     this.camTarget.setPosition(lx, ly);
+    this.drawReload(lx, ly);
     const posOf = (i: number, pl: PlayerState) => {
       if (i === this.localIndex) return { x: lx, y: ly };
       // guests interpolate teammates between snapshots; host/solo are already 60 fps
@@ -2650,7 +2775,7 @@ export class GameScene extends Phaser.Scene {
         warm(this.warmFlares, fi++, 'light_glow', 0.5)
           .setPosition(pulse.x, pulse.y)
           .setDisplaySize(s * 0.9, s * 0.9)
-          .setTint(0xffa850)
+          .setTint(pulse.tint ?? 0xffa850)
           .setAlpha(0.32 * k)
           .setVisible(true);
       }
@@ -2690,17 +2815,14 @@ export class GameScene extends Phaser.Scene {
 
     this.trackExplosions();
 
-    // Plain bullets as glowing dots (player amber, hostile sickly green); rockets as sprites.
-    this.syncCircles(
-      this.bulletShapes,
-      this.state.bullets
-        .filter((b) => b.splashRadius === 0)
-        .map((b) => ({ id: b.id, x: b.pos.x, y: b.pos.y, r: b.hostile ? 4 : 3, color: b.hostile ? COLORS.hostileBullet : COLORS.bullet })),
-    );
+    // Projectiles: bullets as hot tracers, the wonder weapons as energy bolts, Dragon's
+    // Breath as fire pellets, acid as glowing globs — all additive ABOVE the dark so a
+    // shot reads in the black. Only RPG rounds are sprites (rockets).
+    this.drawProjectiles();
     this.syncSprites(
       this.rocketSprites,
       this.state.bullets
-        .filter((b) => b.splashRadius > 0)
+        .filter((b) => b.splashRadius > 0 && (b.wpn === 'rpg' || b.wpn === undefined))
         .map((b) => ({
           id: b.id,
           x: b.pos.x,
@@ -2833,7 +2955,13 @@ export class GameScene extends Phaser.Scene {
     this.waveNum.setText(String(w.index));
     this.hud.setText(`${status}${squadTag}`).setColor(this.settings.highContrast ? '#ffffff' : intermission ? '#8fef9f' : '#ff9e8f');
 
-    const ammo = def.startAmmo === undefined ? '∞' : String(Math.ceil(lp.ammo[def.id] ?? 0));
+    // magazine readout: loaded (big) + reserve (small); melee shows nothing, chainsaw its fuel
+    const size = magSize(this.state, def);
+    const total = def.startAmmo === undefined ? Infinity : Math.max(0, Math.ceil(lp.ammo[def.id] ?? 0));
+    const loaded = size ? loadedRounds(this.state, lp, def) : total;
+    const ammo = def.kind === 'melee' && def.startAmmo === undefined ? '' : loaded === Infinity ? '∞' : String(loaded);
+    const reserve = !size ? '' : total === Infinity ? '/ ∞' : `/ ${Math.max(0, total - loaded)}`;
+    const reloading = !!size && lp.reloadW === def.id;
     // owned weapons render as chips beside the panel (tap / click / number keys)
     this.updateWeaponChips(lp);
     const hudSkin = weaponSkin(lp.weapon);
@@ -2847,8 +2975,12 @@ export class GameScene extends Phaser.Scene {
     // A6 — show unspent catalysts so the player knows an evolution is fuelled.
     const cat = lp.catalysts > 0 ? `CATALYST ×${lp.catalysts}` : '';
     this.weaponHud.setText(def.name.toUpperCase());
-    this.weaponTags.setText([papTag, cat].filter(Boolean).join('  ·  ') || (def.kind === 'melee' ? 'MELEE' : 'AMMO'));
-    this.ammoText.setText(ammo).setColor(ammo !== '∞' && Number(ammo) <= 10 ? '#ff8f8f' : '#ffffff');
+    this.weaponTags
+      .setText(reloading ? 'RELOADING' : [papTag, cat].filter(Boolean).join('  ·  ') || (def.kind === 'melee' ? 'MELEE' : 'AMMO'))
+      .setColor(reloading ? '#ffc04a' : '#c9a86a');
+    const lowAmmo = size ? loaded <= Math.max(1, Math.floor(size * 0.25)) : ammo !== '∞' && Number(ammo) <= 10;
+    this.ammoText.setText(ammo).setColor(reloading ? '#8a8f96' : lowAmmo ? '#ff8f8f' : '#ffffff');
+    this.reserveText.setText(reserve).setColor(total !== Infinity && total - loaded <= 0 ? '#ff8f8f' : '#9aa6b5');
 
     const boss = this.state.enemies.find((e) => e.boss);
     if (boss) {
@@ -3148,16 +3280,156 @@ export class GameScene extends Phaser.Scene {
     img.setDisplaySize(vertical ? d.h : d.w, vertical ? d.w : d.h);
   }
 
+  /**
+   * Projectiles, redrawn every frame into one additive Graphics above the darkness:
+   * gun bullets → a hot tracer streak + bright head; Ray Gun → green energy bolt,
+   * Wunderwaffe → blue; Dragon's Breath → fire pellets; enemy acid → green globs.
+   */
+  private drawProjectiles(): void {
+    const g = this.tracerG;
+    g.clear();
+    for (const b of this.state.bullets) {
+      const vx = b.vel.x;
+      const vy = b.vel.y;
+      const x = b.pos.x;
+      const y = b.pos.y;
+      if (b.hostile) {
+        g.fillStyle(COLORS.hostileBullet, 0.28).fillCircle(x, y, 7);
+        g.fillStyle(0xd8ffb0, 0.9).fillCircle(x, y, 3);
+        continue;
+      }
+      const w = b.wpn;
+      if (w === 'raygun' || w === 'wunderwaffe') {
+        const c = w === 'raygun' ? 0x5dff6a : 0x5ac8ff;
+        g.lineStyle(5, c, 0.22).lineBetween(x - vx * 0.03, y - vy * 0.03, x, y);
+        g.fillStyle(c, 0.3).fillCircle(x, y, w === 'raygun' ? 9 : 12);
+        g.fillStyle(c, 0.75).fillCircle(x, y, w === 'raygun' ? 5 : 7);
+        g.fillStyle(0xf2fff0, 1).fillCircle(x, y, 2.5);
+        continue;
+      }
+      if (w === 'dragonsbreath') {
+        g.lineStyle(3, 0xff6a1a, 0.4).lineBetween(x - vx * 0.02, y - vy * 0.02, x, y);
+        g.fillStyle(0xffa040, 0.55).fillCircle(x, y, 4.5);
+        g.fillStyle(0xfff0c0, 1).fillCircle(x, y, 1.8);
+        continue;
+      }
+      if (b.splashRadius > 0) continue; // RPG: rocket sprite
+      // tracer: ~22 ms of travel behind the round, fading to its hot head
+      g.lineStyle(2.2, 0xffb347, 0.35).lineBetween(x - vx * 0.024, y - vy * 0.024, x, y);
+      g.lineStyle(1.4, 0xffe8b0, 0.85).lineBetween(x - vx * 0.011, y - vy * 0.011, x, y);
+      g.fillStyle(0xfff6dc, 1).fillCircle(x, y, 1.6);
+    }
+  }
+
+  /** Local reload foley: mag out at the start, a shell per round (tube-fed), mag in / pump / rocket at the end; dry click on empty. */
+  private reloadAudio(firing: boolean, dt: number): void {
+    const lp = this.local();
+    const def = WEAPONS[lp.weapon];
+    const size = magSize(this.state, def);
+    const loaded = size ? loadedRounds(this.state, lp, def) : -1;
+    const pr = this.prevReload;
+    const voice = RELOAD_VOICE[def.id];
+    if (size && voice && pr.weapon === lp.weapon) {
+      const started = !!lp.reloadW && !pr.w;
+      const finished = !lp.reloadW && !!pr.w && loaded > pr.mag;
+      if (started && voice[0]) this.sfx(voice[0], 0.5, 0.97 + Math.random() * 0.06);
+      if (def.reloadPerRound && lp.reloadW && loaded > pr.mag && pr.mag >= 0) this.sfx('shell', 0.45, 0.95 + Math.random() * 0.1);
+      if (finished) this.sfx(voice[1], 0.5, 0.97 + Math.random() * 0.06);
+    }
+    // dry fire: trigger held, mag empty and nothing left to load
+    this.dryFireT = Math.max(0, this.dryFireT - dt);
+    const empty = def.startAmmo !== undefined && (lp.ammo[def.id] ?? 0) <= 0 && def.kind !== 'melee';
+    if (firing && empty && isUp(lp) && this.dryFireT <= 0 && !this.pointerOverUI) {
+      this.sfx('dryfire', 0.5);
+      this.dryFireT = 0.35;
+    }
+    this.prevReload = { w: lp.reloadW, mag: loaded, weapon: lp.weapon };
+  }
+
+  /** Reload ring around the local player + the weapon panel's reload bar / ammo readout. */
+  private drawReload(px: number, py: number): void {
+    const lp = this.local();
+    const def = WEAPONS[lp.weapon];
+    const size = magSize(this.state, def);
+    const g = this.reloadG;
+    g.clear();
+    const bar = this.reloadBarG;
+    bar.clear();
+    if (!size || lp.reloadW !== def.id || !isUp(lp)) return;
+    const loaded = loadedRounds(this.state, lp, def);
+    const step = def.reloadTime ?? 1;
+    const prog = def.reloadPerRound
+      ? Math.min(1, (loaded + (1 - lp.reload / step)) / Math.max(1, Math.min(size, def.startAmmo === undefined ? size : Math.floor(lp.ammo[def.id] ?? 0))))
+      : Math.min(1, 1 - lp.reload / step);
+    const r = 30;
+    g.lineStyle(3, 0x000000, 0.35).strokeCircle(px, py, r);
+    g.lineStyle(3, 0xffc04a, 0.95);
+    g.beginPath();
+    g.arc(px, py, r, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2, false);
+    g.strokePath();
+    drawBar(bar, 12, 46, 240, 5, prog, 0xffc04a, { glow: 0.25 });
+  }
+
+  /** Ray Gun / Wunderwaffe energy pop, or a Dragon's Breath fire puff (no camera-wide boom per pellet). */
+  private energyBurst(x: number, y: number, wpn: string): void {
+    const fire = wpn === 'dragonsbreath';
+    const c = wpn === 'raygun' ? 0x5dff6a : wpn === 'wunderwaffe' ? 0x5ac8ff : 0xff8a2a;
+    const size = fire ? 46 : wpn === 'wunderwaffe' ? 170 : 90;
+    const glow = this.add.image(x, y, 'light_glow').setBlendMode(Phaser.BlendModes.ADD).setTint(c).setDepth(DEPTH_DARK + 0.3).setAlpha(0.9);
+    glow.setDisplaySize(size * 0.5, size * 0.5);
+    this.tweens.add({ targets: glow, displayWidth: size * 1.6, displayHeight: size * 1.6, alpha: 0, duration: fire ? 220 : 320, ease: 'Quad.easeOut', onComplete: () => glow.destroy() });
+    if (!fire) {
+      const ring = this.add.circle(x, y, size * 0.25).setStrokeStyle(3, c, 0.9).setBlendMode(Phaser.BlendModes.ADD).setDepth(DEPTH_DARK + 0.3);
+      this.tweens.add({ targets: ring, radius: size * 0.75, alpha: 0, duration: 260, ease: 'Quad.easeOut', onComplete: () => ring.destroy() });
+      if (wpn === 'wunderwaffe') this.shakeCam(90, 0.004);
+    }
+    this.lightPulses.push({ x, y, life: 0.2, max: 0.2, size: fire ? 120 : size * 2.2, tint: c });
+  }
+
+  /** A headshot landed: pop a HEADSHOT tag, a crack + spray, a tick in the hand. */
+  private onCrit(c: { x: number; y: number; kill: boolean }): void {
+    if (this.critPopT > 0) return; // pellets can crit in a burst — one cue is enough
+    this.critPopT = 0.08;
+    this.sfx('headshot', c.kill ? 0.5 : 0.36);
+    haptic('tick');
+    const t = this.add
+      .text(c.x, c.y - 22, 'HEADSHOT', {
+        fontFamily: DISPLAY,
+        fontSize: c.kill ? '17px' : '13px',
+        color: c.kill ? '#ff5a46' : '#ffd35a',
+        fontStyle: 'bold',
+        stroke: '#000000',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5)
+      .setLetterSpacing(2)
+      .setDepth(DEPTH_DARK + 0.6);
+    t.setScale(0.6);
+    this.tweens.add({ targets: t, scale: 1, duration: 90, ease: 'Back.easeOut' });
+    this.tweens.add({ targets: t, y: t.y - 26, alpha: 0, delay: 260, duration: 420, onComplete: () => t.destroy() });
+    for (let i = 0; i < (c.kill ? 7 : 4); i++) {
+      const a = Math.random() * Math.PI * 2;
+      const d = 10 + Math.random() * 22;
+      const drop = this.getCircle(c.x, c.y, 1.4 + Math.random() * 1.8, 0x9a0f12, 1, 3);
+      this.tweens.add({ targets: drop, x: c.x + Math.cos(a) * d, y: c.y + Math.sin(a) * d, alpha: 0, duration: 260 + Math.random() * 160, onComplete: () => this.freeCircle(drop) });
+    }
+  }
+
   private trackExplosions(): void {
     const present = new Set<number>();
     for (const b of this.state.bullets) {
       if (b.splashRadius > 0) {
         present.add(b.id);
-        this.explosiveBullets.set(b.id, { x: b.pos.x, y: b.pos.y });
+        this.explosiveBullets.set(b.id, { x: b.pos.x, y: b.pos.y, wpn: b.wpn });
       }
     }
     for (const [id, pos] of this.explosiveBullets) {
       if (!present.has(id)) {
+        if (pos.wpn === 'raygun' || pos.wpn === 'wunderwaffe' || pos.wpn === 'dragonsbreath') {
+          this.energyBurst(pos.x, pos.y, pos.wpn);
+          this.explosiveBullets.delete(id);
+          continue;
+        }
         const boom = this.add.image(pos.x, pos.y, 'explosion').setAlpha(0.95);
         this.setSpriteHeight(boom, 120);
         this.tweens.add({ targets: boom, alpha: 0, scale: boom.scale * 1.7, duration: 300, onComplete: () => boom.destroy() });
@@ -3312,28 +3584,6 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Diffing renderer for circles (bullet tracers) — draws from the shared pool. */
-  private syncCircles(
-    pool: Map<number, Phaser.GameObjects.Arc>,
-    items: { id: number; x: number; y: number; r: number; color: number }[],
-  ): void {
-    const seen = new Set<number>();
-    for (const it of items) {
-      seen.add(it.id);
-      let shape = pool.get(it.id);
-      if (!shape) {
-        shape = this.getCircle(it.x, it.y, it.r, it.color, 1, 0);
-        pool.set(it.id, shape);
-      }
-      shape.setPosition(it.x, it.y).setFillStyle(it.color);
-    }
-    for (const [id, shape] of pool) {
-      if (!seen.has(id)) {
-        this.freeCircle(shape); // recycle instead of destroy
-        pool.delete(id);
-      }
-    }
-  }
-
   /** Diffing renderer for textured sprites; onRemove fires at the entity's last position (blood etc.). */
   private syncSprites(
     pool: Map<number, Phaser.GameObjects.Image>,
