@@ -58,6 +58,8 @@ import { TouchControls } from './touch';
 import { uiClaims, inRect, type Rect } from './uihit';
 import { BASE_H, BASE_W, anchorOffset, cssInsetsToGame, makeLayout, place, readSafeInsetsCss, type Anchor, type Layout } from './layout';
 import { FixedLoop } from './loop';
+import { onAppHidden } from '../platform/lifecycle';
+import { emptyInput } from '../sim/state';
 
 /** Per-slot accent so teammates are distinguishable. */
 const TEAM_TINT = [0xffffff, 0x6fb8ff, 0xffd45e, 0x8affa0];
@@ -299,9 +301,11 @@ export class GameScene extends Phaser.Scene {
   private draftDim?: Phaser.GameObjects.Rectangle;
   // Touch-first HUD buttons (screen space, edge-pinned): tapped via handleUiClick and
   // claimed in uiClaimsAt() so a tap on them never starts an aim stick / fires.
-  private tapTargets: { obj: Bounded; onTap: () => void; pad: number }[] = [];
+  private tapTargets: { obj: Bounded; onTap: () => void; pad: number; modal: boolean }[] = [];
   private shopPanelRect: Rect | null = null; // base coords
   private paused = false;
+  private pauseUi: { show: (on: boolean) => void } | null = null;
+  private pauseBtn?: Phaser.GameObjects.Container;
   private weaponChips: { c: Phaser.GameObjects.Container; bg: Phaser.GameObjects.Rectangle; t: Phaser.GameObjects.Text }[] = [];
   private static readonly CHIP_W = 92;
   private cashHud!: Phaser.GameObjects.Text;
@@ -713,6 +717,7 @@ export class GameScene extends Phaser.Scene {
 
     this.buildShopUI();
     this.buildDraftUI();
+    this.buildPauseUI();
     this.buildCodRender();
     this.buildDeployUI();
     this.applyHighContrastHud(); // brighten HP bar + HUD text when high-contrast is on
@@ -748,7 +753,9 @@ export class GameScene extends Phaser.Scene {
         this.heartbeat = undefined;
       }
       this.scale.off(Phaser.Scale.Events.RESIZE, this.relayout, this);
+      offHidden();
     };
+    const offHidden = onAppHidden(() => this.onAppHidden());
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, cleanup);
     this.events.once(Phaser.Scenes.Events.DESTROY, cleanup);
 
@@ -775,9 +782,14 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Register a screen-space HUD button (any shape/text): tap → onTap, and claimed from the sticks. */
-  private addTap<T extends Bounded>(obj: T, onTap: () => void, pad = 6): T {
-    this.tapTargets.push({ obj, onTap, pad });
+  private addTap<T extends Bounded>(obj: T, onTap: () => void, pad = 6, modal = false): T {
+    this.tapTargets.push({ obj, onTap, pad, modal });
     return obj;
+  }
+
+  /** While a modal screen (pause / game over) is up, only its own buttons take taps. */
+  private tapLive(t: { obj: Bounded; modal: boolean }): boolean {
+    return t.obj.visible && (t.modal || !(this.paused || this.state.gameOver));
   }
 
   private static boundsRect(o: Bounded): Rect {
@@ -789,7 +801,7 @@ export class GameScene extends Phaser.Scene {
   private uiClaimsAt(sx: number, sy: number): boolean {
     if (!this.state) return false;
     const shopOpen = this.state.wave.phase === 'intermission' && !this.state.perkDraft && !this.state.gameOver;
-    const buttons = this.tapTargets.filter((t) => t.obj.visible).map((t) => {
+    const buttons = this.tapTargets.filter((t) => this.tapLive(t)).map((t) => {
       const r = GameScene.boundsRect(t.obj);
       return { x0: r.x0 - t.pad, y0: r.y0 - t.pad, x1: r.x1 + t.pad, y1: r.y1 + t.pad };
     });
@@ -812,10 +824,16 @@ export class GameScene extends Phaser.Scene {
     const t = this.add.text(0, 0, label, { fontFamily: 'monospace', fontSize: '16px', color: css, fontStyle: 'bold' }).setOrigin(0.5);
     const c = this.add.container(bx, by, [bg, t]).setScrollFactor(0).setDepth(DEPTH_HUD + 4).setSize(w, h);
     this.pin(c, 'mc');
-    this.addTap(c, () => {
-      bg.setFillStyle(color, 0.35); // press flash
-      onTap();
-    });
+    this.addTap(
+      c,
+      () => {
+        bg.setFillStyle(color, 0.35); // press flash
+        onTap();
+        this.time.delayedCall(120, () => bg.setFillStyle(0x0b140e, 0.94));
+      },
+      6,
+      true, // modal-screen button (pause / game over)
+    );
     return c;
   }
 
@@ -860,6 +878,60 @@ export class GameScene extends Phaser.Scene {
       const d = place(this.lay, 'bc', 480, 478);
       this.dailyHud.setPosition(d.x, d.y);
     }
+  }
+
+  /** Build the pause overlay (dim + title + RESUME / LOBBY) and the touch pause button. */
+  private buildPauseUI(): void {
+    const dim = this.add.rectangle(480, 270, 960, 540, 0x02040a, 0.7).setScrollFactor(0).setDepth(DEPTH_HUD + 3).setVisible(false);
+    this.fullRects.push(dim);
+    const title = this.pin(
+      this.add.text(480, 205, 'PAUSED', { fontFamily: 'monospace', fontSize: '40px', color: '#e8eef2', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD + 4).setVisible(false),
+      'mc',
+    );
+    const note = this.pin(
+      this.add
+        .text(480, 248, this.role === 'solo' ? '' : 'co-op: the world keeps running while this menu is open', { fontFamily: 'monospace', fontSize: '13px', color: '#8a9a90' })
+        .setOrigin(0.5)
+        .setScrollFactor(0)
+        .setDepth(DEPTH_HUD + 4)
+        .setVisible(false),
+      'mc',
+    );
+    const resume = this.makeButton(480 - 115, 305, 210, 46, '▶ RESUME', 0x7dffa0, () => this.setPaused(false));
+    const lobby = this.makeButton(480 + 115, 305, 210, 46, '⌂ LOBBY', 0x8fc4ff, () => this.backToLobby());
+    const parts = [dim, title, note, resume, lobby];
+    this.pauseUi = { show: (on) => parts.forEach((o) => o.setVisible(on)) };
+    this.pauseUi.show(false);
+    // touch pause button, top-right just left of the minimap
+    const bg = this.add.rectangle(0, 0, 44, 40, 0x0b140e, 0.8).setStrokeStyle(2, 0x9fb4d8, 0.7);
+    const t = this.add.text(0, 0, 'II', { fontFamily: 'monospace', fontSize: '18px', color: '#e8eef2', fontStyle: 'bold' }).setOrigin(0.5);
+    this.pauseBtn = this.pin(this.add.container(712, 34, [bg, t]).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setSize(44, 40).setVisible(false), 'tr');
+    this.addTap(this.pauseBtn, () => this.setPaused(true), 8);
+    this.input.keyboard!.on('keydown-ESC', () => this.setPaused(!this.paused));
+    this.input.keyboard!.on('keydown-P', () => this.setPaused(!this.paused));
+  }
+
+  private setPaused(on: boolean): void {
+    if (this.state.gameOver) on = false;
+    if (on === this.paused) return;
+    this.paused = on;
+    this.pauseUi?.show(on);
+    this.touch.reset();
+    if (this.role === 'solo') {
+      if (on) this.sound.pauseAll();
+      else this.sound.resumeAll();
+    }
+  }
+
+  /**
+   * App went to the background (call, home gesture, tab hidden). Solo: pause the run.
+   * Guest: tell the host we let go of everything, or it would keep replaying our last
+   * input (still running/firing) until we come back. Host: iOS suspends us — nothing to do.
+   */
+  private onAppHidden(): void {
+    this.touch.reset();
+    if (this.role === 'solo' && !this.state.gameOver) this.setPaused(true);
+    if (this.role === 'guest') this.guestNet?.sendInput(emptyInput());
   }
 
   /** Leave the run and go back to the lobby (drops any co-op connection). */
@@ -1001,12 +1073,12 @@ export class GameScene extends Phaser.Scene {
   /** Route a click to a shop row or a perk card (screen-space). */
   private handleUiClick(sx: number, sy: number): void {
     for (const t of this.tapTargets) {
-      if (t.obj.visible && inRect(sx, sy, GameScene.boundsRect(t.obj), t.pad)) {
+      if (this.tapLive(t) && inRect(sx, sy, GameScene.boundsRect(t.obj), t.pad)) {
         t.onTap();
         return;
       }
     }
-    if (this.state.gameOver) return;
+    if (this.state.gameOver || this.paused) return; // no shop buys / perk picks behind a modal
     // shop/draft hit rects are authored in base 960×540 coords inside 'mc'-pinned containers
     const { x: px, y: py } = this.toBase(sx, sy);
     if (this.state.perkDraft) {
@@ -1468,6 +1540,13 @@ export class GameScene extends Phaser.Scene {
 
   update(_time: number, deltaMs: number): void {
     const dt = deltaMs / 1000;
+    // modal screens hide + disarm the touch controls; the touch pause button shows in play
+    const modal = this.paused || !!this.state.perkDraft || this.state.gameOver;
+    this.touch.setSuppressed(modal);
+    this.pauseBtn?.setVisible(this.touch.active && !this.state.gameOver && !this.paused);
+    // Solo pause freezes the world (no sim step, no input). Co-op never freezes the room:
+    // the pause menu is an overlay while the shared world keeps running.
+    if (this.paused && this.role === 'solo') return;
     // pointer-over-UI (screen space) — suppresses firing while shopping/drafting
     const ptr = this.input.activePointer;
     this.pointerOverUI = this.uiClaimsAt(ptr.x, ptr.y);

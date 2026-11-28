@@ -98,6 +98,7 @@ export class TouchControls {
   private rightKnob!: Phaser.GameObjects.Arc;
   private buttonNodes: ButtonNode[] = [];
   private splitX = HALF_W; // left half = move stick, right half = aim stick
+  private suppressed = false;
 
   constructor(
     private scene: Phaser.Scene,
@@ -159,9 +160,33 @@ export class TouchControls {
     }
   }
 
+  /** Drop both sticks + any pending presses (pause / background / modal screens). */
+  reset(): void {
+    this.leftId = null;
+    this.rightId = null;
+    this.moveX = 0;
+    this.moveY = 0;
+    this.sprint = false;
+    this.aimActive = false;
+    this.aimMag = 0;
+    this.dashPressed = this.usePressed = this.abilityPressed = this.pingPressed = false;
+    this.leftBase.setVisible(false);
+    this.leftKnob.setVisible(false);
+    this.rightBase.setVisible(false);
+    this.rightKnob.setVisible(false);
+  }
+
+  /** Hide + disarm the controls while a modal screen (pause, perk draft, game over) is up. */
+  setSuppressed(v: boolean): void {
+    if (v === this.suppressed) return;
+    this.suppressed = v;
+    if (v) this.reset();
+    if (this.enabled) this.setVisible(!v);
+  }
+
   private enable(): void {
     this.enabled = true;
-    this.setVisible(true);
+    this.setVisible(!this.suppressed);
   }
 
   private onDown(p: Phaser.Input.Pointer): void {
@@ -170,7 +195,7 @@ export class TouchControls {
       this.enable();
     }
     // HUD/UI taps (shop rows, perk cards, pause, game-over buttons) are not stick input.
-    if (this.uiClaims(p.x, p.y)) return;
+    if (this.suppressed || this.uiClaims(p.x, p.y)) return;
     // Buttons win over the sticks (any finger), so a tap in the aim zone still fires them.
     for (const b of this.buttonNodes) {
       const dx = p.x - b.circle.x;
