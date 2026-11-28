@@ -1,5 +1,7 @@
 import Phaser from 'phaser';
-import { MONO } from './fonts';
+import { DISPLAY, MONO } from './fonts';
+import { GLASS, GlassBox, drawBar, drawGlass, drawIcon, glassTexture, money } from './ui';
+import { CinematicFX } from './cinematic';
 import {
   AMBIENT_RADIUS,
   BANISH_COST,
@@ -50,6 +52,12 @@ import { isUp, type AffixId, type Door, type EnemyType, type GameState, type Pla
 
 /** Static base for runtime asset URLs so the build works under any deploy path. */
 const ASSET_BASE = import.meta.env.BASE_URL;
+/**
+ * World camera zoom. The world renders through the zoomed main camera; every
+ * screen-space HUD object renders through a separate, unzoomed UI camera (see
+ * routeCameras), so text/buttons stay crisp and the HUD never shakes with the world.
+ */
+const WORLD_ZOOM = 1.12;
 /** Anything with screen-space bounds + visibility (text, shapes, containers) — a tap target. */
 type Bounded = { getBounds(): Phaser.Geom.Rectangle; visible: boolean };
 import type { GuestNet, HostNet } from '../net/net';
@@ -251,7 +259,7 @@ export class GameScene extends Phaser.Scene {
   private hurtOverlay!: Phaser.GameObjects.Rectangle;
   // Accessibility settings (render-layer, localStorage). Loaded once in create()
   // — they change only in the lobby, never mid-run, so no netcode/determinism risk.
-  private settings: Settings = { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false };
+  private settings: Settings = { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false, cinematic: true };
   // Captions: a small pooled stack of fading lines under the HUD for key audio cues.
   private captionRoot!: Phaser.GameObjects.Container;
   private captionLines: { t: Phaser.GameObjects.Text; life: number; max: number }[] = [];
@@ -307,12 +315,34 @@ export class GameScene extends Phaser.Scene {
   private tapTargets: { obj: Bounded; onTap: () => void; pad: number; modal: boolean }[] = [];
   private shopPanelRect: Rect | null = null; // base coords
   private paused = false;
+  private uiCam!: Phaser.Cameras.Scene2D.Camera; // unzoomed camera for screen-space HUD
+  // premium HUD pieces
+  private hpG!: Phaser.GameObjects.Graphics;
+  private hpText!: Phaser.GameObjects.Text;
+  private zedG!: Phaser.GameObjects.Graphics;
+  private bossG!: Phaser.GameObjects.Graphics;
+  private waveNum!: Phaser.GameObjects.Text;
+  private weaponPanel!: Phaser.GameObjects.Image;
+  private weaponTags!: Phaser.GameObjects.Text;
+  private ammoText!: Phaser.GameObjects.Text;
+  private hpShown = 1; // last frame's HP fraction (detects a hit → chip trail)
+  private hpChip = 1; // white "damage chip" fraction trailing the real HP
+  private hpChipHold = 0; // seconds before the chip starts draining
+  private lastCash = -1;
+  private hitMarkT = 0; // >0 while the reticle / crosshair flashes a confirmed hit
+  private crosshair?: Phaser.GameObjects.Graphics; // desktop: drawn reticle replaces the OS cursor
+  private casings: Phaser.GameObjects.Rectangle[] = []; // pooled brass
+  // warm additive light drawn OVER the darkness: flashlight pools + muzzle/explosion flares
+  private warmCones: Phaser.GameObjects.Image[] = [];
+  private warmGlows: Phaser.GameObjects.Image[] = [];
+  private warmFlares: Phaser.GameObjects.Image[] = [];
+  private routed = new WeakSet<Phaser.GameObjects.GameObject>();
   private fpsText?: Phaser.GameObjects.Text;
   private fpsAcc = 0;
   private bench?: { t: number; frames: number[]; done: boolean };
   private pauseUi: { show: (on: boolean) => void } | null = null;
   private pauseBtn?: Phaser.GameObjects.Container;
-  private weaponChips: { c: Phaser.GameObjects.Container; bg: Phaser.GameObjects.Rectangle; t: Phaser.GameObjects.Text }[] = [];
+  private weaponChips: { c: Phaser.GameObjects.Container; bg: Phaser.GameObjects.Graphics; t: Phaser.GameObjects.Text; key: string }[] = [];
   private touchUse: string | null = null; // touch: label of the actionable interaction nearby (USE button)
   private reticle?: Phaser.GameObjects.Arc; // touch: ring on the auto/assist aim target
   private frameSolids: ReturnType<typeof mapSolids> | null = null; // LOS blockers, computed once per frame on demand
@@ -332,7 +362,7 @@ export class GameScene extends Phaser.Scene {
   private circlePool: Phaser.GameObjects.Arc[] = [];
   // between-wave shop (Phaser-native, host-authoritative buys via InputCollector)
   private shopRoot!: Phaser.GameObjects.Container;
-  private shopButtons: { bg: Phaser.GameObjects.Rectangle; label: Phaser.GameObjects.Text; cost: Phaser.GameObjects.Text; item: number; def?: 'barricade' | 'trap' }[] = [];
+  private shopButtons: { bg: GlassBox; label: Phaser.GameObjects.Text; cost: Phaser.GameObjects.Text; item: number; def?: 'barricade' | 'trap' }[] = [];
   // screen-space hit rects (manual hit-testing — Phaser input on a scrollFactor-0
   // container mis-tests once the camera scrolls, so we test pointer.x/y ourselves)
   private shopHit: { x0: number; y0: number; x1: number; y1: number; i: number; def?: 'barricade' | 'trap' }[] = [];
@@ -342,12 +372,12 @@ export class GameScene extends Phaser.Scene {
   // perk draft overlay
   private draftRoot!: Phaser.GameObjects.Container;
   private draftCards: {
-    bg: Phaser.GameObjects.Rectangle;
+    bg: GlassBox;
     title: Phaser.GameObjects.Text;
     body: Phaser.GameObjects.Text;
     banish: Phaser.GameObjects.Text;
   }[] = [];
-  private rerollBtn!: { bg: Phaser.GameObjects.Rectangle; label: Phaser.GameObjects.Text };
+  private rerollBtn!: { bg: GlassBox; label: Phaser.GameObjects.Text };
   private pointerOverUI = false; // true while the cursor is over a shop/draft button (suppress fire)
   // extraction beacon (world-space) + on-screen escape bar
   private extractBeacon!: Phaser.GameObjects.Arc;
@@ -608,52 +638,89 @@ export class GameScene extends Phaser.Scene {
     this.cameras.main.setBounds(0, 0, map.width, map.height);
     this.cameras.main.startFollow(this.camTarget, true, 0.1, 0.1);
     this.cameras.main.setDeadzone(120, 80);
+    this.cameras.main.setZoom(WORLD_ZOOM);
+    // cinematic grade/vignette/grain on the WORLD only (WebGL); the HUD camera stays clean
+    if (this.settings.cinematic && this.game.renderer.type === Phaser.WEBGL) this.cameras.main.setPostPipeline(CinematicFX.KEY);
+    this.uiCam = this.cameras.add(0, 0, this.scale.width, this.scale.height, false, 'ui');
+    this.events.on(Phaser.Scenes.Events.PRE_RENDER, this.routeCameras, this);
     // Weapon switching is handled inside InputCollector (netcode-safe via PlayerInput).
 
-    // HUD.
-    this.pin(this.add.rectangle(16, 16, 200, 14, COLORS.hpBack).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD), 'tl');
-    this.hpFill = this.pin(this.add.rectangle(16, 16, 200, 14, COLORS.hpFill).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD), 'tl');
+    // HUD — glass panels + Rajdhani. Top-left: HP bar (with a trailing damage chip) + number.
+    this.hpG = this.pin(this.add.graphics().setScrollFactor(0).setDepth(DEPTH_HUD), 'tl');
+    this.hpFill = this.add.rectangle(0, 0, 1, 1).setVisible(false); // legacy handle (kept for the high-contrast hook)
+    this.hpText = this.pin(
+      this.add.text(262, 24, '', { fontFamily: DISPLAY, fontSize: '19px', color: '#ffffff', fontStyle: 'bold' }).setOrigin(0, 0.5).setScrollFactor(0).setDepth(DEPTH_HUD),
+      'tl',
+    );
+    // Top-centre wave badge: glass plate, "WAVE", the big number, and a status line (this.hud).
+    this.pin(
+      this.add.image(480, 6, glassTexture(this, 'hud_wave_plate', 184, 70, { ...GLASS, fillAlpha: 0.5, radius: 16 })).setOrigin(0.5, 0).setScrollFactor(0).setDepth(DEPTH_HUD),
+      'tc',
+    );
+    this.pin(
+      this.add.text(480, 11, 'WAVE', { fontFamily: DISPLAY, fontSize: '11px', color: '#8f99a8', fontStyle: 'bold' }).setLetterSpacing(5).setOrigin(0.5, 0).setScrollFactor(0).setDepth(DEPTH_HUD),
+      'tc',
+    );
+    this.waveNum = this.pin(
+      this.add.text(480, 20, '', { fontFamily: DISPLAY, fontSize: '34px', color: '#ffffff', fontStyle: 'bold' }).setOrigin(0.5, 0).setScrollFactor(0).setDepth(DEPTH_HUD),
+      'tc',
+    );
     this.hud = this.add
-      .text(16, 36, '', { fontFamily: MONO, fontSize: '14px', color: '#cfd2d6' })
+      .text(480, 56, '', { fontFamily: DISPLAY, fontSize: '13px', color: '#cfd2d6', fontStyle: 'bold' })
+      .setOrigin(0.5, 0)
+      .setLetterSpacing(1)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
-    this.pin(this.hud, 'tl');
+    this.pin(this.hud, 'tc');
+    // Bottom-left weapon panel: icon, name, upgrade tags, big ammo count; cash above it.
+    this.weaponPanel = this.pin(
+      this.add.image(16, 462, glassTexture(this, 'hud_wpn_panel', 264, 56, { ...GLASS, radius: 14 })).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD),
+      'bl',
+    );
+    this.pin(
+      this.add.image(43, 490, glassTexture(this, 'hud_icon_well', 40, 40, { fill: 0x8a98ad, fillAlpha: 0.16, radius: 10 })).setScrollFactor(0).setDepth(DEPTH_HUD),
+      'bl',
+    );
     this.weaponIcon = this.add
-      .image(34, 500, 'wpn_pistol')
+      .image(43, 490, 'wpn_pistol')
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
     this.pin(this.weaponIcon, 'bl');
-    this.setSpriteHeight(this.weaponIcon, 34);
+    this.setSpriteHeight(this.weaponIcon, 26);
     this.weaponHud = this.add
-      .text(58, 492, '', { fontFamily: MONO, fontSize: '14px', color: '#f2c14e' })
+      .text(70, 468, '', { fontFamily: DISPLAY, fontSize: '17px', color: '#f4ead2', fontStyle: 'bold' })
+      .setLetterSpacing(1)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
     this.pin(this.weaponHud, 'bl');
+    this.weaponTags = this.pin(
+      this.add.text(70, 491, '', { fontFamily: DISPLAY, fontSize: '12px', color: '#c9a86a', fontStyle: 'bold' }).setScrollFactor(0).setDepth(DEPTH_HUD),
+      'bl',
+    );
+    this.ammoText = this.pin(
+      this.add.text(268, 490, '', { fontFamily: DISPLAY, fontSize: '28px', color: '#ffffff', fontStyle: 'bold' }).setOrigin(1, 0.5).setScrollFactor(0).setDepth(DEPTH_HUD),
+      'bl',
+    );
     this.cashHud = this.add
-      .text(16, 470, '', { fontFamily: MONO, fontSize: '15px', color: '#7dffa0', fontStyle: 'bold' })
+      .text(18, 426, '', { fontFamily: DISPLAY, fontSize: '25px', color: '#7dffa0', fontStyle: 'bold' })
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
     this.pin(this.cashHud, 'bl');
     // Daily "seed of the day" + live score strip (only on a seeded run).
     if (this.seed) {
       this.dailyHud = this.add
-        .text(480, 524, '', { fontFamily: MONO, fontSize: '12px', color: '#8affbf', fontStyle: 'bold' })
+        .text(480, 524, '', { fontFamily: DISPLAY, fontSize: '12px', color: '#8affbf', fontStyle: 'bold' })
         .setOrigin(0.5)
         .setScrollFactor(0)
         .setDepth(DEPTH_HUD);
       this.pin(this.dailyHud, 'bc');
     }
 
-    this.bossBarBack = this.pin(this.add.rectangle(480, 26, 380, 12, COLORS.bossBarBack).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
-    this.bossBarFill = this.add
-      .rectangle(480 - 190, 26, 380, 12, COLORS.bossBarFill)
-      .setOrigin(0, 0.5)
-      .setScrollFactor(0)
-      .setDepth(DEPTH_HUD)
-      .setVisible(false);
-    this.pin(this.bossBarFill, 'tc');
+    this.bossBarBack = this.add.rectangle(0, 0, 1, 1, COLORS.bossBarBack).setVisible(false); // legacy handle
+    this.bossG = this.pin(this.add.graphics().setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
+    this.bossBarFill = this.add.rectangle(0, 0, 1, 1, COLORS.bossBarFill).setVisible(false); // legacy handle
     this.bossLabel = this.add
-      .text(480, 38, '', { fontFamily: MONO, fontSize: '12px', color: '#e8b0bd' })
+      .text(480, 96, '', { fontFamily: DISPLAY, fontSize: '13px', color: '#ffb3c0', fontStyle: 'bold' })
       .setOrigin(0.5, 0)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD)
@@ -673,7 +740,7 @@ export class GameScene extends Phaser.Scene {
       .setDepth(DEPTH_HUD - 1);
     this.fullRects.push(this.downOverlay);
     this.downedHud = this.add
-      .text(480, 300, '', { fontFamily: MONO, fontSize: '18px', color: '#ff6b80', fontStyle: 'bold', align: 'center' })
+      .text(480, 300, '', { fontFamily: DISPLAY, fontSize: '18px', color: '#ff6b80', fontStyle: 'bold', align: 'center' })
       .setOrigin(0.5)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD)
@@ -686,13 +753,16 @@ export class GameScene extends Phaser.Scene {
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD - 1);
     this.fullRects.push(this.zedOverlay);
-    this.zedMeterBack = this.pin(this.add.rectangle(16, 454, 200, 7, 0x0a1626).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD), 'bl');
-    this.zedMeterFill = this.pin(this.add.rectangle(16, 454, 0, 7, 0x2b6bff).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD), 'bl');
+    this.zedMeterBack = this.add.rectangle(0, 0, 1, 1, 0x0a1626).setVisible(false); // legacy handles
+    this.zedMeterFill = this.add.rectangle(0, 0, 1, 1, 0x2b6bff).setVisible(false);
+    this.zedG = this.pin(this.add.graphics().setScrollFactor(0).setDepth(DEPTH_HUD), 'tl');
     this.zedMeterLabel = this.add
-      .text(16, 440, '', { fontFamily: MONO, fontSize: '11px', color: '#6f9fd0', fontStyle: 'bold' })
+      .text(262, 41, '', { fontFamily: DISPLAY, fontSize: '12px', color: '#6f9fd0', fontStyle: 'bold' })
+      .setOrigin(0, 0.5)
+      .setLetterSpacing(1)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
-    this.pin(this.zedMeterLabel, 'bl');
+    this.pin(this.zedMeterLabel, 'tl');
 
     this.prevHp = this.local().hp;
     this.prevWavePhase = this.state.wave.phase;
@@ -706,10 +776,10 @@ export class GameScene extends Phaser.Scene {
     // Extraction beacon (world space) + off-screen arrow + on-screen escape bar.
     // Placed below the boss bar (the final wave is also a boss wave) so the two never collide.
     this.extractBeacon = this.add.circle(0, 0, EXTRACT_RADIUS, 0x2effa0, 0.08).setStrokeStyle(3, 0x38ffb0, 0.8).setDepth(DEPTH_FLOOR + 0.6).setVisible(false);
-    this.extractArrow = this.add.triangle(480, 118, 0, 16, 22, 16, 11, 0, 0x38ffb0, 0.9).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false);
-    this.extractBarBack = this.pin(this.add.rectangle(480, 96, 360, 14, 0x0c221a).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
-    this.extractBarFill = this.pin(this.add.rectangle(480 - 180, 96, 360, 14, 0x38ffb0).setOrigin(0, 0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
-    this.extractLabel = this.pin(this.add.text(480, 74, '', { fontFamily: MONO, fontSize: '14px', color: '#8affbf', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
+    this.extractArrow = this.add.triangle(480, 176, 0, 16, 22, 16, 11, 0, 0x38ffb0, 0.9).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false);
+    this.extractBarBack = this.pin(this.add.rectangle(480, 156, 360, 14, 0x0c221a).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
+    this.extractBarFill = this.pin(this.add.rectangle(480 - 180, 156, 360, 14, 0x38ffb0).setOrigin(0, 0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
+    this.extractLabel = this.pin(this.add.text(480, 134, '', { fontFamily: DISPLAY, fontSize: '14px', color: '#8affbf', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
 
     // A8 defend: the generator (world space) — a glowing amber core the squad
     // protects, with an HP bar floating over it and a DEFEND status line up top.
@@ -718,7 +788,7 @@ export class GameScene extends Phaser.Scene {
     this.genBody = this.add.rectangle(gp.x, gp.y, GENERATOR_RADIUS * 2, GENERATOR_RADIUS * 2, 0x3a2c10).setStrokeStyle(3, 0xffb020, 0.9).setDepth(DEPTH_FLOOR + 0.6).setVisible(false);
     this.genBarBack = this.add.rectangle(gp.x, gp.y - GENERATOR_RADIUS - 14, 78, 8, 0x2a1c06).setDepth(DEPTH_HUD - 1).setVisible(false);
     this.genBarFill = this.add.rectangle(gp.x - 39, gp.y - GENERATOR_RADIUS - 14, 78, 8, 0xffc94a).setOrigin(0, 0.5).setDepth(DEPTH_HUD - 1).setVisible(false);
-    this.genHud = this.pin(this.add.text(480, 74, '', { fontFamily: MONO, fontSize: '14px', color: '#ffc94a', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
+    this.genHud = this.pin(this.add.text(480, 134, '', { fontFamily: DISPLAY, fontSize: '14px', color: '#ffc94a', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
 
     // Captions: a bottom-centre stack of fading lines (built even when off; the
     // caption() call is gated so nothing is added unless the setting is on).
@@ -729,7 +799,7 @@ export class GameScene extends Phaser.Scene {
     // Load the once-ever "seen" set into memory so per-frame detection never hits storage.
     this.tipsSeen = loadSeenTips();
     this.tipText = this.add
-      .text(480, 64, '', { fontFamily: MONO, fontSize: '14px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#000c', align: 'center', wordWrap: { width: 620 } })
+      .text(480, 122, '', { fontFamily: DISPLAY, fontSize: '16px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#000b', align: 'center', wordWrap: { width: 620 } })
       .setOrigin(0.5)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD + 2)
@@ -741,7 +811,7 @@ export class GameScene extends Phaser.Scene {
     this.buildDraftUI();
     this.buildPauseUI();
     this.fpsText = this.pin(
-      this.add.text(16, 58, '', { fontFamily: MONO, fontSize: '12px', color: '#7dffa0', backgroundColor: '#0008' }).setScrollFactor(0).setDepth(DEPTH_HUD + 2).setVisible(false),
+      this.add.text(16, 78, '', { fontFamily: MONO, fontSize: '11px', color: '#7dffa0', backgroundColor: '#0008' }).setScrollFactor(0).setDepth(DEPTH_HUD + 2).setVisible(false),
       'tl',
     );
     this.buildCodRender();
@@ -846,16 +916,16 @@ export class GameScene extends Phaser.Scene {
    */
   private makeButton(bx: number, by: number, w: number, h: number, label: string, color: number, onTap: () => void): Phaser.GameObjects.Container {
     const css = '#' + color.toString(16).padStart(6, '0');
-    const bg = this.add.rectangle(0, 0, w, h, 0x0b140e, 0.94).setStrokeStyle(2, color, 0.85);
-    const t = this.add.text(0, 0, label, { fontFamily: MONO, fontSize: '16px', color: css, fontStyle: 'bold' }).setOrigin(0.5);
-    const c = this.add.container(bx, by, [bg, t]).setScrollFactor(0).setDepth(DEPTH_HUD + 4).setSize(w, h);
+    const bg = new GlassBox(this, 0, 0, w, h).paint({ fill: 0x0a0e14, fillAlpha: 0.88, stroke: color, strokeAlpha: 0.9, strokeWidth: 2, radius: h / 2, sheen: 0.06 });
+    const t = this.add.text(0, 0, label, { fontFamily: DISPLAY, fontSize: '19px', color: css, fontStyle: 'bold' }).setLetterSpacing(3).setOrigin(0.5);
+    const c = this.add.container(bx, by, [bg.g, t]).setScrollFactor(0).setDepth(DEPTH_HUD + 4).setSize(w, h);
     this.pin(c, 'mc');
     this.addTap(
       c,
       () => {
-        bg.setFillStyle(color, 0.35); // press flash
+        c.setScale(0.94); // press squash
+        this.tweens.add({ targets: c, scale: 1, duration: 140, ease: 'Quad.easeOut' });
         onTap();
-        this.time.delayedCall(120, () => bg.setFillStyle(0x0b140e, 0.94));
       },
       6,
       true, // modal-screen button (pause / game over)
@@ -868,24 +938,25 @@ export class GameScene extends Phaser.Scene {
    * indicator). Pool of 9 built on demand; each taps straight to its slot.
    */
   private updateWeaponChips(lp: PlayerState): void {
-    const show = this.touch.active && !this.state.gameOver;
+    const show = !this.state.gameOver;
     const n = show ? Math.min(9, lp.owned.length) : 0;
     while (this.weaponChips.length < n) {
       const i = this.weaponChips.length;
-      const bg = this.add.rectangle(0, 0, GameScene.CHIP_W, 40, 0x0c120e, 0.82).setStrokeStyle(1, 0x3a4a3e, 0.9);
-      const t = this.add.text(0, 0, '', { fontFamily: MONO, fontSize: '13px', color: '#cfd8d2', fontStyle: 'bold' }).setOrigin(0.5);
+      const bg = this.add.graphics();
+      const t = this.add.text(0, 0, '', { fontFamily: DISPLAY, fontSize: '13px', color: '#cfd8d2', fontStyle: 'bold' }).setOrigin(0.5);
       const c = this.add.container(0, 0, [bg, t]).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setSize(GameScene.CHIP_W, 40);
       this.addTap(c, () => this.inputCollector.requestWeaponSlot(i), 5);
-      this.weaponChips.push({ c, bg, t });
+      this.weaponChips.push({ c, bg, t, key: '' });
     }
     // The row lives between the weapon name/ammo text and the touch-button cluster;
     // chips shrink (min 54) to fit, and any that still don't fit stay reachable via WPN.
     const gap = 6;
-    const left = this.weaponHud.x + this.weaponHud.width + 14;
-    const avail = this.touch.clusterLeft - 12 - left;
+    const left = this.weaponPanel.x + this.weaponPanel.displayWidth + 12;
+    const right = this.touch.active ? this.touch.clusterLeft - 12 : this.lay.w - this.lay.safe.right - 16;
+    const avail = right - left;
     const cw = n > 0 ? Math.max(54, Math.min(GameScene.CHIP_W, Math.floor((avail - (n - 1) * gap) / n))) : GameScene.CHIP_W;
     const fit = Math.max(1, Math.min(n, Math.floor((avail + gap) / (cw + gap))));
-    const y = this.weaponHud.y + this.weaponHud.height / 2;
+    const y = this.weaponPanel.y + this.weaponPanel.displayHeight / 2;
     const maxChars = Math.max(3, Math.floor((cw - 10) / 7.8));
     this.weaponChips.forEach((chip, i) => {
       if (i >= n || i >= fit) {
@@ -894,10 +965,17 @@ export class GameScene extends Phaser.Scene {
       }
       const id = lp.owned[i];
       const sel = id === lp.weapon;
-      const name = WEAPONS[id].name;
+      const name = this.touch.active ? WEAPONS[id].name : `${i + 1}  ${WEAPONS[id].name}`;
       chip.c.setPosition(left + i * (cw + gap) + cw / 2, y).setVisible(true).setSize(cw, 40);
-      chip.t.setText(name.length > maxChars ? name.slice(0, maxChars - 1) + '…' : name).setColor(sel ? '#ffe08a' : '#cfd8d2');
-      chip.bg.setSize(cw, 40).setStrokeStyle(sel ? 2 : 1, sel ? 0xf2c14e : 0x3a4a3e, 0.95).setFillStyle(sel ? 0x2a2410 : 0x0c120e, 0.82);
+      chip.t.setText((name.length > maxChars ? name.slice(0, maxChars - 1) + '…' : name).toUpperCase()).setColor(sel ? '#ffe08a' : '#b9c2cc');
+      const key = `${cw}|${sel}`;
+      if (chip.key !== key) {
+        chip.key = key;
+        chip.bg.clear();
+        drawGlass(chip.bg, -cw / 2, -20, cw, 40, sel
+          ? { fill: 0x3a2a08, fillAlpha: 0.85, stroke: 0xf2c14e, strokeAlpha: 0.95, strokeWidth: 2, radius: 12, sheen: 0.07 }
+          : { ...GLASS, fillAlpha: 0.7, radius: 12 });
+      }
     });
     // seeded-run strip sits above the chip row on touch
     if (this.dailyHud && this.touch.active) {
@@ -964,12 +1042,12 @@ export class GameScene extends Phaser.Scene {
     const dim = this.add.rectangle(480, 270, 960, 540, 0x02040a, 0.7).setScrollFactor(0).setDepth(DEPTH_HUD + 3).setVisible(false);
     this.fullRects.push(dim);
     const title = this.pin(
-      this.add.text(480, 205, 'PAUSED', { fontFamily: MONO, fontSize: '40px', color: '#e8eef2', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD + 4).setVisible(false),
+      this.add.text(480, 205, 'PAUSED', { fontFamily: DISPLAY, fontSize: '52px', color: '#e8eef2', fontStyle: 'bold' }).setLetterSpacing(12).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD + 4).setVisible(false),
       'mc',
     );
     const note = this.pin(
       this.add
-        .text(480, 248, this.role === 'solo' ? '' : 'co-op: the world keeps running while this menu is open', { fontFamily: MONO, fontSize: '13px', color: '#8a9a90' })
+        .text(480, 248, this.role === 'solo' ? '' : 'co-op: the world keeps running while this menu is open', { fontFamily: DISPLAY, fontSize: '13px', color: '#8a9a90' })
         .setOrigin(0.5)
         .setScrollFactor(0)
         .setDepth(DEPTH_HUD + 4)
@@ -982,9 +1060,11 @@ export class GameScene extends Phaser.Scene {
     this.pauseUi = { show: (on) => parts.forEach((o) => o.setVisible(on)) };
     this.pauseUi.show(false);
     // touch pause button, top-right just left of the minimap
-    const bg = this.add.rectangle(0, 0, 44, 40, 0x0b140e, 0.8).setStrokeStyle(2, 0x9fb4d8, 0.7);
-    const t = this.add.text(0, 0, 'II', { fontFamily: MONO, fontSize: '18px', color: '#e8eef2', fontStyle: 'bold' }).setOrigin(0.5);
-    this.pauseBtn = this.pin(this.add.container(712, 34, [bg, t]).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setSize(44, 40).setVisible(false), 'tr');
+    const bg = this.add.graphics();
+    drawGlass(bg, -22, -22, 44, 44, { ...GLASS, fillAlpha: 0.7, radius: 14 });
+    const t = this.add.graphics();
+    drawIcon(t, 'pause', 22, 0xe8eef2, 0.95);
+    this.pauseBtn = this.pin(this.add.container(708, 34, [bg, t]).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setSize(44, 44).setVisible(false), 'tr');
     this.addTap(this.pauseBtn, () => this.setPaused(true), 8);
     this.input.keyboard!.on('keydown-ESC', () => this.setPaused(!this.paused));
     this.input.keyboard!.on('keydown-P', () => this.setPaused(!this.paused));
@@ -1060,11 +1140,70 @@ export class GameScene extends Phaser.Scene {
     this.inputCollector.requestPlaceKind(kind, lp.pos.x + Math.cos(a0) * 100, lp.pos.y + Math.sin(a0) * 100);
   }
 
+  /**
+   * Desktop: a drawn reticle follows the mouse (the OS cursor is hidden over the game)
+   * and snaps into an X for a moment on every confirmed hit. Touch devices use the
+   * target ring instead, so nothing is drawn there.
+   */
+  private updateCrosshair(hit: boolean): void {
+    if (this.touch.active) {
+      this.crosshair?.setVisible(false);
+      return;
+    }
+    if (!this.crosshair) {
+      this.crosshair = this.add.graphics().setScrollFactor(0).setDepth(DEPTH_HUD + 6);
+      this.game.canvas.style.cursor = 'none';
+    }
+    const p = this.input.activePointer;
+    const g = this.crosshair.clear().setPosition(p.x, p.y).setVisible(true);
+    const col = hit ? 0xffffff : 0xffd2c8;
+    g.lineStyle(2, 0x000000, 0.45);
+    g.strokeCircle(0, 0, 9);
+    g.lineStyle(1.5, col, 0.95);
+    g.strokeCircle(0, 0, 9);
+    g.fillStyle(col, 1).fillCircle(0, 0, 1.6);
+    if (hit) {
+      g.lineStyle(2.5, 0xffffff, 1);
+      for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) g.lineBetween(a * 6, b * 6, a * 13, b * 13);
+    }
+  }
+
+  /** Brass: a casing kicks out sideways from the gun, spins, drops and fades (pooled). */
+  private ejectCasing(x: number, y: number, aim: number): void {
+    const c = this.casings.find((k) => !k.visible) ?? (this.casings.length < 40 ? this.add.rectangle(0, 0, 5, 2.4, 0xd8ac4e).setDepth(DEPTH_FLOOR + 0.8) : null);
+    if (!c) return;
+    if (!this.casings.includes(c)) this.casings.push(c);
+    const side = aim + Math.PI / 2 + (Math.random() - 0.5) * 0.6; // ejection port: to the right of the aim
+    const d = 22 + Math.random() * 18;
+    c.setPosition(x + Math.cos(aim) * 10, y + Math.sin(aim) * 10).setRotation(Math.random() * 6).setAlpha(1).setVisible(true).setFillStyle(0xd8ac4e);
+    this.tweens.killTweensOf(c);
+    this.tweens.add({ targets: c, x: c.x + Math.cos(side) * d, y: c.y + Math.sin(side) * d, rotation: c.rotation + 7 + Math.random() * 5, duration: 260, ease: 'Quad.easeOut' });
+    this.tweens.add({ targets: c, alpha: 0, delay: 700, duration: 500, onComplete: () => c.setVisible(false) });
+  }
+
   /** Leave the run and go back to the lobby (drops any co-op connection). */
   private backToLobby(): void {
     this.hostNet?.destroy();
     this.guestNet?.destroy();
     window.location.href = window.location.pathname; // strip debug params → lobby
+  }
+
+  /**
+   * Split rendering between the two cameras, once per new object: screen-space objects
+   * (scrollFactor 0) draw only on the unzoomed UI camera; everything in the world draws
+   * only on the zoomed main camera. The darkness RT is the exception — it is screen-space
+   * but must zoom with the world, because its light holes are cut in world units.
+   */
+  private routeCameras(): void {
+    if (!this.uiCam) return;
+    const main = this.cameras.main.id;
+    const ui = this.uiCam.id;
+    for (const o of this.children.list) {
+      if (this.routed.has(o)) continue;
+      this.routed.add(o);
+      const sf = (o as unknown as { scrollFactorX?: number }).scrollFactorX;
+      o.cameraFilter = sf === 0 && o !== this.darkRT ? main : ui; // the camera(s) that must NOT draw it
+    }
   }
 
   /** Screen point → base (960×540) coords of the centre-pinned overlays (shop/draft). */
@@ -1084,6 +1223,7 @@ export class GameScene extends Phaser.Scene {
     const cssW = this.game.canvas?.getBoundingClientRect().width ?? w;
     this.lay = makeLayout(w, h, cssInsetsToGame(readSafeInsetsCss(), cssW, w));
     this.cameras.main.setSize(w, h);
+    this.uiCam?.setSize(w, h);
     for (const p of this.pinned) {
       const q = place(this.lay, p.a, p.bx, p.by);
       p.obj.setPosition(q.x, q.y);
@@ -1160,7 +1300,7 @@ export class GameScene extends Phaser.Scene {
     this.captionLast = text;
     this.captionLastAt = now;
     const t = this.add
-      .text(0, 0, text, { fontFamily: MONO, fontSize: '15px', color: '#e8eef2', fontStyle: 'bold', backgroundColor: '#000a', align: 'center' })
+      .text(0, 0, text, { fontFamily: DISPLAY, fontSize: '15px', color: '#e8eef2', fontStyle: 'bold', backgroundColor: '#0a0e14d0', align: 'center' })
       .setOrigin(0.5, 1)
       .setPadding(8, 4, 8, 4)
       .setAlpha(0.98);
@@ -1282,8 +1422,13 @@ export class GameScene extends Phaser.Scene {
     const top = 282 - panelH / 2;
     const gridTop = top + 36;
     this.shopRoot = this.pin(this.add.container(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD + 2).setVisible(false), 'mc');
-    const panel = this.add.rectangle(480, top + panelH / 2, panelW, panelH, 0x06100b, 0.92).setStrokeStyle(1, 0x2b4a34);
-    const title = this.add.text(480, top + 18, 'SHOP  ·  between waves', { fontFamily: MONO, fontSize: '14px', color: '#8fef9f' }).setOrigin(0.5);
+    const panel = this.add
+      .image(480, top + panelH / 2, glassTexture(this, `shop_panel_${panelW}x${panelH}`, panelW, panelH, { ...GLASS, fillAlpha: 0.88, radius: 18, sheen: 0.035 }))
+      .setOrigin(0.5);
+    const title = this.add
+      .text(480, top + 19, 'SHOP  ·  BETWEEN WAVES', { fontFamily: DISPLAY, fontSize: '15px', color: '#dfe9e2', fontStyle: 'bold' })
+      .setLetterSpacing(4)
+      .setOrigin(0.5);
     this.shopRoot.add([panel, title]);
     this.shopPanelRect = { x0: 480 - panelW / 2, y0: top, x1: 480 + panelW / 2, y1: top + panelH };
     cells.forEach((cell, i) => {
@@ -1291,16 +1436,16 @@ export class GameScene extends Phaser.Scene {
       const lastAlone = i === cells.length - 1 && cells.length % 2 === 1;
       const cx = lastAlone ? 480 : 480 - gridW / 2 + (i % 2) * (cellW + gapX) + cellW / 2;
       const cy = gridTop + r * (cellH + gapY) + cellH / 2;
-      const bg = this.add.rectangle(cx, cy, cellW, cellH, 0x101a12).setStrokeStyle(1, 0x233);
-      const label = this.add.text(cx - cellW / 2 + 10, cy, '', { fontFamily: MONO, fontSize: '14px', color: '#cfe8d4' }).setOrigin(0, 0.5);
-      const cost = this.add.text(cx + cellW / 2 - 10, cy, '', { fontFamily: MONO, fontSize: '14px', color: '#cfe8d4', fontStyle: 'bold' }).setOrigin(1, 0.5);
-      this.shopRoot.add([bg, label, cost]);
-      if (cell.def) bg.setStrokeStyle(1, 0x5a4a20); // defences read as their own group
+      const bg = new GlassBox(this, cx, cy, cellW, cellH);
+      const label = this.add.text(cx - cellW / 2 + 12, cy, '', { fontFamily: DISPLAY, fontSize: '16px', color: '#cfe8d4', fontStyle: 'bold' }).setOrigin(0, 0.5);
+      const cost = this.add.text(cx + cellW / 2 - 12, cy, '', { fontFamily: DISPLAY, fontSize: '16px', color: '#cfe8d4', fontStyle: 'bold' }).setOrigin(1, 0.5);
+      this.shopRoot.add([bg.g, label, cost]);
       this.shopButtons.push({ bg, label, cost, item: cell.item, def: cell.def });
       this.shopHit.push({ x0: cx - cellW / 2, y0: cy - cellH / 2 - gapY / 2, x1: cx + cellW / 2, y1: cy + cellH / 2 + gapY / 2, i: cell.item, def: cell.def });
     });
     const hint = this.add
-      .text(480, gridTop + gridH + 15, this.touch.active ? 'tap to buy' : 'click to buy', { fontFamily: MONO, fontSize: '11px', color: '#4d6b55' })
+      .text(480, gridTop + gridH + 15, this.touch.active ? 'TAP TO BUY' : 'CLICK TO BUY', { fontFamily: DISPLAY, fontSize: '11px', color: '#6f7d74', fontStyle: 'bold' })
+      .setLetterSpacing(3)
       .setOrigin(0.5);
     this.shopRoot.add(hint);
   }
@@ -1311,7 +1456,7 @@ export class GameScene extends Phaser.Scene {
     // dim stays centred at local (480,270) under the 'mc' pin; relayout() sizes it to the full view
     const dim = this.add.rectangle(480, 270, 960, 540, 0x02040a, 0.62);
     this.draftDim = dim;
-    const title = this.add.text(480, 150, 'CHOOSE A PERK', { fontFamily: MONO, fontSize: '26px', color: '#ffd45e', fontStyle: 'bold' }).setOrigin(0.5);
+    const title = this.add.text(480, 150, 'CHOOSE A PERK', { fontFamily: DISPLAY, fontSize: '32px', color: '#ffe3a0', fontStyle: 'bold' }).setLetterSpacing(6).setOrigin(0.5);
     this.draftRoot.add([dim, title]);
     const cw = 220;
     const gap = 24;
@@ -1319,14 +1464,14 @@ export class GameScene extends Phaser.Scene {
     const startX = 480 - total / 2;
     for (let i = 0; i < 3; i++) {
       const cx = startX + i * (cw + gap) + cw / 2;
-      const bg = this.add.rectangle(cx, 300, cw, 170, 0x0c140f, 0.98).setStrokeStyle(2, 0x3ea45a);
-      const t = this.add.text(cx, 250, '', { fontFamily: MONO, fontSize: '17px', color: '#cfe8d4', fontStyle: 'bold', align: 'center', wordWrap: { width: cw - 20 } }).setOrigin(0.5);
-      const b = this.add.text(cx, 320, '', { fontFamily: MONO, fontSize: '13px', color: '#8fef9f', align: 'center', wordWrap: { width: cw - 24 } }).setOrigin(0.5);
+      const bg = new GlassBox(this, cx, 300, cw, 170);
+      const t = this.add.text(cx, 247, '', { fontFamily: DISPLAY, fontSize: '19px', color: '#cfe8d4', fontStyle: 'bold', align: 'center', wordWrap: { width: cw - 44 } }).setLetterSpacing(1).setOrigin(0.5);
+      const b = this.add.text(cx, 322, '', { fontFamily: DISPLAY, fontSize: '15px', color: '#b9c4bd', fontStyle: 'bold', align: 'center', wordWrap: { width: cw - 28 } }).setOrigin(0.5);
       // banish (✕) affordance in the card's top-right corner
       const bxX = cx + cw / 2 - 18;
       const bxY = 300 - 85 + 18;
-      const banish = this.add.text(bxX, bxY, '✕', { fontFamily: MONO, fontSize: '20px', color: '#c0554d', fontStyle: 'bold' }).setOrigin(0.5);
-      this.draftRoot.add([bg, t, b, banish]);
+      const banish = this.add.text(bxX, bxY, '✕', { fontFamily: DISPLAY, fontSize: '20px', color: '#c0554d', fontStyle: 'bold' }).setOrigin(0.5);
+      this.draftRoot.add([bg.g, t, b, banish]);
       this.draftCards.push({ bg, title: t, body: b, banish });
       this.draftHit.push({ x0: cx - cw / 2, y0: 300 - 85, x1: cx + cw / 2, y1: 300 + 85, i });
       // thumb-sized ✕ target (40 units ≈ 33 pt); tested before the card pick
@@ -1334,12 +1479,12 @@ export class GameScene extends Phaser.Scene {
     }
     // reroll button below the cards
     const ry = 300 + 85 + 36;
-    const rbg = this.add.rectangle(480, ry, 220, 42, 0x101a12).setStrokeStyle(1, 0x3ea45a);
-    const rlabel = this.add.text(480, ry, '', { fontFamily: MONO, fontSize: '14px', color: '#cfe8d4', fontStyle: 'bold' }).setOrigin(0.5);
-    this.draftRoot.add([rbg, rlabel]);
+    const rbg = new GlassBox(this, 480, ry, 220, 42);
+    const rlabel = this.add.text(480, ry, '', { fontFamily: DISPLAY, fontSize: '16px', color: '#cfe8d4', fontStyle: 'bold' }).setLetterSpacing(2).setOrigin(0.5);
+    this.draftRoot.add([rbg.g, rlabel]);
     this.rerollBtn = { bg: rbg, label: rlabel };
     this.rerollHit = { x0: 480 - 110, y0: ry - 21, x1: 480 + 110, y1: ry + 21 };
-    const hint = this.add.text(480, ry + 34, 'reroll rolls new options  ·  ✕ banishes a perk for the run', { fontFamily: MONO, fontSize: '11px', color: '#4d6b55' }).setOrigin(0.5);
+    const hint = this.add.text(480, ry + 34, 'reroll rolls new options  ·  ✕ banishes a perk for the run', { fontFamily: DISPLAY, fontSize: '11px', color: '#4d6b55' }).setOrigin(0.5);
     this.draftRoot.add(hint);
   }
 
@@ -1349,27 +1494,27 @@ export class GameScene extends Phaser.Scene {
       const color = KIND_COLOR[it.kind] ?? 0xffffff;
       const icon = this.add.star(it.x, it.y, 4, 6, 15, color, 0.9).setDepth(DEPTH_FLOOR + 0.7);
       const label = this.add
-        .text(it.x, it.y - 28, it.label.toUpperCase(), { fontFamily: MONO, fontSize: '12px', color: '#cfe8d4', fontStyle: 'bold' })
+        .text(it.x, it.y - 28, it.label.toUpperCase(), { fontFamily: DISPLAY, fontSize: '12px', color: '#cfe8d4', fontStyle: 'bold' })
         .setOrigin(0.5)
         .setDepth(DEPTH_HUD - 2);
       this.codMarkers.push({ icon, label });
     }
     this.boxRevealIcon = this.add.image(0, 0, 'wpn_pistol').setDepth(DEPTH_HUD - 1).setVisible(false);
     this.boxRevealLabel = this.add
-      .text(0, 0, '', { fontFamily: MONO, fontSize: '11px', color: '#ffffff', fontStyle: 'bold' })
+      .text(0, 0, '', { fontFamily: DISPLAY, fontSize: '11px', color: '#ffffff', fontStyle: 'bold' })
       .setOrigin(0.5)
       .setDepth(DEPTH_HUD - 1)
       .setVisible(false);
     this.codPrompt = this.add
-      .text(480, 424, '', { fontFamily: MONO, fontSize: '16px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#000a' })
+      .text(480, 424, '', { fontFamily: DISPLAY, fontSize: '16px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#0a0e14d0' })
       .setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setPadding(7, 4, 7, 4).setVisible(false);
     this.pin(this.codPrompt, 'bc');
     this.codNotice = this.add
-      .text(480, 120, '', { fontFamily: MONO, fontSize: '30px', color: '#ffcf4e', fontStyle: 'bold' })
+      .text(480, 200, '', { fontFamily: DISPLAY, fontSize: '34px', color: '#ffcf4e', fontStyle: 'bold' })
       .setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setVisible(false);
     this.pin(this.codNotice, 'tc');
     this.codStatus = this.add
-      .text(228, 16, '', { fontFamily: MONO, fontSize: '13px', color: '#8affbf', fontStyle: 'bold' })
+      .text(16, 56, '', { fontFamily: DISPLAY, fontSize: '14px', color: '#8affbf', fontStyle: 'bold' })
       .setScrollFactor(0).setDepth(DEPTH_HUD);
     this.pin(this.codStatus, 'tl');
   }
@@ -1378,7 +1523,7 @@ export class GameScene extends Phaser.Scene {
   private buildDeployUI(): void {
     // screen-space build bar (bottom-centre); shown only while a build kind is selected
     this.buildBar = this.add
-      .text(480, 452, '', { fontFamily: MONO, fontSize: '14px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#000a', align: 'center' })
+      .text(480, 452, '', { fontFamily: DISPLAY, fontSize: '14px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#0a0e14d0', align: 'center' })
       .setOrigin(0.5)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD + 1)
@@ -1591,7 +1736,7 @@ export class GameScene extends Phaser.Scene {
     this.sfx('whoosh', 0.6, 0.7); // low, packing-up whoosh — distinct from a spin
     const ghost = this.add.star(x, y, 4, 6, 15, 0xffcf4e, 0.9).setDepth(DEPTH_HUD - 2);
     const tag = this.add
-      .text(x, y - 30, '☒ BOX LEFT', { fontFamily: MONO, fontSize: '13px', color: '#ffcf4e', fontStyle: 'bold' })
+      .text(x, y - 30, '☒ BOX LEFT', { fontFamily: DISPLAY, fontSize: '13px', color: '#ffcf4e', fontStyle: 'bold' })
       .setOrigin(0.5)
       .setDepth(DEPTH_HUD - 2);
     this.tweens.add({
@@ -1616,7 +1761,7 @@ export class GameScene extends Phaser.Scene {
       if (!node) {
         const g = this.add.star(pu.x, pu.y, 5, 7, 16, puColor, 0.95).setDepth(1);
         const tx = this.add
-          .text(pu.x, pu.y, style.s, { fontFamily: MONO, fontSize: '10px', color: '#101010', fontStyle: 'bold' })
+          .text(pu.x, pu.y, style.s, { fontFamily: DISPLAY, fontSize: '10px', color: '#101010', fontStyle: 'bold' })
           .setOrigin(0.5).setDepth(2);
         node = { g, t: tx };
         this.powerupNodes.set(pu.id, node);
@@ -1703,10 +1848,18 @@ export class GameScene extends Phaser.Scene {
     });
     this.touch.apply(input, this.local().pos);
     const tgt = this.touch.target;
+    this.hitMarkT = Math.max(0, this.hitMarkT - dt);
+    const hit = this.hitMarkT > 0;
     if (this.reticle) {
       this.reticle.setVisible(!!tgt);
-      if (tgt) this.reticle.setPosition(tgt.x, tgt.y).setScale(1 + 0.08 * Math.sin(this.time.now / 90));
+      if (tgt) {
+        this.reticle
+          .setPosition(tgt.x, tgt.y)
+          .setScale(hit ? 1.25 : 1 + 0.08 * Math.sin(this.time.now / 90))
+          .setStrokeStyle(hit ? 3 : 2, hit ? 0xffffff : 0xff6a5a, hit ? 1 : 0.9);
+      }
     }
+    this.updateCrosshair(hit);
     this.updateFps(dt);
     if (this.bench) this.benchTick(input, deltaMs);
     // don't fire the weapon when clicking a shop button or picking a perk
@@ -1759,6 +1912,7 @@ export class GameScene extends Phaser.Scene {
       this.kickCamera(38 + kick * 14, Math.min(0.004, 0.0007 * kick * dmgFeel));
       const fx = now.pos.x + Math.cos(now.aimAngle) * 30;
       const fy = now.pos.y + Math.sin(now.aimAngle) * 30;
+      if (wdef.kind !== 'melee' && now.weapon !== 'raygun' && now.weapon !== 'rpg') this.ejectCasing(now.pos.x, now.pos.y, now.aimAngle);
       const flash = this.add.image(fx, fy, 'muzzle').setRotation(now.aimAngle).setAlpha(0.95);
       this.setSpriteHeight(flash, 20 + 14 * dmgFeel); // bigger guns flash bigger
       this.time.delayedCall(45, () => flash.destroy());
@@ -1995,6 +2149,7 @@ export class GameScene extends Phaser.Scene {
     let hitKick = 0; // strongest per-hit camera kick this frame (max, not sum → no pile-up)
     for (const e of this.state.enemies) {
       if (e.hitFlash > 0.065) {
+        this.hitMarkT = 0.14; // confirmed hit → the reticle/crosshair flashes
         // Impact punch (hit-stop, RENDER-ONLY): a brief squash-and-stretch on the struck
         // body + a tiny camera kick. The sim tick is never paused/scaled, so co-op stays
         // deterministic — this only tweens the Phaser sprite's scale.
@@ -2085,13 +2240,18 @@ export class GameScene extends Phaser.Scene {
   }
 
   private banner(text: string, color: string): void {
+    const y = place(this.lay, 'mc', 480, 196).y;
     const t = this.add
-      .text(this.lay.cx, place(this.lay, 'mc', 480, 190).y, text, { fontFamily: MONO, fontSize: '42px', color, fontStyle: 'bold' })
-      .setOrigin(0.5)
-      .setScrollFactor(0)
-      .setDepth(DEPTH_HUD)
-      .setAlpha(0);
-    this.tweens.add({ targets: t, alpha: 1, duration: 250, yoyo: true, hold: 1100, onComplete: () => t.destroy() });
+      .text(0, 0, text, { fontFamily: DISPLAY, fontSize: '58px', color, fontStyle: 'bold' })
+      .setLetterSpacing(12)
+      .setOrigin(0.5);
+    const hex = Phaser.Display.Color.HexStringToColor(color).color;
+    const line = this.add.rectangle(0, 36, Math.max(140, t.width * 0.8), 3, hex, 0.9).setScale(0, 1);
+    const glow = this.add.rectangle(0, 36, Math.max(140, t.width * 0.8), 9, hex, 0.18).setScale(0, 1);
+    const c = this.add.container(this.lay.cx, y + 14, [glow, line, t]).setScrollFactor(0).setDepth(DEPTH_HUD).setAlpha(0);
+    this.tweens.add({ targets: c, alpha: 1, y, duration: 280, ease: 'Cubic.easeOut' });
+    this.tweens.add({ targets: [line, glow], scaleX: 1, duration: 520, delay: 120, ease: 'Cubic.easeOut' });
+    this.tweens.add({ targets: c, alpha: 0, y: y - 10, delay: 1500, duration: 380, ease: 'Cubic.easeIn', onComplete: () => c.destroy() });
   }
 
   private static readonly FOG_CELL = 160; // px of world per fog cell
@@ -2130,8 +2290,7 @@ export class GameScene extends Phaser.Scene {
       this.minimapDirty = false;
       const g = this.minimapG;
       g.clear();
-      g.fillStyle(0x05060a, 0.72);
-      g.fillRect(mx - 4, my - 4, 208 + 8, this.mapH * scale + 8);
+      drawGlass(g, mx - 8, my - 8, 208 + 16, this.mapH * scale + 16, { ...GLASS, fillAlpha: 0.66, radius: 12 });
       g.fillStyle(0x555b66, 0.9);
       for (const w of this.state.walls) {
         g.fillRect(mx + w.x * scale, my + w.y * scale, Math.max(1, w.w * scale), Math.max(1, w.h * scale));
@@ -2186,7 +2345,7 @@ export class GameScene extends Phaser.Scene {
         const chevron = this.add.triangle(p.x, p.y, 0, 0, 16, 0, 8, 13, kc, 1).setDepth(DEPTH_HUD - 4);
         const dot = this.add.circle(p.x, p.y, 5, kc, 0.85).setStrokeStyle(2, oc, 1).setDepth(DEPTH_HUD - 4);
         const label = this.add
-          .text(p.x, p.y, PING_KIND_LABEL[p.kind] ?? '', { fontFamily: MONO, fontSize: '11px', fontStyle: 'bold' })
+          .text(p.x, p.y, PING_KIND_LABEL[p.kind] ?? '', { fontFamily: DISPLAY, fontSize: '11px', fontStyle: 'bold' })
           .setOrigin(0.5, 1)
           .setDepth(DEPTH_HUD - 4);
         node = { chevron, dot, label };
@@ -2220,7 +2379,7 @@ export class GameScene extends Phaser.Scene {
       const back = this.add.rectangle(0, 0, 46, 5, 0x1a0505, 0.85).setDepth(DEPTH_HUD - 5);
       const fill = this.add.rectangle(0, 0, 46, 5, 0x4bd06a, 1).setOrigin(0, 0.5).setDepth(DEPTH_HUD - 5);
       const name = this.add
-        .text(0, 0, '', { fontFamily: MONO, fontSize: '10px', fontStyle: 'bold' })
+        .text(0, 0, '', { fontFamily: DISPLAY, fontSize: '10px', fontStyle: 'bold' })
         .setOrigin(0.5, 1)
         .setDepth(DEPTH_HUD - 5);
       hud = { back, fill, name };
@@ -2387,26 +2546,64 @@ export class GameScene extends Phaser.Scene {
     const flicker = 1 + Math.sin(this.state.time * 13) * 0.012 + Math.sin(this.state.time * 47) * 0.008;
     const coneLen = FLASHLIGHT_RANGE * 1.12 * flicker;
     this.darkRT.clear();
-    this.darkRT.fill(0x05060a, 0.94);
+    this.darkRT.fill(0x04060c, 0.94); // a hair bluer: the grade turns it into a cold night
+    const warm = (pool: Phaser.GameObjects.Image[], i: number, key: string, ox0: number): Phaser.GameObjects.Image => {
+      let img = pool[i];
+      if (!img) {
+        img = this.add.image(0, 0, key).setOrigin(ox0, 0.5).setBlendMode(Phaser.BlendModes.ADD).setDepth(DEPTH_DARK + 0.2);
+        pool[i] = img;
+      }
+      return img;
+    };
+    this.warmCones.forEach((c) => c.setVisible(false));
+    this.warmGlows.forEach((g) => g.setVisible(false));
+    this.warmFlares.forEach((f) => f.setVisible(false));
     players.forEach((pl, i) => {
       if (!pl.alive) return;
       const src = srcOf(i, pl);
       const { x: px, y: py } = posOf(i, pl);
       this.glowImg.setPosition(px - ox, py - oy).setDisplaySize(AMBIENT_RADIUS * 2.9, AMBIENT_RADIUS * 2.9).setAlpha(1);
       this.darkRT.erase(this.glowImg);
+      // warm halo around the survivor (felt more than seen)
+      warm(this.warmGlows, i, 'light_glow', 0.5)
+        .setPosition(px, py)
+        .setDisplaySize(AMBIENT_RADIUS * 2.4, AMBIENT_RADIUS * 2.4)
+        .setTint(0xffd8a8)
+        .setAlpha(0.07)
+        .setVisible(true);
       if (!src.downed) {
+        const coneW = 2 * Math.tan(FLASHLIGHT_HALF_ANGLE) * coneLen * 1.35;
         this.coneImg
           .setPosition(px - ox, py - oy)
           .setRotation(src.aimAngle)
-          .setDisplaySize(coneLen, 2 * Math.tan(FLASHLIGHT_HALF_ANGLE) * coneLen * 1.35);
+          .setDisplaySize(coneLen, coneW);
         this.darkRT.erase(this.coneImg);
+        // the beam itself: a warm, faintly volumetric pool of light over the floor
+        warm(this.warmCones, i, 'light_cone', 0.028)
+          .setPosition(px, py)
+          .setRotation(src.aimAngle)
+          .setDisplaySize(coneLen, coneW)
+          .setTint(0xffcf8f)
+          .setAlpha(0.13 * flicker)
+          .setVisible(true);
       }
     });
+    let fi = 0;
     for (const pulse of this.lightPulses) {
       pulse.life -= dt;
-      const s = pulse.size * (0.6 + 0.4 * (pulse.life / pulse.max));
-      this.glowImg.setPosition(pulse.x - ox, pulse.y - oy).setDisplaySize(s, s).setAlpha(Math.max(0, pulse.life / pulse.max));
+      const k = Math.max(0, pulse.life / pulse.max);
+      const s = pulse.size * (0.6 + 0.4 * k);
+      this.glowImg.setPosition(pulse.x - ox, pulse.y - oy).setDisplaySize(s, s).setAlpha(k);
       this.darkRT.erase(this.glowImg);
+      // muzzle flashes / explosions flare warm over the dark (a cheap stand-in for bloom)
+      if (fi < 10) {
+        warm(this.warmFlares, fi++, 'light_glow', 0.5)
+          .setPosition(pulse.x, pulse.y)
+          .setDisplaySize(s * 0.9, s * 0.9)
+          .setTint(0xffa850)
+          .setAlpha(0.32 * k)
+          .setVisible(true);
+      }
     }
     this.lightPulses = this.lightPulses.filter((f) => f.life > 0);
     const x = lx;
@@ -2535,61 +2732,90 @@ export class GameScene extends Phaser.Scene {
       })),
     );
 
-    this.hpFill.width = 200 * Math.max(0, lp.hp / PLAYER_MAX_HP);
+    // HP bar: a white "damage chip" lingers where the HP was, then drains to the new value.
+    const hpFrac = Math.max(0, Math.min(1, lp.hp / effectiveMaxHp(this.state)));
+    if (hpFrac < this.hpShown - 1e-4) this.hpChipHold = 0.45;
+    this.hpShown = hpFrac;
+    if (this.hpChip < hpFrac) this.hpChip = hpFrac;
+    else if ((this.hpChipHold -= dt) <= 0) this.hpChip = Math.max(hpFrac, this.hpChip - dt * 0.8);
+    const low = hpFrac < 0.3 && lp.hp > 0;
+    const beat = 0.5 + 0.5 * Math.sin(this.state.time * 9);
+    this.hpG.clear();
+    drawBar(this.hpG, 16, 16, 238, 16, hpFrac, this.settings.highContrast ? 0xff4d4d : low ? 0xff2f2f : 0xd83a3f, {
+      chip: this.hpChip,
+      chipColor: 0xffe3e3,
+      glow: low ? 0.18 + 0.22 * beat : 0,
+    });
+    this.hpText.setText(String(Math.max(0, Math.ceil(lp.hp)))).setColor(low ? '#ff8f8f' : '#ffffff');
     // A9: Zed-Time charge meter — fills with kills, glows [X] READY when full,
     // and shows the live countdown while the slow-mo window is running.
     const zc = Math.max(0, Math.min(1, this.state.zedCharge));
+    this.zedG.clear();
     if (this.state.zedTime > 0) {
-      this.zedMeterFill.width = 200;
-      this.zedMeterFill.setFillStyle(0x8affff);
+      drawBar(this.zedG, 16, 37, 238, 8, 1, 0x8affff, { glow: 0.3 });
       this.zedMeterLabel.setText(`ZED-TIME ${this.state.zedTime.toFixed(1)}s`).setColor('#8affff').setAlpha(1);
     } else if (zc >= 1) {
       const glow = 0.55 + 0.45 * Math.sin(this.state.time * 6);
-      this.zedMeterFill.width = 200;
-      this.zedMeterFill.setFillStyle(0x6fd0ff);
-      this.zedMeterLabel.setText(this.touch.active ? 'ZED-TIME  READY · tap ZED' : 'ZED-TIME  [X] READY').setColor('#bfe8ff').setAlpha(glow);
+      drawBar(this.zedG, 16, 37, 238, 8, 1, 0x6fd0ff, { glow: 0.15 + 0.25 * glow });
+      this.zedMeterLabel.setText(this.touch.active ? 'ZED READY' : 'ZED READY  [X]').setColor('#bfe8ff').setAlpha(0.6 + 0.4 * glow);
     } else {
-      this.zedMeterFill.width = 200 * zc;
-      this.zedMeterFill.setFillStyle(0x2b6bff);
+      drawBar(this.zedG, 16, 37, 238, 8, zc, 0x3d7bff);
       this.zedMeterLabel.setText(`ZED ${Math.floor(zc * 100)}%`).setColor('#6f9fd0').setAlpha(1);
     }
     const w = this.state.wave;
-    const status = w.phase === 'intermission' ? `next in ${Math.ceil(w.timer)}s` : `${this.state.enemies.length} left`;
+    const intermission = w.phase === 'intermission';
+    const status = intermission ? `NEXT WAVE · ${Math.ceil(w.timer)}` : `${this.state.enemies.length} LEFT · ${w.killsThisWave} KILLS`;
     const squad = this.state.players.filter((q) => q.alive).length;
-    const squadTag = this.role === 'solo' ? '' : `  ·  squad ${squad}`;
-    this.hud.setText(`WAVE ${w.index}  ·  ${status}  ·  kills ${w.killsThisWave}${squadTag}`);
+    const squadTag = this.role === 'solo' ? '' : ` · SQUAD ${squad}`;
+    this.waveNum.setText(String(w.index));
+    this.hud.setText(`${status}${squadTag}`).setColor(this.settings.highContrast ? '#ffffff' : intermission ? '#8fef9f' : '#ff9e8f');
 
     const ammo = def.startAmmo === undefined ? '∞' : String(Math.ceil(lp.ammo[def.id] ?? 0));
-    // touch: the slot list becomes tappable chips (updateWeaponChips); keyboard keeps the text list
-    const slots = this.touch.active ? '' : lp.owned.map((id, i) => `${i + 1}:${WEAPONS[id].name}${id === lp.weapon ? '*' : ''}`).join('  ');
+    // owned weapons render as chips beside the panel (tap / click / number keys)
     this.updateWeaponChips(lp);
     const hudSkin = weaponSkin(lp.weapon);
-    this.weaponIcon.setTexture(hudSkin.key);
-    if (hudSkin.tint !== null) this.weaponIcon.setTint(hudSkin.tint);
-    else this.weaponIcon.clearTint();
-    this.setSpriteHeight(this.weaponIcon, 34);
+    // HUD shows a clean light silhouette (the sprite art is dark-on-dark at this size);
+    // the skin's rarity tint, when there is one, colours the silhouette instead.
+    this.weaponIcon.setTexture(hudSkin.key).setTintFill(hudSkin.tint ?? 0xdde3ea);
+    this.setSpriteHeight(this.weaponIcon, 26);
     // B7 — show the held weapon's Pack-a-Punch tier ("SMG ✦II") so the chase is legible.
     const tier = this.state.papTier[lp.weapon] ?? 0;
-    const papTag = tier > 0 ? ` ✦${PAP_ROMAN[tier]}` : '';
+    const papTag = tier > 0 ? `PACK-A-PUNCH ${PAP_ROMAN[tier]}` : '';
     // A6 — show unspent catalysts so the player knows an evolution is fuelled.
-    const cat = lp.catalysts > 0 ? `   ◈x${lp.catalysts}` : '';
-    this.weaponHud.setText(`${def.name}${papTag}  [${ammo}]${cat}     ${slots}`);
+    const cat = lp.catalysts > 0 ? `CATALYST ×${lp.catalysts}` : '';
+    this.weaponHud.setText(def.name.toUpperCase());
+    this.weaponTags.setText([papTag, cat].filter(Boolean).join('  ·  ') || (def.kind === 'melee' ? 'MELEE' : 'AMMO'));
+    this.ammoText.setText(ammo).setColor(ammo !== '∞' && Number(ammo) <= 10 ? '#ff8f8f' : '#ffffff');
 
     const boss = this.state.enemies.find((e) => e.boss);
     if (boss) {
       const bdef = ZOMBIES[boss.type];
-      this.bossBarFill.width = 380 * Math.max(0, boss.hp / bdef.hp);
-      this.bossLabel.setText(bdef.name.toUpperCase());
-      this.bossBarBack.setVisible(true);
-      this.bossBarFill.setVisible(true);
-      this.bossLabel.setVisible(true);
-    } else if (this.bossBarBack.visible) {
-      this.bossBarBack.setVisible(false);
-      this.bossBarFill.setVisible(false);
+      this.bossG.clear().setVisible(true);
+      drawBar(this.bossG, 480 - 190, 82, 380, 11, Math.max(0, boss.hp / bdef.hp), 0xd92e48, { glow: 0.2 });
+      this.bossLabel.setText(bdef.name.toUpperCase()).setLetterSpacing(4).setVisible(true);
+    } else if (this.bossG.visible) {
+      this.bossG.setVisible(false);
       this.bossLabel.setVisible(false);
     }
 
-    this.cashHud.setText(`$ ${this.state.cash}`);
+    // cash: thousands separators + a little pop whenever it goes up
+    if (this.state.cash !== this.lastCash) {
+      if (this.lastCash >= 0 && this.state.cash > this.lastCash) {
+        // COD-style points popup rising from the cash readout
+        const gain = this.state.cash - this.lastCash;
+        const pop = this.add
+          .text(this.cashHud.x + this.cashHud.width + 10, this.cashHud.y + 4, `+${money(gain)}`, { fontFamily: DISPLAY, fontSize: '17px', color: '#b8ffcc', fontStyle: 'bold' })
+          .setScrollFactor(0)
+          .setDepth(DEPTH_HUD + 1)
+          .setShadow(0, 1, '#000000', 3, false, true);
+        this.tweens.add({ targets: pop, y: pop.y - 26, alpha: 0, duration: 700, ease: 'Quad.easeOut', onComplete: () => pop.destroy() });
+        this.tweens.killTweensOf(this.cashHud);
+        this.cashHud.setScale(1.16);
+        this.tweens.add({ targets: this.cashHud, scale: 1, duration: 220, ease: 'Quad.easeOut' });
+      }
+      this.lastCash = this.state.cash;
+      this.cashHud.setText(`$${money(this.state.cash)}`);
+    }
 
     // Downed feedback: dark vignette + a centered prompt showing self-revive state.
     if (lp.downed && lp.alive) {
@@ -2646,13 +2872,18 @@ export class GameScene extends Phaser.Scene {
             return `\n\nSCORE ${score}    BEST ${best}\n${this.seed}`;
           })()
         : '';
+      const dim = this.add.rectangle(480, 270, 960, 540, 0x020306, 0).setScrollFactor(0).setDepth(DEPTH_HUD - 0.5);
+      this.fullRects.push(dim);
+      this.tweens.add({ targets: dim, fillAlpha: 0.6, duration: 600 });
       this.overlay = this.add
         .text(480, seeded ? 215 : 235, `${head}${scoreLines}`, {
-          fontFamily: MONO,
-          fontSize: seeded ? '34px' : '48px',
-          color: won ? '#7dffa0' : '#c23b3b',
+          fontFamily: DISPLAY,
+          fontSize: seeded ? '40px' : '68px',
+          color: won ? '#7dffa0' : '#e03c3c',
+          fontStyle: 'bold',
           align: 'center',
         })
+        .setLetterSpacing(seeded ? 4 : 10)
         .setOrigin(0.5)
         .setScrollFactor(0)
         .setDepth(DEPTH_HUD);
@@ -2702,9 +2933,16 @@ export class GameScene extends Phaser.Scene {
       }
       b.label.setText(name);
       b.cost.setText(`$${price}`);
-      b.label.setColor(afford ? '#cfe8d4' : '#5a6b60');
-      b.cost.setColor(afford ? '#7dffa0' : '#5a6b60');
-      b.bg.setFillStyle(hovered ? 0x1c3323 : 0x101a12).setAlpha(afford ? 1 : 0.5);
+      b.label.setColor(afford ? '#e6eee8' : '#5f6a64');
+      b.cost.setColor(afford ? (b.def ? '#ffd88a' : '#7dffa0') : '#5f6a64');
+      const accent = b.def ? 0xffcf7a : 0x7dffa0;
+      b.bg.paint(
+        !afford
+          ? { ...GLASS, fillAlpha: 0.42, strokeAlpha: 0.05, radius: 10, sheen: 0 }
+          : hovered
+            ? { fill: 0x15241b, fillAlpha: 0.95, stroke: accent, strokeAlpha: 0.85, strokeWidth: 2, radius: 10, sheen: 0.06 }
+            : { ...GLASS, fillAlpha: 0.75, stroke: accent, strokeAlpha: 0.28, strokeWidth: 1.5, radius: 10 },
+      );
     });
   }
 
@@ -2729,7 +2967,7 @@ export class GameScene extends Phaser.Scene {
       card.bg.setVisible(shown);
       if (id && opt) {
         const rc = RARITY[opt.rarity];
-        card.bg.setStrokeStyle(2, rc.hex);
+        card.bg.paint({ fill: 0x0b1016, fillAlpha: 0.95, stroke: rc.hex, strokeAlpha: 0.95, strokeWidth: 2.5, radius: 16, sheen: 0.05, band: rc.hex, bandAlpha: 0.16 });
         card.title.setColor(rc.css);
       }
       card.title.setVisible(shown).setText(id ? PERKS[id].name : '');
@@ -2747,7 +2985,11 @@ export class GameScene extends Phaser.Scene {
     const afford = this.state.cash >= cost;
     const rHover = !!this.rerollHit && GameScene.hit(ptr.x, ptr.y, this.rerollHit);
     this.rerollBtn.label.setText(`REROLL  $${cost}`).setColor(afford ? '#cfe8d4' : '#5a6b60');
-    this.rerollBtn.bg.setFillStyle(afford && rHover ? 0x1c3323 : 0x101a12).setAlpha(afford ? 1 : 0.5);
+    this.rerollBtn.bg.paint(
+      !afford
+        ? { ...GLASS, fillAlpha: 0.4, strokeAlpha: 0.05, radius: 21, sheen: 0 }
+        : { fill: rHover ? 0x15241b : 0x0a0e14, fillAlpha: 0.9, stroke: 0x7dffa0, strokeAlpha: rHover ? 0.9 : 0.45, strokeWidth: 2, radius: 21, sheen: 0.06 },
+    );
   }
 
   /** Final-wave escape objective: world beacon, off-screen arrow, and hold bar. */
@@ -2771,7 +3013,7 @@ export class GameScene extends Phaser.Scene {
     if (!onScreen) {
       const lp = this.local();
       const ang = Math.atan2(ex.y - lp.pos.y, ex.x - lp.pos.x);
-      const at = place(this.lay, 'tc', 480 + Math.cos(ang) * 150, 118 + Math.sin(ang) * 26);
+      const at = place(this.lay, 'tc', 480 + Math.cos(ang) * 150, 176 + Math.sin(ang) * 26);
       this.extractArrow.setPosition(at.x, at.y).setRotation(ang + Math.PI / 2);
     }
     this.extractLabel.setText(
@@ -2875,7 +3117,7 @@ export class GameScene extends Phaser.Scene {
         let tag = this.affixTags.get(e.id);
         if (!tag) {
           tag = this.add
-            .text(img.x, img.y, AFFIX_TAG[e.affix], { fontFamily: MONO, fontSize: '11px', color: '#ffffff', fontStyle: 'bold', stroke: '#000000', strokeThickness: 3 })
+            .text(img.x, img.y, AFFIX_TAG[e.affix], { fontFamily: DISPLAY, fontSize: '11px', color: '#ffffff', fontStyle: 'bold', stroke: '#000000', strokeThickness: 3 })
             .setOrigin(0.5)
             .setDepth(DEPTH_BLOOD + 0.6);
           this.affixTags.set(e.id, tag);

@@ -32,6 +32,8 @@ export interface Settings {
   haptics: boolean;
   /** Small FPS readout in the HUD (performance check on a device). */
   showFps: boolean;
+  /** Cinematic filter on the world: colour grade, vignette, film grain. */
+  cinematic: boolean;
 }
 
 /** Colour-blind mode cycle order (used by the lobby's cycle button). */
@@ -47,7 +49,7 @@ export const COLORBLIND_LABEL: Record<ColorblindMode, string> = {
 
 /** Defaults preserve the current look/feel: everything on, full intensity. */
 function fresh(): Settings {
-  return { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false };
+  return { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false, cinematic: true };
 }
 
 /** Clamp any input to 0..1 (bad/NaN → 0). Pure — exported for unit tests + reuse. */
@@ -71,6 +73,7 @@ function load(): Settings {
       highContrast: typeof p.highContrast === 'boolean' ? p.highContrast : d.highContrast,
       haptics: typeof p.haptics === 'boolean' ? p.haptics : d.haptics,
       showFps: typeof p.showFps === 'boolean' ? p.showFps : d.showFps,
+      cinematic: typeof p.cinematic === 'boolean' ? p.cinematic : d.cinematic,
     };
   } catch {
     return fresh(); // storage disabled / private mode / bad JSON → defaults
@@ -102,6 +105,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
     highContrast: !!next.highContrast,
     haptics: next.haptics === undefined ? true : !!next.haptics,
     showFps: !!next.showFps,
+    cinematic: next.cinematic === undefined ? true : !!next.cinematic,
   };
   save(clean);
   return clean;

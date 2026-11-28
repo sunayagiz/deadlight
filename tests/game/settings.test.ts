@@ -18,6 +18,7 @@ const base = (over: Partial<Settings> = {}): Settings => ({
   highContrast: false,
   haptics: true,
   showFps: false,
+  cinematic: true,
   ...over,
 });
 
