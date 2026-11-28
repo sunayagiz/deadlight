@@ -239,3 +239,39 @@ a slightly slower game and "no firing unless the right thumb is down".
   (announcer queues behind the banner); minimap draws explored floor, dark rock, key
   buyables and an aim tick, with a wider reveal; captions default off (still in Settings);
   Dragon's Breath pellets no longer each render a rocket + full explosion.
+
+### 2026-11-28: world + feel polish (#31)
+Patron: "the game still feels cheap — do all of it", plus a research brief (what to add,
+how to grow the map, optimal camera distance; report summarised in the PR).
+- **Lighting (`src/game/lightrig.ts`, `lights.ts`):** 50 room lamps, each baked once into
+  a small texture with the shadow quads of nearby solids erased (re-baked when a door
+  opens). Before power: emergency red / burn barrels / a stuttering tube; the power switch
+  stutters each room's colour-coded fluorescent banks on. Flashlights are drawn per frame
+  into a half-res texture with live wall/clutter/door/barricade shadows — light no longer
+  leaks through rock. Ceiling lamps give low clutter a short shadow behind it (its top
+  stays lit); hand-held lights give everything a full shadow (matches line of sight).
+  Darkness 0.94 → 0.86 so room shapes read outside the beam.
+- **Room identity (`src/game/decor.ts`):** 9 per-room floors, every cover block drawn as
+  its real object (cars, crates, lab benches, gurneys, barrels, generators, burn barrels —
+  `MapDef.clutter`, footprints follow the art), seeded set dressing (blood trails, papers,
+  glass, puddles, oil, bones, cables, grates, hazard paint). All gpt-image (`world.json`).
+- **Feel:** solo kill hitstop (2–5 frames, cooldown 0.22 s), 1.15 s wave-clear slow-mo +
+  camera push-in, rounds that stop on rock spark/dust/flash with a synth thud/ricochet.
+  Hitstop/slow-mo are solo-only: the host's sim is everyone's sim.
+- **Camera (`src/game/camera.ts`, from the research):** frame ≥ 1067×600 world px on every
+  device (zoom 0.90 phone + desktop), lead the aim (120×90 ellipse; touch by intent, desktop
+  30% toward the cursor), time-based smoothing (τ 0.10 / 0.25 s), pull out to 0.80 near a
+  boss and 0.85 in hound rounds.
+- **2× render (`src/game/res.ts`):** the canvas was 1173×540 stretched 2.44× on the phone.
+  It is now RES× (≤ 2, from devicePixelRatio) the 960×540 design grid: cameras zoom by RES,
+  pointers are divided by RES at the source (every hit test stays in design units), Text
+  and baked glass rasterise at RES. Phaser 3.90's `RenderTexture.resize` keeps the old draw
+  projection → the darkness/flashlight textures are re-created, never resized.
+- **Pacing:** spawn zones a 550–1600 px walk away are preferred (else the nearest within
+  35%); before, the round-robin over every opened zone made most zombies trek 50–100 s.
+- **Zombie animation:** Meshy attack clips on the existing rigs (no re-model), rendered with
+  a per-frame facing + root-motion lock; the death clip's fall window is found from the
+  hips and packed as a strip whose last frame is the corpse. Touching a survivor / winding
+  up → attack loop facing them; a kill plays the fall.
+- **HUD:** tactical plates (cut corners, amber accent) and slanted segmented gauges replace
+  the rounded glass everywhere.
