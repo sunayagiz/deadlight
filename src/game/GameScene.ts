@@ -249,7 +249,7 @@ export class GameScene extends Phaser.Scene {
   private hurtOverlay!: Phaser.GameObjects.Rectangle;
   // Accessibility settings (render-layer, localStorage). Loaded once in create()
   // — they change only in the lobby, never mid-run, so no netcode/determinism risk.
-  private settings: Settings = { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true };
+  private settings: Settings = { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false };
   // Captions: a small pooled stack of fading lines under the HUD for key audio cues.
   private captionRoot!: Phaser.GameObjects.Container;
   private captionLines: { t: Phaser.GameObjects.Text; life: number; max: number }[] = [];
@@ -305,6 +305,9 @@ export class GameScene extends Phaser.Scene {
   private tapTargets: { obj: Bounded; onTap: () => void; pad: number; modal: boolean }[] = [];
   private shopPanelRect: Rect | null = null; // base coords
   private paused = false;
+  private fpsText?: Phaser.GameObjects.Text;
+  private fpsAcc = 0;
+  private bench?: { t: number; frames: number[]; done: boolean };
   private pauseUi: { show: (on: boolean) => void } | null = null;
   private pauseBtn?: Phaser.GameObjects.Container;
   private weaponChips: { c: Phaser.GameObjects.Container; bg: Phaser.GameObjects.Rectangle; t: Phaser.GameObjects.Text }[] = [];
@@ -467,6 +470,7 @@ export class GameScene extends Phaser.Scene {
     // Debug/playtest: ?wave=N jumps straight to wave N with a short countdown;
     // ?zoo=1 lines up one of every enemy type; ?at=x,y teleports the start.
     const qs = new URLSearchParams(window.location.search);
+    if (import.meta.env.VITE_BENCH === '1') qs.set('bench', '1');
     const at = (qs.get('at') ?? '').split(',').map(Number);
     if (at.length === 2 && at.every(Number.isFinite)) {
       this.state.player.pos = { x: at[0], y: at[1] };
@@ -507,6 +511,15 @@ export class GameScene extends Phaser.Scene {
     // ?hp=N: start the local player at N HP (playtest the death / game-over flow fast)
     const debugHp = Number(qs.get('hp'));
     if (debugHp > 0) this.state.players[this.localIndex].hp = debugHp;
+    // ?bench: automated perf benchmark — a wave-12 horde, invulnerable auto-firing player,
+    // FPS sampled after a warm-up and logged as one `BENCH {json}` console line.
+    if (qs.has('bench')) {
+      this.bench = { t: 0, frames: [], done: false };
+      this.state.wave.index = 12;
+      this.state.wave.timer = 0.3;
+      this.state.cash = 99999;
+      this.settings.showFps = true;
+    }
     const debugCash = Number(qs.get('cash'));
     if (debugCash > 0) this.state.cash = debugCash;
     if (qs.has('perk'))
@@ -720,6 +733,10 @@ export class GameScene extends Phaser.Scene {
     this.buildShopUI();
     this.buildDraftUI();
     this.buildPauseUI();
+    this.fpsText = this.pin(
+      this.add.text(16, 58, '', { fontFamily: 'monospace', fontSize: '12px', color: '#7dffa0', backgroundColor: '#0008' }).setScrollFactor(0).setDepth(DEPTH_HUD + 2).setVisible(false),
+      'tl',
+    );
     this.buildCodRender();
     this.buildDeployUI();
     this.applyHighContrastHud(); // brighten HP bar + HUD text when high-contrast is on
@@ -880,6 +897,59 @@ export class GameScene extends Phaser.Scene {
       const d = place(this.lay, 'bc', 480, 478);
       this.dailyHud.setPosition(d.x, d.y);
     }
+  }
+
+  /** HUD FPS readout (Settings → FPS counter, or the benchmark), refreshed 4×/s. */
+  private updateFps(dt: number): void {
+    if (!this.fpsText) return;
+    this.fpsText.setVisible(this.settings.showFps);
+    if (!this.settings.showFps) return;
+    this.fpsAcc += dt;
+    if (this.fpsAcc < 0.25) return;
+    this.fpsAcc = 0;
+    const n = this.state.enemies.length;
+    this.fpsText.setText(` ${Math.round(this.game.loop.actualFps)} fps · ${n} zeds `);
+  }
+
+  /** Benchmark driver: keep the player alive + shooting the nearest zombie, then report. */
+  private benchTick(input: PlayerInput, deltaMs: number): void {
+    const b = this.bench!;
+    const p = this.state.players[this.localIndex];
+    p.hp = Math.max(p.hp, 90);
+    p.downed = false;
+    let best: { x: number; y: number } | null = null;
+    let bd = Infinity;
+    for (const e of this.state.enemies) {
+      const d = (e.pos.x - p.pos.x) ** 2 + (e.pos.y - p.pos.y) ** 2;
+      if (d < bd) (bd = d), (best = e.pos);
+    }
+    if (best) {
+      input.aimWorldX = best.x;
+      input.aimWorldY = best.y;
+      input.fire = true;
+    }
+    if (this.state.wave.phase !== 'active' && this.state.wave.timer > 0.5) this.state.wave.timer = 0.5; // skip shop waits
+    b.t += deltaMs / 1000;
+    if (b.done || b.t < 5) return; // warm-up: textures, audio decode, first horde
+    b.frames.push(deltaMs);
+    if (b.t < 35) return;
+    b.done = true;
+    const ms = b.frames.slice().sort((x, y) => x - y);
+    const avgMs = ms.reduce((a, v) => a + v, 0) / ms.length;
+    const pct = (q: number) => ms[Math.min(ms.length - 1, Math.floor(q * ms.length))];
+    const out = {
+      frames: ms.length,
+      avgFps: +(1000 / avgMs).toFixed(1),
+      p95FrameMs: +pct(0.95).toFixed(1),
+      p99FrameMs: +pct(0.99).toFixed(1),
+      worstFrameMs: +ms[ms.length - 1].toFixed(1),
+      zeds: this.state.enemies.length,
+      wave: this.state.wave.index,
+      view: `${this.scale.width}x${this.scale.height}`,
+      renderer: this.game.renderer.type === Phaser.WEBGL ? 'webgl' : 'canvas',
+    };
+    console.log('BENCH ' + JSON.stringify(out));
+    this.banner(`BENCH ${out.avgFps} FPS`, '#7dffa0');
   }
 
   /** Build the pause overlay (dim + title + RESUME / LOBBY) and the touch pause button. */
@@ -1557,6 +1627,8 @@ export class GameScene extends Phaser.Scene {
     // A10: overlay virtual-stick + button state onto the sampled input (no-op on
     // desktop). Right stick is a direction → world point relative to the local player.
     this.touch.apply(input, this.local().pos);
+    this.updateFps(dt);
+    if (this.bench) this.benchTick(input, deltaMs);
     // don't fire the weapon when clicking a shop button or picking a perk
     if (this.pointerOverUI) {
       input.fire = false;

@@ -48,7 +48,10 @@ function launch(): Phaser.Game {
 //   ?ext              → jump straight to the open extraction exit (any mode)
 //   ?zoo/?wave/?at/?wpn/?solo/?hp → normal (unseeded) solo playtest
 const qs = new URLSearchParams(window.location.search);
-const debug = ['zoo', 'wave', 'at', 'wpn', 'solo', 'daily', 'seed', 'mode', 'ext', 'hp'].some((k) => qs.has(k));
+// ?bench (or a VITE_BENCH=1 build, for the native app where there is no URL bar) runs the
+// automated performance benchmark (GameScene: wave-12 horde, auto-fire, FPS log).
+if (import.meta.env.VITE_BENCH === '1' && !qs.has('bench')) qs.set('bench', '1');
+const debug = ['zoo', 'wave', 'at', 'wpn', 'solo', 'daily', 'seed', 'mode', 'ext', 'hp', 'bench'].some((k) => qs.has(k));
 
 if (debug) {
   const seedParam = qs.get('seed');
