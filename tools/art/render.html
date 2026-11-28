@@ -169,13 +169,59 @@ window.analyze = (ci, mode) => {
 };
 
 /**
+ * Where the fall starts in a death clip: the first moment the hips drop below 80% of
+ * their standing height (minus a beat), and the body's facing at that moment — so the
+ * rendered fall starts from the walk's facing instead of a long stagger.
+ */
+window.fallStart = (ci, mode) => {
+  const { mixer, clips, model } = current;
+  model.rotation.y = Math.PI / 2;
+  mixer.stopAllAction();
+  const clip = clips[ci];
+  mixer.clipAction(clip).reset().play();
+  const hipName = mode === 'quad' ? 'hips' : 'Hips';
+  const fps = 60;
+  const n = Math.max(2, Math.floor(clip.duration * fps));
+  let base = null;
+  let tf = 0;
+  for (let i = 0; i < n; i++) {
+    mixer.setTime(i / fps);
+    model.updateMatrixWorld(true);
+    const y = bonePos(hipName)?.y ?? 0;
+    if (base === null) base = y;
+    if (y < base * 0.8) {
+      tf = i / fps;
+      break;
+    }
+  }
+  const t0 = Math.max(0, tf - 0.2);
+  // …and where it ends: the hips settle within 4% of their final height (+ a beat)
+  mixer.setTime(clip.duration - 1e-4);
+  model.updateMatrixWorld(true);
+  const yEnd = bonePos(hipName)?.y ?? 0;
+  let tEnd = clip.duration;
+  for (let i = Math.ceil(tf * fps); i < n; i++) {
+    mixer.setTime(i / fps);
+    model.updateMatrixWorld(true);
+    if (Math.abs((bonePos(hipName)?.y ?? 0) - yEnd) < Math.abs(base) * 0.04) {
+      tEnd = Math.min(clip.duration, i / fps + 0.15);
+      break;
+    }
+  }
+  mixer.setTime(t0);
+  model.updateMatrixWorld(true);
+  return { t0, tEnd, facing: facingNow(mode), duration: clip.duration };
+};
+
+/**
  * Render `count` frames of clip `ci` over [0, span) seconds (span defaults to the clip),
  * or one frame at fraction `at` of the clip (at=1 → final pose). `turn` re-aims the
  * model so the clip's measured facing lands exactly on sprite east.
  */
-window.renderClip = (ci, count, px, extent, at = null, scale = 1, span = null, turn = 0) => {
+window.renderClip = (ci, count, px, extent, at = null, scale = 1, span = null, turn = 0, stab = null, t0 = 0) => {
   const { mixer, clips, model } = current;
   model.rotation.y = Math.PI / 2 + turn;
+  model.position.set(0, 0, 0);
   renderer.setSize(px, px, false);
   const cam = new THREE.OrthographicCamera(-extent / 2, extent / 2, extent / 2, -extent / 2, 0.1, 50);
   cam.position.set(0, 20, 0);
@@ -190,8 +236,20 @@ window.renderClip = (ci, count, px, extent, at = null, scale = 1, span = null, t
   const hands = [];
   for (let i = 0; i < count; i++) {
     const len = span ?? clip.duration;
-    const t = at !== null ? at * clip.duration : (i / count) * len;
+    const t = at !== null ? at * clip.duration : t0 + (i / count) * len;
     mixer.setTime(Math.min(t, clip.duration - 1e-4));
+    if (stab) {
+      // per-frame facing lock: clips that spin the body (punch twists, lunges) still
+      // read as facing east in every frame, so the sprite never pirouettes in game
+      model.position.set(0, 0, 0);
+      model.rotation.y = Math.PI / 2;
+      model.updateMatrixWorld(true);
+      model.rotation.y = Math.PI / 2 + facingNow(stab);
+      // …and root-motion lock: a leap / lunge stays on the spot (the sim moves the body)
+      model.updateMatrixWorld(true);
+      const hp = bonePos(stab === 'quad' ? 'hips' : 'Hips');
+      if (hp) model.position.set(-hp.x, 0, -hp.z);
+    }
     model.updateMatrixWorld(true);
     renderer.render(scene, cam);
     out.push(renderer.domElement.toDataURL('image/png'));

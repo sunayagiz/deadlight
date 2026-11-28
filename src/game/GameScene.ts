@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { DISPLAY, MONO } from './fonts';
 import { GLASS, GlassBox, drawBar, drawGlass, drawIcon, glassImage, glassTexture, money } from './ui';
 import { CinematicFX } from './cinematic';
-import { CHAR_ART, PLAYER_LOOP_SEC, charFrameSize, frameAt, seedPhase, stepPhase } from './charanim';
+import { CHAR_ART, DEATH_PLAY_SEC, PLAYER_LOOP_SEC, attackLoopSec, charFrameSize, frameAt, seedPhase, stepPhase } from './charanim';
 import {
   AMBIENT_RADIUS,
   BANISH_COST,
@@ -306,6 +306,7 @@ export class GameScene extends Phaser.Scene {
   private enemySprites = new Map<number, Phaser.GameObjects.Image>();
   /** Walk-cycle phase per enemy id / player slot (render-only). */
   private enemyPhase = new Map<number, number>();
+  private enemyAtk = new Map<number, number>(); // attack-loop phase (0..1) while clawing at a survivor
   private playerPhase = new Map<number, number>();
   private playerLastPos = new Map<number, { x: number; y: number }>();
   private affixAuras = new Map<number, Phaser.GameObjects.Arc>(); // faint elite glow behind affixed enemies
@@ -515,7 +516,14 @@ export class GameScene extends Phaser.Scene {
     for (const key of CHARS) {
       const f = CHAR_ART[key].frame;
       this.load.spritesheet(key, `${ASSET_BASE}assets/chars/${key}.png`, { frameWidth: f, frameHeight: f });
-      this.load.image(`${key}_dead`, `${ASSET_BASE}assets/chars/${key}_dead.png`);
+      const art = CHAR_ART[key];
+      // the claw / lunge loop + the fall (its last frame is the corpse — no separate pose)
+      if (art.attack) this.load.spritesheet(`${key}_attack`, `${ASSET_BASE}assets/chars/${key}_attack.png`, { frameWidth: f, frameHeight: f });
+      if (art.death) {
+        const df = art.death.frame ?? f;
+        this.load.spritesheet(`${key}_death`, `${ASSET_BASE}assets/chars/${key}_death.png`, { frameWidth: df, frameHeight: df });
+      }
+      if (!art.death || key === 'player') this.load.image(`${key}_dead`, `${ASSET_BASE}assets/chars/${key}_dead.png`);
     }
   }
 
@@ -2955,15 +2963,28 @@ export class GameScene extends Phaser.Scene {
         let ph = this.enemyPhase.get(e.id) ?? seedPhase(e.id);
         ph = stepPhase(ph, Math.hypot(e.vel.x, e.vel.y) / zdef.speed, art.loopSec, dt * GAME_SPEED);
         this.enemyPhase.set(e.id, ph);
+        // claws at whoever it's touching (or winding up a special): the attack loop, facing them
+        let prey: PlayerState | undefined;
+        if (art.attack) {
+          const reach = zdef.radius + PLAYER_RADIUS + 16;
+          prey = players.find((p) => isUp(p) && Math.hypot(p.pos.x - e.pos.x, p.pos.y - e.pos.y) < reach);
+        }
+        const attacking = !!art.attack && (!!prey || winding || (e.boss?.telegraph ?? 0) > 0);
+        let aph = this.enemyAtk.get(e.id) ?? 0;
+        aph = attacking ? (aph + (dt * GAME_SPEED) / attackLoopSec(art)) % 1 : 0;
+        this.enemyAtk.set(e.id, aph);
+        const baseSize = charFrameSize(e.type, zdef.radius);
+        const face = prey ? Math.atan2(prey.pos.y - e.pos.y, prey.pos.x - e.pos.x) - ART_FACING
+          : (e.vel.x || e.vel.y) ? Math.atan2(e.vel.y, e.vel.x) - ART_FACING : 0;
         return {
         id: e.id,
         x: sp.x,
         y: sp.y,
-        texture: e.type,
+        texture: attacking ? `${e.type}_attack` : e.type,
         height: zdef.radius * 4.7,
-        size: charFrameSize(e.type, zdef.radius),
-        frame: frameAt(ph, art.frames),
-        rotation: (e.vel.x || e.vel.y) ? Math.atan2(e.vel.y, e.vel.x) - ART_FACING : 0,
+        size: attacking ? baseSize * art.attack!.scale : baseSize,
+        frame: attacking ? Math.floor(aph * art.attack!.frames) % art.attack!.frames : frameAt(ph, art.frames),
+        rotation: face,
         visible: onScreen(e.pos.x, e.pos.y) && segmentClear(eye, e.pos, solids),
         // Hit-flash (white) always wins so hits stay readable; then boss telegraph;
         // then the special wind-up tells: stalker strobes red (about to pounce),
@@ -2980,25 +3001,53 @@ export class GameScene extends Phaser.Scene {
       }),
       (lastX, lastY, id, img) => {
         this.tweens.killTweensOf(img); // stop any in-flight impact-punch before the sprite dies
-        const bigKill = ['brute', 'bloater', 'screamer', 'armored'].includes(img.texture.key) || this.state.crits.some((c) => c.kill && Math.hypot(c.x - lastX, c.y - lastY) < 40);
+        const deadType = img.texture.key.replace(/_attack$/, ''); // an attacking zombie wears its attack sheet
+        const bigKill = ['brute', 'bloater', 'screamer', 'armored'].includes(deadType) || this.state.crits.some((c) => c.kill && Math.hypot(c.x - lastX, c.y - lastY) < 40);
         this.killPunch(bigKill);
         this.enemyPhase.delete(id);
-        const key = img.texture.key;
-        if (key === 'boomer' || this.volatileIds.has(id)) this.boomerExplode(lastX, lastY); // detonates on death
+        if (deadType === 'boomer' || this.volatileIds.has(id)) this.boomerExplode(lastX, lastY); // detonates on death
         this.spawnGore(lastX, lastY, killFeel); // pool + flying flesh/bone gibs, sprayed by weapon heft
-        // corpse: the model's own death pose stays behind, blood-darkened, and slowly soaks away
-        const art = CHAR_ART[key];
-        const deadKey = `${key}_dead`;
-        const corpse = this.add
-          .image(lastX, lastY, this.textures.exists(deadKey) ? deadKey : key)
-          .setRotation(img.rotation + (Math.random() - 0.5) * 0.6)
-          .setTint(0x8a6a68)
-          .setAlpha(0.95)
-          .setDepth(DEPTH_BLOOD + 0.1);
-        const k = art ? charFrameSize(key, ZOMBIES[key as EnemyType]?.radius ?? 13) / art.frame : 1;
-        if (art) corpse.setDisplaySize(art.deadW * k, art.deadH * k);
-        else corpse.setDisplaySize(img.displayWidth, img.displayHeight);
-        this.tweens.add({ targets: corpse, alpha: 0, duration: 11000, onComplete: () => corpse.destroy() });
+        this.enemyAtk.delete(id);
+        // corpse: the model's own fall plays out, then its final pose stays behind,
+        // blood-darkened, and slowly soaks away
+        const type = deadType;
+        const art = CHAR_ART[type];
+        const radius = ZOMBIES[type as EnemyType]?.radius ?? 13;
+        const deathKey = `${type}_death`;
+        if (art?.death && this.textures.exists(deathKey)) {
+          const d = art.death;
+          const corpse = this.add
+            .image(lastX, lastY, deathKey, 0)
+            .setRotation(img.rotation + (Math.random() - 0.5) * 0.2)
+            .setAlpha(0.97)
+            .setDepth(DEPTH_BLOOD + 0.1);
+          const size = charFrameSize(type, radius) * d.scale;
+          corpse.setDisplaySize(size, size);
+          const fall = { f: 0 };
+          this.tweens.add({
+            targets: fall,
+            f: d.frames - 1,
+            duration: DEATH_PLAY_SEC * 1000,
+            ease: 'Quad.easeIn',
+            onUpdate: () => corpse.setFrame(Math.round(fall.f), false, false),
+            onComplete: () => {
+              corpse.setTint(0x8a6a68);
+              this.tweens.add({ targets: corpse, alpha: 0, delay: 1500, duration: 9500, onComplete: () => corpse.destroy() });
+            },
+          });
+        } else {
+          const deadKey = `${type}_dead`;
+          const corpse = this.add
+            .image(lastX, lastY, this.textures.exists(deadKey) ? deadKey : type)
+            .setRotation(img.rotation + (Math.random() - 0.5) * 0.6)
+            .setTint(0x8a6a68)
+            .setAlpha(0.95)
+            .setDepth(DEPTH_BLOOD + 0.1);
+          const k = art ? charFrameSize(type, radius) / art.frame : 1;
+          if (art) corpse.setDisplaySize(art.deadW * k, art.deadH * k);
+          else corpse.setDisplaySize(img.displayWidth, img.displayHeight);
+          this.tweens.add({ targets: corpse, alpha: 0, duration: 11000, onComplete: () => corpse.destroy() });
+        }
       },
     );
     this.syncAffixAuras(); // pulsing elite glow rings behind affixed enemies

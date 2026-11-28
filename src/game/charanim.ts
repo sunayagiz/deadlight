@@ -21,6 +21,15 @@ const DEFAULT_RULE = { by: 'lat' as const, k: 3.2 };
 /** The player's stride clip is a slow 3.3 s walk-and-shoot; at full jog it should cycle ~1/s. */
 export const PLAYER_LOOP_SEC = 0.95;
 
+/**
+ * Attack / death playback lengths (s). The Meshy clips run 0.3–7.7 s; in game a claw
+ * cycle is ~1.1 s and a fall ~0.6 s, whatever the source clip's pacing.
+ */
+export function attackLoopSec(art: CharArt | undefined): number {
+  return Math.min(1.3, Math.max(0.6, (art?.attack?.sec ?? 1.1) * 0.4));
+}
+export const DEATH_PLAY_SEC = 0.6;
+
 /** Display size (world px) of ONE square frame for a character of this type and radius. */
 export function charFrameSize(type: string, radius: number, art: CharArt | undefined = CHAR_ART[type]): number {
   if (!art) return radius * 4.7; // legacy single-image fallback

@@ -2,6 +2,7 @@
 """Deadlight — Meshy character chain: concept PNG -> image-to-3d -> rig -> animations.
 
 Usage: meshy_char.py <name> [<name> ...]     (reads art-src/concepts/<name>.png)
+       meshy_char.py --attack [<name> ...]   (attack clip on the existing rig → attack.glb)
 Output: art-src/meshy/<name>/{model.glb, rigged.glb, anims.glb, meshy.json}
 Resumable: task ids are saved in meshy.json, so a re-run never pays twice.
 Key: ~/.config/ogtd/meshy.key (never committed).
@@ -121,7 +122,49 @@ def run(name):
     print(f"=== DONE {name}: {sorted(os.listdir(out))}", flush=True)
 
 
+# Extra clips on the SAME rig (no re-model / re-rig): the zombies' attack (played while
+# they claw at a survivor). Output: art-src/meshy/<name>/attack.glb
+ATTACK = {
+    "shambler": 214,  # punch forward with both fists (grab)
+    "runner": 457,    # jumping punch
+    "brute": 128,     # heavy two-handed swing
+    "bloater": 214,
+    "screamer": 386,  # zombie scream
+    "spitter": 398,   # crouch, charge and throw (the spit)
+    "boomer": 214,
+    "stalker": 457,   # jumping punch (the pounce)
+    "armored": 4,     # attack
+    "hound": 1256,    # wolf jump start (lunge)
+}
+
+
+def run_attack(name):
+    out = os.path.join(ROOT, "art-src", "meshy", name)
+    sp = os.path.join(out, "meshy.json")
+    st = json.load(open(sp))
+    save = lambda: json.dump(st, open(sp, "w"), indent=2)
+    if "attack_task" not in st:
+        st["attack_task"] = req("POST", "animations", {"rig_task_id": st["rig_task"], "action_ids": [ATTACK[name]]})["result"]
+        save()
+        print(f">> {name}: attack task {st['attack_task']}", flush=True)
+    a = poll("animations", st["attack_task"], f"{name} attack")
+    urllib.request.urlretrieve(pick(a, "animation_glb_url"), os.path.join(out, "attack.glb"))
+    st["attack_credits"] = a.get("consumed_credits")
+    save()
+    print(f"=== ATTACK {name} ok", flush=True)
+
+
 def main():
+    if sys.argv[1:2] == ["--attack"]:
+        names = sys.argv[2:] or list(ATTACK)
+        with ThreadPoolExecutor(max_workers=len(names)) as ex:
+            for n, f in {n: ex.submit(run_attack, n) for n in names}.items():
+                try:
+                    f.result()
+                except Exception as e:
+                    print(f"!!! {n} FAILED: {e}", flush=True)
+        print("balance:", req("GET", "balance").get("balance"), flush=True)
+        return
     names = sys.argv[1:] or list(CHARS)
     with ThreadPoolExecutor(max_workers=len(names)) as ex:
         futs = {n: ex.submit(run, n) for n in names}
