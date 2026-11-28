@@ -1,5 +1,11 @@
 /** All feel/tuning constants. Tune here, nowhere else. */
 export const SIM_DT = 1 / 60; // fixed simulation timestep (seconds)
+/**
+ * Global pace: the sim advances this many seconds per real second (1 = original).
+ * Applied where wall time feeds the fixed loop, so every sim step is still exactly
+ * SIM_DT (seeded runs stay deterministic) — the whole world just runs a touch slower.
+ */
+export const GAME_SPEED = 0.85;
 
 export const PLAYER_SPEED = 240; // px/s
 export const SPRINT_MULT = 1.45; // hold Shift
@@ -84,13 +90,13 @@ export const BOSS_SUMMON_COUNT = 3; // adds summoned per screamer summon
 
 // --- Doors & vision ---
 export const DOOR_OPEN_RADIUS = 46; // px: doors swing open when the player gets this close
-export const FLASHLIGHT_RANGE = 340; // px reach of the flashlight cone
-export const FLASHLIGHT_HALF_ANGLE = 0.62; // radians: half-width of the cone (~35°)
-export const AMBIENT_RADIUS = 70; // px of dim light around the player regardless of aim
+export const FLASHLIGHT_RANGE = 430; // px reach of the flashlight cone
+export const FLASHLIGHT_HALF_ANGLE = 0.74; // radians: half-width of the cone (~42°)
+export const AMBIENT_RADIUS = 100; // px of dim light around the player regardless of aim
 
 // --- Spawning (L4D-style: never in the player's face) ---
 export const SPAWN_MIN_DIST = 300; // px: never spawn closer than this to a player
-export const SPAWN_SIGHT_DIST = 1.6; // × FLASHLIGHT_RANGE: inside this + in cone + clear LOS = rejected
+export const SPAWN_SIGHT_DIST = 1.27; // × FLASHLIGHT_RANGE (≈546px, unchanged when the beam grew): inside this + in cone + clear LOS = rejected
 export const SPAWN_RETRY = 0.2; // s before retrying when no valid zone exists
 
 // --- Flow field pathfinding ---

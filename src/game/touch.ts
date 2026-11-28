@@ -38,6 +38,8 @@ const MOVE_DEADZONE = 0.12; // ignore tiny wobble
 const SPRINT_AT = 0.9; // near-full push also sprints
 /** Right thumb held but barely dragged (< this) = auto-target the nearest zombie. */
 const AUTO_AIM_MAG = 0.35;
+/** Right thumb up + walking: per-frame blend of the gun/flashlight toward the walk direction. */
+const FACE_MOVE_LERP = 0.22;
 // Build placement on touch (kept for the keyboard B build mode on a touch laptop).
 const PLACE_MIN = 70;
 const PLACE_MAX = 200; // < DEPLOY_PLACE_RANGE (220) so a full push is always in range
@@ -460,8 +462,25 @@ export class TouchControls {
       input.moveY = this.moveY;
       if (this.sprint) input.sprint = true;
     }
+    // Right thumb up: never fire. The sampled mouse state would otherwise read the
+    // LEFT thumb (or a button tap) as "pointer down" → firing + aiming at that finger.
+    // Instead the gun/flashlight turn smoothly toward where the player walks.
+    if (!this.aimActive) {
+      input.fire = false;
+      const ml = Math.hypot(this.moveX, this.moveY);
+      if (ml > 1e-3) {
+        const cur = Math.atan2(this.aimDirY, this.aimDirX);
+        const want = Math.atan2(this.moveY, this.moveX);
+        const diff = Math.atan2(Math.sin(want - cur), Math.cos(want - cur)); // wrapped to (-π, π]
+        const a = cur + diff * FACE_MOVE_LERP;
+        this.aimDirX = Math.cos(a);
+        this.aimDirY = Math.sin(a);
+      }
+    }
     let aimX = playerPos.x + this.aimDirX * 300;
     let aimY = playerPos.y + this.aimDirY * 300;
+    input.aimWorldX = aimX;
+    input.aimWorldY = aimY;
     if (this.aimActive) {
       const mode = this.aimMag < AUTO_AIM_MAG ? 'auto' : 'assist';
       const t = this.assist ? this.assist(this.aimDirX, this.aimDirY, mode, this.targetId) : null;
