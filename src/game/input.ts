@@ -83,6 +83,10 @@ export class InputCollector {
   requestPlace(x: number, y: number): void {
     if (this.buildIndex >= 0) this.pendingPlace = { x, y, kind: BUILD_KINDS[this.buildIndex] };
   }
+  /** Touch shop: place a specific deployable at a world point (no build mode needed). */
+  requestPlaceKind(kind: DeployableKind, x: number, y: number): void {
+    this.pendingPlace = { x, y, kind };
+  }
   /** A10 (touch): request a weapon cycle (+1 next / -1 prev) — same path as [Q]/[E]. */
   requestWeaponCycle(dir: number): void {
     this.pendingCycle = dir;

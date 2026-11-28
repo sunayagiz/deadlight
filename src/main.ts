@@ -55,7 +55,7 @@ const qs = new URLSearchParams(window.location.search);
 // ?bench (or a VITE_BENCH=1 build, for the native app where there is no URL bar) runs the
 // automated performance benchmark (GameScene: wave-12 horde, auto-fire, FPS log).
 if (import.meta.env.VITE_BENCH === '1' && !qs.has('bench')) qs.set('bench', '1');
-const debug = ['zoo', 'wave', 'at', 'wpn', 'solo', 'daily', 'seed', 'mode', 'ext', 'hp', 'bench'].some((k) => qs.has(k));
+const debug = ['zoo', 'wave', 'at', 'wpn', 'solo', 'daily', 'seed', 'mode', 'ext', 'hp', 'bench', 'cod'].some((k) => qs.has(k));
 
 // Automated co-op playtest (no lobby clicks): ?coop=host:CODE waits for one guest then
 // starts a 2-player match; ?coop=guest:CODE joins and starts when the host does. The

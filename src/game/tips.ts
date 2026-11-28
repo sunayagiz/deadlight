@@ -40,6 +40,24 @@ export const TIPS = {
 
 export type TipId = keyof typeof TIPS;
 
+/**
+ * Touch wording for the tips that name a keyboard key. On phones the contextual
+ * button does the job (it appears next to the thing, labelled with it).
+ */
+export const TOUCH_TIPS: Partial<Record<TipId, string>> = {
+  paydoor: 'Walk up to a door — tap the button that appears to buy it open ($)',
+  mysterybox: 'Tap MYSTERY BOX (950) when you stand next to it — a random weapon',
+  packapunch: 'Tap PACK-A-PUNCH to upgrade your gun (tiers I–III); + a catalyst = evolve it',
+  wallbuy: 'Stand at a wall gun and tap its button to buy it / refill ammo',
+  power: 'Tap TURN ON POWER at the switch — unlocks Pack-a-Punch & the box',
+  zedtime: "ZED is ready — tap it: enemies slow down, you don't",
+};
+
+/** The tip copy for this device: touch wording where a key is named, else the default. */
+export function tipText(id: TipId, touch: boolean): string {
+  return (touch && TOUCH_TIPS[id]) || TIPS[id];
+}
+
 // ── persistence (localStorage) ───────────────────────────────────────────────
 
 function load(): Set<string> {

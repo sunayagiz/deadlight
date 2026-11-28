@@ -3,6 +3,7 @@ import { MONO } from './fonts';
 import type { PlayerInput } from '../sim/types';
 import type { InputCollector } from './input';
 import { place, type Layout } from './layout';
+import type { AimCandidate } from './aimassist';
 
 /**
  * Pure helper: turn a raw thumb offset (dx,dy from the stick origin) into a unit
@@ -25,51 +26,58 @@ export function buildPlacePoint(player: { x: number; y: number }, dirX: number, 
   return { x: player.x + dirX * d, y: player.y + dirY * d };
 }
 
-// Screen-space layout, authored on the base 960×540 view. The buttons are pinned to the
-// bottom-right (inside the safe area) and the stick split follows the view centre — see relayout().
+// Screen-space layout, authored on the base 960×540 view; the action buttons pin to the
+// bottom-right (inside the safe area), PING to the top-right; the stick split follows the
+// view centre — see relayout().
 const HALF_W = 480;
 const DEPTH = 30; // above every HUD element (DEPTH_HUD = 20)
 const STICK_RADIUS = 70; // left move stick travel
 const AIM_RADIUS = 60; // right aim stick travel
 const MOVE_DEADZONE = 0.12; // ignore tiny wobble
 const SPRINT_AT = 0.9; // near-full push also sprints
-const BTN_R = 27;
-// Build placement on touch: the preview sits along the aim stick, nearer → farther with push.
+/** Right thumb held but barely dragged (< this) = auto-target the nearest zombie. */
+const AUTO_AIM_MAG = 0.35;
+// Build placement on touch (kept for the keyboard B build mode on a touch laptop).
 const PLACE_MIN = 70;
 const PLACE_MAX = 200; // < DEPLOY_PLACE_RANGE (220) so a full push is always in range
-
-type BtnId = 'dash' | 'use' | 'ability' | 'ping' | 'build' | 'switch';
-interface ButtonDef {
-  id: BtnId;
-  label: string;
-  x: number;
-  y: number;
-  color: number;
-}
-
-// Compact 3×2 cluster in the bottom-right corner — thumb-reachable, out of the
-// top-of-screen action sightline.
-const BUTTONS: ButtonDef[] = [
-  { id: 'ability', label: 'ZED', x: 778, y: 398, color: 0x2b6bff },
-  { id: 'build', label: 'BLD', x: 848, y: 398, color: 0xffcf7a },
-  { id: 'switch', label: 'WPN', x: 918, y: 398, color: 0x8affbf },
-  { id: 'ping', label: 'PING', x: 778, y: 466, color: 0xff8a3a },
-  { id: 'use', label: 'USE', x: 848, y: 466, color: 0x4ec6ff },
-  { id: 'dash', label: 'DASH', x: 918, y: 466, color: 0xffe08a },
-];
-/** Apple HIG minimum hit target, in CSS px (= pt): the cluster scales up so a button is never smaller. */
+/** Apple HIG minimum hit target, in CSS px (= pt): buttons scale up so none is ever smaller. */
 const MIN_TARGET_PT = 46;
 
-interface ButtonNode {
-  def: ButtonDef;
-  circle: Phaser.GameObjects.Arc;
+/**
+ * The simplified mobile control scheme (2026-11-28, "fewer buttons"):
+ *   left thumb  → move (push far = sprint)
+ *   right thumb → HOLD = auto-target the nearest visible zombie + fire;
+ *                 DRAG = aim yourself, with a light snap onto zombies in the cone
+ *   DASH        → the one always-on button
+ *   USE         → appears only next to something you can buy/use, labelled with it
+ *   ZED         → appears only when the Zed-Time meter is full
+ *   PING        → co-op only, small, top-right
+ * Weapons switch by tapping the weapon chips; barricades/traps are bought in the shop.
+ */
+export interface TouchContext {
+  use: string | null; // label of the nearby interaction ("OPEN DOOR  $750"), or null
+  zedReady: boolean;
+  coop: boolean;
+}
+
+type AimAssistFn = (dirX: number, dirY: number, mode: 'auto' | 'assist', stickyId: number | null) => AimCandidate | null;
+
+interface Btn {
+  id: 'dash' | 'use' | 'ability' | 'ping';
+  color: number;
+  bx: number; // authored base position (centre)
+  by: number;
+  r: number; // base radius (circles) / half-height (pill)
+  anchor: 'br' | 'tr';
+  pill: boolean;
+  shape: Phaser.GameObjects.Arc | Phaser.GameObjects.Rectangle;
   text: Phaser.GameObjects.Text;
+  shown: boolean; // context says this button should be on screen
 }
 
 /**
  * A10 — twin-stick virtual touch controls. A pure INPUT-layer adapter: it reads
- * multi-touch pointers and OVERLAYS the existing PlayerInput (left stick → move,
- * right stick → aim + auto-fire, buttons → discrete actions) so the deterministic
+ * multi-touch pointers and OVERLAYS the existing PlayerInput, so the deterministic
  * sim + co-op netcode need zero changes. Hidden on non-touch devices, so desktop
  * keyboard/mouse is completely unaffected.
  */
@@ -82,8 +90,11 @@ export class TouchControls {
   private aimActive = false;
   private aimDirX = 1; // last aim direction (persists so PING has a target when the stick is idle)
   private aimDirY = 0;
-  private aimMag = 0; // right-stick push 0..1 (build preview distance)
-  private lastPlayer = { x: 0, y: 0 }; // local player pos from the last apply() (build placement)
+  private aimMag = 0; // right-stick push 0..1
+  private lastPlayer = { x: 0, y: 0 }; // local player pos from the last apply()
+  private targetId: number | null = null;
+  private targetPos: { x: number; y: number } | null = null;
+  private assist: AimAssistFn | null = null;
   // one-shot edge flags for the discrete buttons
   private dashPressed = false;
   private usePressed = false;
@@ -99,9 +110,10 @@ export class TouchControls {
   private leftKnob!: Phaser.GameObjects.Arc;
   private rightBase!: Phaser.GameObjects.Arc;
   private rightKnob!: Phaser.GameObjects.Arc;
-  private buttonNodes: ButtonNode[] = [];
+  private btns: Btn[] = [];
   private splitX = HALF_W; // left half = move stick, right half = aim stick
-  private btnR = BTN_R; // live button radius (game units), grows on small phones
+  private minR = 0; // smallest allowed button radius (game units) for a ≥ MIN_TARGET_PT target
+  private lay: Layout | null = null;
   private suppressed = false;
 
   constructor(
@@ -119,16 +131,11 @@ export class TouchControls {
     this.rightBase = scene.add.circle(0, 0, AIM_RADIUS, 0xff8a7a, 0.06).setStrokeStyle(2, 0xff9090, 0.4).setScrollFactor(0).setDepth(DEPTH).setVisible(false);
     this.rightKnob = scene.add.circle(0, 0, 26, 0xffd0c8, 0.22).setStrokeStyle(2, 0xff9090, 0.7).setScrollFactor(0).setDepth(DEPTH).setVisible(false);
 
-    for (const def of BUTTONS) {
-      const circle = scene.add.circle(def.x, def.y, BTN_R, def.color, 0.18).setStrokeStyle(2, def.color, 0.7).setScrollFactor(0).setDepth(DEPTH);
-      const text = scene.add
-        .text(def.x, def.y, def.label, { fontFamily: MONO, fontSize: '11px', color: '#e8eef5', fontStyle: 'bold' })
-        .setOrigin(0.5)
-        .setScrollFactor(0)
-        .setDepth(DEPTH + 1);
-      this.buttonNodes.push({ def, circle, text });
-    }
-    this.setVisible(this.enabled);
+    this.addBtn('dash', 'DASH', 0xffe08a, 892, 454, 44, 'br', false, true, 13);
+    this.addBtn('ability', 'ZED', 0x4f8bff, 790, 474, 30, 'br', false, false, 12);
+    this.addBtn('use', '', 0x4ec6ff, 0, 374, 24, 'br', true, false, 14);
+    this.addBtn('ping', 'PING', 0xff8a3a, 642, 34, 22, 'tr', false, false, 10);
+    this.applyVisibility();
 
     scene.input.on('pointerdown', this.onDown, this);
     scene.input.on('pointermove', this.onMove, this);
@@ -136,22 +143,89 @@ export class TouchControls {
     scene.input.on('pointerupoutside', this.onUp, this);
   }
 
+  private addBtn(id: Btn['id'], label: string, color: number, bx: number, by: number, r: number, anchor: Btn['anchor'], pill: boolean, shown: boolean, font: number): void {
+    const shape = pill
+      ? this.scene.add.rectangle(bx, by, 120, r * 2, color, 0.2).setStrokeStyle(2, color, 0.85)
+      : this.scene.add.circle(bx, by, r, color, 0.2).setStrokeStyle(2, color, 0.8);
+    shape.setScrollFactor(0).setDepth(DEPTH);
+    const text = this.scene.add
+      .text(bx, by, label, { fontFamily: MONO, fontSize: `${font}px`, color: '#eef3f8', fontStyle: 'bold' })
+      .setOrigin(0.5)
+      .setScrollFactor(0)
+      .setDepth(DEPTH + 1);
+    this.btns.push({ id, color, bx, by, r, anchor, pill, shape, text, shown });
+  }
+
+  private btn(id: Btn['id']): Btn {
+    return this.btns.find((b) => b.id === id)!;
+  }
+
   /**
-   * Re-anchor the button cluster to the bottom-right of the live view (safe-area
-   * aware). `ptPerUnit` = CSS px per game unit: on small phones (iPhone SE ≈ 0.69)
-   * the cluster scales up around its bottom-right corner so every button stays at
-   * least MIN_TARGET_PT across (Apple HIG 44 pt).
+   * Re-anchor the buttons to the live view (safe-area aware). `ptPerUnit` = CSS px per
+   * game unit: on small phones (iPhone SE ≈ 0.69) any button that would drop below
+   * MIN_TARGET_PT across (Apple HIG 44 pt) is enlarged; bigger ones stay as authored.
    */
   relayout(lay: Layout, ptPerUnit = 1): void {
+    this.lay = lay;
     this.splitX = lay.cx;
-    const f = Math.max(1, MIN_TARGET_PT / 2 / Math.max(0.01, ptPerUnit) / BTN_R);
-    this.btnR = BTN_R * f;
-    for (const b of this.buttonNodes) {
-      // scale each button's offset from the cluster's bottom-right corner (950, 500)
-      const q = place(lay, 'br', 950 + (b.def.x - 950) * f, 500 + (b.def.y - 500) * f);
-      b.circle.setPosition(q.x, q.y).setRadius(this.btnR);
-      b.text.setPosition(q.x, q.y).setFontSize(Math.round(11 * f));
+    this.minR = MIN_TARGET_PT / 2 / Math.max(0.01, ptPerUnit);
+    for (const b of this.btns) this.placeBtn(b);
+  }
+
+  private placeBtn(b: Btn): void {
+    if (!this.lay) return;
+    const r = Math.max(b.r, this.minR);
+    if (b.pill) {
+      // USE pill: right edge aligned with the DASH button's right edge, sized to its label
+      const dash = this.btn('dash');
+      const w = Math.max(130, b.text.width + 36);
+      const right = dash.bx + Math.max(dash.r, this.minR);
+      const q = place(this.lay, 'br', right - w / 2, b.by);
+      (b.shape as Phaser.GameObjects.Rectangle).setPosition(q.x, q.y).setSize(w, r * 2);
+      b.text.setPosition(q.x, q.y);
+      return;
     }
+    const q = place(this.lay, b.anchor, b.bx, b.by);
+    (b.shape as Phaser.GameObjects.Arc).setPosition(q.x, q.y).setRadius(r);
+    b.text.setPosition(q.x, q.y);
+  }
+
+  /** Per-frame context from the scene: which contextual buttons exist right now. */
+  setContext(ctx: TouchContext): void {
+    const use = this.btn('use');
+    const label = ctx.use ?? '';
+    if (use.text.text !== label) {
+      use.text.setText(label);
+      this.placeBtn(use); // pill width follows the label
+    }
+    const was = { use: use.shown, zed: this.btn('ability').shown };
+    use.shown = !!ctx.use;
+    this.btn('ability').shown = ctx.zedReady;
+    this.btn('ping').shown = ctx.coop;
+    // a contextual button popping in gets a short "look here" pulse
+    if (use.shown && !was.use) this.pop(use);
+    if (ctx.zedReady && !was.zed) this.pop(this.btn('ability'));
+    this.applyVisibility();
+    // ZED breathes while it's ready, so a full meter is impossible to miss
+    const zed = this.btn('ability');
+    if (zed.shown) zed.shape.setAlpha(0.75 + 0.25 * Math.sin(this.scene.time.now / 160));
+  }
+
+  private pop(b: Btn): void {
+    this.scene.tweens.killTweensOf([b.shape, b.text]);
+    b.shape.setScale(1.25);
+    b.text.setScale(1.25);
+    this.scene.tweens.add({ targets: [b.shape, b.text], scale: 1, duration: 260, ease: 'Back.easeOut' });
+  }
+
+  /** The scene's targeting query (visible zombies only); see aimassist.ts. */
+  setAimAssist(fn: AimAssistFn): void {
+    this.assist = fn;
+  }
+
+  /** World position of the current aim target (drawn as a reticle), or null. */
+  get target(): { x: number; y: number } | null {
+    return this.aimActive ? this.targetPos : null;
   }
 
   /** True once touch is engaged (device heuristic or first touch) — drives visibility. */
@@ -159,12 +233,13 @@ export class TouchControls {
     return this.enabled;
   }
 
-  private setVisible(v: boolean): void {
-    for (const b of this.buttonNodes) {
-      b.circle.setVisible(v);
-      b.text.setVisible(v);
+  private applyVisibility(): void {
+    const on = this.enabled && !this.suppressed;
+    for (const b of this.btns) {
+      b.shape.setVisible(on && b.shown);
+      b.text.setVisible(on && b.shown);
     }
-    if (!v) {
+    if (!on) {
       this.leftBase.setVisible(false);
       this.leftKnob.setVisible(false);
       this.rightBase.setVisible(false);
@@ -181,6 +256,8 @@ export class TouchControls {
     this.sprint = false;
     this.aimActive = false;
     this.aimMag = 0;
+    this.targetId = null;
+    this.targetPos = null;
     this.dashPressed = this.usePressed = this.abilityPressed = this.pingPressed = false;
     this.leftBase.setVisible(false);
     this.leftKnob.setVisible(false);
@@ -193,12 +270,28 @@ export class TouchControls {
     if (v === this.suppressed) return;
     this.suppressed = v;
     if (v) this.reset();
-    if (this.enabled) this.setVisible(!v);
+    this.applyVisibility();
   }
 
   private enable(): void {
     this.enabled = true;
-    this.setVisible(!this.suppressed);
+    this.applyVisibility();
+  }
+
+  private hitBtn(x: number, y: number): Btn | null {
+    for (const b of this.btns) {
+      if (!b.shape.visible) continue;
+      if (b.pill) {
+        const s = b.shape as Phaser.GameObjects.Rectangle;
+        if (Math.abs(x - s.x) <= s.width / 2 + 6 && Math.abs(y - s.y) <= s.height / 2 + 6) return b;
+      } else {
+        const s = b.shape as Phaser.GameObjects.Arc;
+        const dx = x - s.x;
+        const dy = y - s.y;
+        if (dx * dx + dy * dy <= (s.radius + 8) * (s.radius + 8)) return b;
+      }
+    }
+    return null;
   }
 
   private onDown(p: Phaser.Input.Pointer): void {
@@ -209,13 +302,10 @@ export class TouchControls {
     // HUD/UI taps (shop rows, perk cards, pause, game-over buttons) are not stick input.
     if (this.suppressed || this.uiClaims(p.x, p.y)) return;
     // Buttons win over the sticks (any finger), so a tap in the aim zone still fires them.
-    for (const b of this.buttonNodes) {
-      const dx = p.x - b.circle.x;
-      const dy = p.y - b.circle.y;
-      if (dx * dx + dy * dy <= (this.btnR + 6) * (this.btnR + 6)) {
-        this.pressButton(b);
-        return;
-      }
+    const b = this.hitBtn(p.x, p.y);
+    if (b) {
+      this.press(b);
+      return;
     }
     if (p.x < this.splitX && this.leftId === null) {
       this.leftId = p.id;
@@ -228,7 +318,8 @@ export class TouchControls {
     } else if (p.x >= this.splitX && this.rightId === null) {
       this.rightId = p.id;
       this.rightOrigin = { x: p.x, y: p.y };
-      this.aimActive = true; // auto-fire begins; direction holds until the thumb slides
+      this.aimActive = true; // held = auto-target + fire; dragging takes manual aim
+      this.aimMag = 0;
       this.rightBase.setPosition(p.x, p.y).setVisible(true);
       this.rightKnob.setPosition(p.x, p.y).setVisible(true);
     }
@@ -249,7 +340,7 @@ export class TouchControls {
       this.leftKnob.setPosition(this.leftOrigin.x + v.x * v.mag * STICK_RADIUS, this.leftOrigin.y + v.y * v.mag * STICK_RADIUS);
     } else if (p.id === this.rightId) {
       const v = stickVector(p.x - this.rightOrigin.x, p.y - this.rightOrigin.y, AIM_RADIUS);
-      if (v.mag > 0.001) {
+      if (v.mag >= AUTO_AIM_MAG) {
         this.aimDirX = v.x;
         this.aimDirY = v.y;
       }
@@ -268,66 +359,55 @@ export class TouchControls {
       this.leftKnob.setVisible(false);
     } else if (p.id === this.rightId) {
       this.rightId = null;
-      // build mode: releasing the aim stick places the deployable at the previewed spot
+      // keyboard build mode on a touch laptop: releasing the aim stick places it
       if (this.input.buildKind()) {
         const at = this.buildPoint();
         this.input.requestPlace(at.x, at.y);
       }
-      this.aimActive = false; // stop auto-firing
+      this.aimActive = false; // stop firing
       this.aimMag = 0;
+      this.targetId = null;
+      this.targetPos = null;
       this.rightBase.setVisible(false);
       this.rightKnob.setVisible(false);
     }
   }
 
-  private pressButton(b: ButtonNode): void {
-    switch (b.def.id) {
-      case 'dash':
-        this.dashPressed = true;
-        break;
-      case 'use':
-        this.usePressed = true;
-        break;
-      case 'ability':
-        this.abilityPressed = true;
-        break;
-      case 'ping':
-        this.pingPressed = true;
-        break;
-      case 'build':
-        this.input.requestBuildCycle(); // same path as the [B] key
-        break;
-      case 'switch':
-        this.input.requestWeaponCycle(1); // same path as [E] / next weapon
-        break;
-    }
+  private press(b: Btn): void {
+    if (b.id === 'dash') this.dashPressed = true;
+    else if (b.id === 'use') this.usePressed = true;
+    else if (b.id === 'ability') this.abilityPressed = true;
+    else this.pingPressed = true;
     // brief press flash, then settle back to the idle fill
-    b.circle.setFillStyle(b.def.color, 0.5);
-    this.scene.time.delayedCall(90, () => b.circle.setFillStyle(b.def.color, 0.18));
+    b.shape.setFillStyle(b.color, 0.55);
+    this.scene.time.delayedCall(90, () => b.shape.setFillStyle(b.color, 0.2));
   }
 
-  /** World point the build preview / placement uses on touch: along the aim direction, push-scaled. */
+  /** World point the keyboard build preview uses on touch: along the aim direction, push-scaled. */
   buildPoint(): { x: number; y: number } {
     return buildPlacePoint(this.lastPlayer, this.aimDirX, this.aimDirY, this.aimMag);
   }
 
-  /** Screen x of the button cluster's left edge (HUD rows must stop before it). */
+  /** Screen x where the bottom-right buttons begin (HUD rows like the weapon chips stop before it). */
   get clusterLeft(): number {
     let x = Infinity;
-    for (const b of this.buttonNodes) x = Math.min(x, b.circle.x - this.btnR);
+    for (const b of this.btns) {
+      if (b.anchor !== 'br' || b.pill) continue;
+      const s = b.shape as Phaser.GameObjects.Arc;
+      x = Math.min(x, s.x - s.radius);
+    }
     return Number.isFinite(x) ? x : this.scene.scale.width;
   }
 
-  /** True while the right stick is held (build preview follows it). */
+  /** True while the right stick is held. */
   get aiming(): boolean {
     return this.rightId !== null;
   }
 
   /**
    * Overlay the current touch state onto a freshly-sampled PlayerInput. No-op on
-   * desktop. The right stick is a DIRECTION; we convert it to the world point the
-   * sim expects, relative to the LOCAL player, so aimWorld → angle is exact:
-   *   aimWorldX = playerPos.x + dir.x*300,  aimWorldY = playerPos.y + dir.y*300.
+   * desktop. The sim expects an aim POINT: either the auto/assist target's position,
+   * or the stick direction projected 300px from the LOCAL player.
    */
   apply(input: PlayerInput, playerPos: { x: number; y: number }): void {
     if (!this.enabled) return;
@@ -338,12 +418,28 @@ export class TouchControls {
       input.moveY = this.moveY;
       if (this.sprint) input.sprint = true;
     }
-    const aimX = playerPos.x + this.aimDirX * 300;
-    const aimY = playerPos.y + this.aimDirY * 300;
+    let aimX = playerPos.x + this.aimDirX * 300;
+    let aimY = playerPos.y + this.aimDirY * 300;
     if (this.aimActive) {
+      const mode = this.aimMag < AUTO_AIM_MAG ? 'auto' : 'assist';
+      const t = this.assist ? this.assist(this.aimDirX, this.aimDirY, mode, this.targetId) : null;
+      this.targetId = t ? t.id : null;
+      this.targetPos = t ? { x: t.x, y: t.y } : null;
+      if (t) {
+        aimX = t.x;
+        aimY = t.y;
+        // remember where we're facing so a lost target doesn't snap the gun back
+        const dx = t.x - playerPos.x;
+        const dy = t.y - playerPos.y;
+        const len = Math.hypot(dx, dy);
+        if (len > 1e-3 && mode === 'auto') {
+          this.aimDirX = dx / len;
+          this.aimDirY = dy / len;
+        }
+      }
       input.aimWorldX = aimX;
       input.aimWorldY = aimY;
-      input.fire = !building; // auto-fire while the right stick is held (never while building)
+      input.fire = !building; // held right thumb = firing (never while building)
     }
     if (this.dashPressed) input.dash = true;
     if (this.usePressed) input.use = true;
