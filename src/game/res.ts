@@ -7,7 +7,7 @@
  *  - pointer coordinates are divided by RES at the source (src/main.ts), so every
  *    screen-space hit test keeps working in design units;
  *  - Text and baked UI textures rasterise at RES so they stay crisp.
- * Capped at 2 (≈ 2× the phone's point grid) to keep the per-pixel cost sane.
+ * Capped at 2, and 1 on phones/tablets (iOS WebKit killed the page at 2× — see below).
  */
 /** Boot stages that mean "the game was starting" (src/game/boot.ts). */
 const STARTING = ['preload', 'create', 'frame 1', 'frame 61'];
@@ -38,5 +38,11 @@ export const RES: number = (() => {
   const q = Number(new URLSearchParams(window.location.search).get('res'));
   if (q >= 1 && q <= 2) return q;
   if (SAFE_MODE) return 1;
+  // Phones / tablets render at 1×: on the iPhone 18 Pro Max the 2× canvas got the web
+  // view killed the moment a run started (boot breadcrumbs: 'create' → page reload at
+  // 2×, clean start at 1×). Desktop browsers keep the sharp 2×.
+  const ua = navigator.userAgent;
+  const mobile = /iPhone|iPad|iPod|Android/i.test(ua) || (navigator.maxTouchPoints > 1 && /Mac/i.test(navigator.platform));
+  if (mobile) return 1;
   return Math.min(2, Math.max(1, Math.round((window.devicePixelRatio || 1) * 2) / 2));
 })();
