@@ -31,6 +31,19 @@ class GameViewController: CAPBridgeViewController {
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
 
+    // Keep the screen awake while the game is on screen: there are long stretches with no
+    // touch (bleeding out, waiting in the co-op lobby, spectating) where auto-lock would
+    // otherwise black out — and suspend — a live co-op session. Restored when we leave.
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        UIApplication.shared.isIdleTimerDisabled = true
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(red: 0.039, green: 0.039, blue: 0.059, alpha: 1) // #0a0a0f

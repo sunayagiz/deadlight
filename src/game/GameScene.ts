@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { MONO } from './fonts';
 import {
   AMBIENT_RADIUS,
   BANISH_COST,
@@ -607,7 +608,7 @@ export class GameScene extends Phaser.Scene {
     this.pin(this.add.rectangle(16, 16, 200, 14, COLORS.hpBack).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD), 'tl');
     this.hpFill = this.pin(this.add.rectangle(16, 16, 200, 14, COLORS.hpFill).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD), 'tl');
     this.hud = this.add
-      .text(16, 36, '', { fontFamily: 'monospace', fontSize: '14px', color: '#cfd2d6' })
+      .text(16, 36, '', { fontFamily: MONO, fontSize: '14px', color: '#cfd2d6' })
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
     this.pin(this.hud, 'tl');
@@ -618,19 +619,19 @@ export class GameScene extends Phaser.Scene {
     this.pin(this.weaponIcon, 'bl');
     this.setSpriteHeight(this.weaponIcon, 34);
     this.weaponHud = this.add
-      .text(58, 492, '', { fontFamily: 'monospace', fontSize: '14px', color: '#f2c14e' })
+      .text(58, 492, '', { fontFamily: MONO, fontSize: '14px', color: '#f2c14e' })
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
     this.pin(this.weaponHud, 'bl');
     this.cashHud = this.add
-      .text(16, 470, '', { fontFamily: 'monospace', fontSize: '15px', color: '#7dffa0', fontStyle: 'bold' })
+      .text(16, 470, '', { fontFamily: MONO, fontSize: '15px', color: '#7dffa0', fontStyle: 'bold' })
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
     this.pin(this.cashHud, 'bl');
     // Daily "seed of the day" + live score strip (only on a seeded run).
     if (this.seed) {
       this.dailyHud = this.add
-        .text(480, 524, '', { fontFamily: 'monospace', fontSize: '12px', color: '#8affbf', fontStyle: 'bold' })
+        .text(480, 524, '', { fontFamily: MONO, fontSize: '12px', color: '#8affbf', fontStyle: 'bold' })
         .setOrigin(0.5)
         .setScrollFactor(0)
         .setDepth(DEPTH_HUD);
@@ -646,7 +647,7 @@ export class GameScene extends Phaser.Scene {
       .setVisible(false);
     this.pin(this.bossBarFill, 'tc');
     this.bossLabel = this.add
-      .text(480, 38, '', { fontFamily: 'monospace', fontSize: '12px', color: '#e8b0bd' })
+      .text(480, 38, '', { fontFamily: MONO, fontSize: '12px', color: '#e8b0bd' })
       .setOrigin(0.5, 0)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD)
@@ -666,7 +667,7 @@ export class GameScene extends Phaser.Scene {
       .setDepth(DEPTH_HUD - 1);
     this.fullRects.push(this.downOverlay);
     this.downedHud = this.add
-      .text(480, 300, '', { fontFamily: 'monospace', fontSize: '18px', color: '#ff6b80', fontStyle: 'bold', align: 'center' })
+      .text(480, 300, '', { fontFamily: MONO, fontSize: '18px', color: '#ff6b80', fontStyle: 'bold', align: 'center' })
       .setOrigin(0.5)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD)
@@ -682,7 +683,7 @@ export class GameScene extends Phaser.Scene {
     this.zedMeterBack = this.pin(this.add.rectangle(16, 454, 200, 7, 0x0a1626).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD), 'bl');
     this.zedMeterFill = this.pin(this.add.rectangle(16, 454, 0, 7, 0x2b6bff).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD), 'bl');
     this.zedMeterLabel = this.add
-      .text(16, 440, '', { fontFamily: 'monospace', fontSize: '11px', color: '#6f9fd0', fontStyle: 'bold' })
+      .text(16, 440, '', { fontFamily: MONO, fontSize: '11px', color: '#6f9fd0', fontStyle: 'bold' })
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD);
     this.pin(this.zedMeterLabel, 'bl');
@@ -702,7 +703,7 @@ export class GameScene extends Phaser.Scene {
     this.extractArrow = this.add.triangle(480, 118, 0, 16, 22, 16, 11, 0, 0x38ffb0, 0.9).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false);
     this.extractBarBack = this.pin(this.add.rectangle(480, 96, 360, 14, 0x0c221a).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
     this.extractBarFill = this.pin(this.add.rectangle(480 - 180, 96, 360, 14, 0x38ffb0).setOrigin(0, 0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
-    this.extractLabel = this.pin(this.add.text(480, 74, '', { fontFamily: 'monospace', fontSize: '14px', color: '#8affbf', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
+    this.extractLabel = this.pin(this.add.text(480, 74, '', { fontFamily: MONO, fontSize: '14px', color: '#8affbf', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
 
     // A8 defend: the generator (world space) — a glowing amber core the squad
     // protects, with an HP bar floating over it and a DEFEND status line up top.
@@ -711,7 +712,7 @@ export class GameScene extends Phaser.Scene {
     this.genBody = this.add.rectangle(gp.x, gp.y, GENERATOR_RADIUS * 2, GENERATOR_RADIUS * 2, 0x3a2c10).setStrokeStyle(3, 0xffb020, 0.9).setDepth(DEPTH_FLOOR + 0.6).setVisible(false);
     this.genBarBack = this.add.rectangle(gp.x, gp.y - GENERATOR_RADIUS - 14, 78, 8, 0x2a1c06).setDepth(DEPTH_HUD - 1).setVisible(false);
     this.genBarFill = this.add.rectangle(gp.x - 39, gp.y - GENERATOR_RADIUS - 14, 78, 8, 0xffc94a).setOrigin(0, 0.5).setDepth(DEPTH_HUD - 1).setVisible(false);
-    this.genHud = this.pin(this.add.text(480, 74, '', { fontFamily: 'monospace', fontSize: '14px', color: '#ffc94a', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
+    this.genHud = this.pin(this.add.text(480, 74, '', { fontFamily: MONO, fontSize: '14px', color: '#ffc94a', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false), 'tc');
 
     // Captions: a bottom-centre stack of fading lines (built even when off; the
     // caption() call is gated so nothing is added unless the setting is on).
@@ -722,7 +723,7 @@ export class GameScene extends Phaser.Scene {
     // Load the once-ever "seen" set into memory so per-frame detection never hits storage.
     this.tipsSeen = loadSeenTips();
     this.tipText = this.add
-      .text(480, 64, '', { fontFamily: 'monospace', fontSize: '14px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#000c', align: 'center', wordWrap: { width: 620 } })
+      .text(480, 64, '', { fontFamily: MONO, fontSize: '14px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#000c', align: 'center', wordWrap: { width: 620 } })
       .setOrigin(0.5)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD + 2)
@@ -734,7 +735,7 @@ export class GameScene extends Phaser.Scene {
     this.buildDraftUI();
     this.buildPauseUI();
     this.fpsText = this.pin(
-      this.add.text(16, 58, '', { fontFamily: 'monospace', fontSize: '12px', color: '#7dffa0', backgroundColor: '#0008' }).setScrollFactor(0).setDepth(DEPTH_HUD + 2).setVisible(false),
+      this.add.text(16, 58, '', { fontFamily: MONO, fontSize: '12px', color: '#7dffa0', backgroundColor: '#0008' }).setScrollFactor(0).setDepth(DEPTH_HUD + 2).setVisible(false),
       'tl',
     );
     this.buildCodRender();
@@ -840,7 +841,7 @@ export class GameScene extends Phaser.Scene {
   private makeButton(bx: number, by: number, w: number, h: number, label: string, color: number, onTap: () => void): Phaser.GameObjects.Container {
     const css = '#' + color.toString(16).padStart(6, '0');
     const bg = this.add.rectangle(0, 0, w, h, 0x0b140e, 0.94).setStrokeStyle(2, color, 0.85);
-    const t = this.add.text(0, 0, label, { fontFamily: 'monospace', fontSize: '16px', color: css, fontStyle: 'bold' }).setOrigin(0.5);
+    const t = this.add.text(0, 0, label, { fontFamily: MONO, fontSize: '16px', color: css, fontStyle: 'bold' }).setOrigin(0.5);
     const c = this.add.container(bx, by, [bg, t]).setScrollFactor(0).setDepth(DEPTH_HUD + 4).setSize(w, h);
     this.pin(c, 'mc');
     this.addTap(
@@ -866,7 +867,7 @@ export class GameScene extends Phaser.Scene {
     while (this.weaponChips.length < n) {
       const i = this.weaponChips.length;
       const bg = this.add.rectangle(0, 0, GameScene.CHIP_W, 34, 0x0c120e, 0.82).setStrokeStyle(1, 0x3a4a3e, 0.9);
-      const t = this.add.text(0, 0, '', { fontFamily: 'monospace', fontSize: '12px', color: '#cfd8d2', fontStyle: 'bold' }).setOrigin(0.5);
+      const t = this.add.text(0, 0, '', { fontFamily: MONO, fontSize: '12px', color: '#cfd8d2', fontStyle: 'bold' }).setOrigin(0.5);
       const c = this.add.container(0, 0, [bg, t]).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setSize(GameScene.CHIP_W, 34);
       this.addTap(c, () => this.inputCollector.requestWeaponSlot(i), 5);
       this.weaponChips.push({ c, bg, t });
@@ -957,12 +958,12 @@ export class GameScene extends Phaser.Scene {
     const dim = this.add.rectangle(480, 270, 960, 540, 0x02040a, 0.7).setScrollFactor(0).setDepth(DEPTH_HUD + 3).setVisible(false);
     this.fullRects.push(dim);
     const title = this.pin(
-      this.add.text(480, 205, 'PAUSED', { fontFamily: 'monospace', fontSize: '40px', color: '#e8eef2', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD + 4).setVisible(false),
+      this.add.text(480, 205, 'PAUSED', { fontFamily: MONO, fontSize: '40px', color: '#e8eef2', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD + 4).setVisible(false),
       'mc',
     );
     const note = this.pin(
       this.add
-        .text(480, 248, this.role === 'solo' ? '' : 'co-op: the world keeps running while this menu is open', { fontFamily: 'monospace', fontSize: '13px', color: '#8a9a90' })
+        .text(480, 248, this.role === 'solo' ? '' : 'co-op: the world keeps running while this menu is open', { fontFamily: MONO, fontSize: '13px', color: '#8a9a90' })
         .setOrigin(0.5)
         .setScrollFactor(0)
         .setDepth(DEPTH_HUD + 4)
@@ -976,7 +977,7 @@ export class GameScene extends Phaser.Scene {
     this.pauseUi.show(false);
     // touch pause button, top-right just left of the minimap
     const bg = this.add.rectangle(0, 0, 44, 40, 0x0b140e, 0.8).setStrokeStyle(2, 0x9fb4d8, 0.7);
-    const t = this.add.text(0, 0, 'II', { fontFamily: 'monospace', fontSize: '18px', color: '#e8eef2', fontStyle: 'bold' }).setOrigin(0.5);
+    const t = this.add.text(0, 0, 'II', { fontFamily: MONO, fontSize: '18px', color: '#e8eef2', fontStyle: 'bold' }).setOrigin(0.5);
     this.pauseBtn = this.pin(this.add.container(712, 34, [bg, t]).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setSize(44, 40).setVisible(false), 'tr');
     this.addTap(this.pauseBtn, () => this.setPaused(true), 8);
     this.input.keyboard!.on('keydown-ESC', () => this.setPaused(!this.paused));
@@ -1106,7 +1107,7 @@ export class GameScene extends Phaser.Scene {
     this.captionLast = text;
     this.captionLastAt = now;
     const t = this.add
-      .text(0, 0, text, { fontFamily: 'monospace', fontSize: '15px', color: '#e8eef2', fontStyle: 'bold', backgroundColor: '#000a', align: 'center' })
+      .text(0, 0, text, { fontFamily: MONO, fontSize: '15px', color: '#e8eef2', fontStyle: 'bold', backgroundColor: '#000a', align: 'center' })
       .setOrigin(0.5, 1)
       .setPadding(8, 4, 8, 4)
       .setAlpha(0.98);
@@ -1219,7 +1220,7 @@ export class GameScene extends Phaser.Scene {
     const gridTop = top + 36;
     this.shopRoot = this.pin(this.add.container(0, 0).setScrollFactor(0).setDepth(DEPTH_HUD + 2).setVisible(false), 'mc');
     const panel = this.add.rectangle(480, top + panelH / 2, panelW, panelH, 0x06100b, 0.92).setStrokeStyle(1, 0x2b4a34);
-    const title = this.add.text(480, top + 18, 'SHOP  ·  between waves', { fontFamily: 'monospace', fontSize: '14px', color: '#8fef9f' }).setOrigin(0.5);
+    const title = this.add.text(480, top + 18, 'SHOP  ·  between waves', { fontFamily: MONO, fontSize: '14px', color: '#8fef9f' }).setOrigin(0.5);
     this.shopRoot.add([panel, title]);
     this.shopPanelRect = { x0: 480 - panelW / 2, y0: top, x1: 480 + panelW / 2, y1: top + panelH };
     SHOP.forEach((_item, i) => {
@@ -1228,14 +1229,14 @@ export class GameScene extends Phaser.Scene {
       const cx = lastAlone ? 480 : 480 - gridW / 2 + (i % 2) * (cellW + gapX) + cellW / 2;
       const cy = gridTop + r * (cellH + gapY) + cellH / 2;
       const bg = this.add.rectangle(cx, cy, cellW, cellH, 0x101a12).setStrokeStyle(1, 0x233);
-      const label = this.add.text(cx - cellW / 2 + 10, cy, '', { fontFamily: 'monospace', fontSize: '14px', color: '#cfe8d4' }).setOrigin(0, 0.5);
-      const cost = this.add.text(cx + cellW / 2 - 10, cy, '', { fontFamily: 'monospace', fontSize: '14px', color: '#cfe8d4', fontStyle: 'bold' }).setOrigin(1, 0.5);
+      const label = this.add.text(cx - cellW / 2 + 10, cy, '', { fontFamily: MONO, fontSize: '14px', color: '#cfe8d4' }).setOrigin(0, 0.5);
+      const cost = this.add.text(cx + cellW / 2 - 10, cy, '', { fontFamily: MONO, fontSize: '14px', color: '#cfe8d4', fontStyle: 'bold' }).setOrigin(1, 0.5);
       this.shopRoot.add([bg, label, cost]);
       this.shopButtons.push({ bg, label, cost, item: i });
       this.shopHit.push({ x0: cx - cellW / 2, y0: cy - cellH / 2 - gapY / 2, x1: cx + cellW / 2, y1: cy + cellH / 2 + gapY / 2, i });
     });
     const hint = this.add
-      .text(480, gridTop + gridH + 15, this.touch.active ? 'tap to buy' : 'click to buy', { fontFamily: 'monospace', fontSize: '11px', color: '#4d6b55' })
+      .text(480, gridTop + gridH + 15, this.touch.active ? 'tap to buy' : 'click to buy', { fontFamily: MONO, fontSize: '11px', color: '#4d6b55' })
       .setOrigin(0.5);
     this.shopRoot.add(hint);
   }
@@ -1246,7 +1247,7 @@ export class GameScene extends Phaser.Scene {
     // dim stays centred at local (480,270) under the 'mc' pin; relayout() sizes it to the full view
     const dim = this.add.rectangle(480, 270, 960, 540, 0x02040a, 0.62);
     this.draftDim = dim;
-    const title = this.add.text(480, 150, 'CHOOSE A PERK', { fontFamily: 'monospace', fontSize: '26px', color: '#ffd45e', fontStyle: 'bold' }).setOrigin(0.5);
+    const title = this.add.text(480, 150, 'CHOOSE A PERK', { fontFamily: MONO, fontSize: '26px', color: '#ffd45e', fontStyle: 'bold' }).setOrigin(0.5);
     this.draftRoot.add([dim, title]);
     const cw = 220;
     const gap = 24;
@@ -1255,12 +1256,12 @@ export class GameScene extends Phaser.Scene {
     for (let i = 0; i < 3; i++) {
       const cx = startX + i * (cw + gap) + cw / 2;
       const bg = this.add.rectangle(cx, 300, cw, 170, 0x0c140f, 0.98).setStrokeStyle(2, 0x3ea45a);
-      const t = this.add.text(cx, 250, '', { fontFamily: 'monospace', fontSize: '17px', color: '#cfe8d4', fontStyle: 'bold', align: 'center', wordWrap: { width: cw - 20 } }).setOrigin(0.5);
-      const b = this.add.text(cx, 320, '', { fontFamily: 'monospace', fontSize: '13px', color: '#8fef9f', align: 'center', wordWrap: { width: cw - 24 } }).setOrigin(0.5);
+      const t = this.add.text(cx, 250, '', { fontFamily: MONO, fontSize: '17px', color: '#cfe8d4', fontStyle: 'bold', align: 'center', wordWrap: { width: cw - 20 } }).setOrigin(0.5);
+      const b = this.add.text(cx, 320, '', { fontFamily: MONO, fontSize: '13px', color: '#8fef9f', align: 'center', wordWrap: { width: cw - 24 } }).setOrigin(0.5);
       // banish (✕) affordance in the card's top-right corner
       const bxX = cx + cw / 2 - 18;
       const bxY = 300 - 85 + 18;
-      const banish = this.add.text(bxX, bxY, '✕', { fontFamily: 'monospace', fontSize: '20px', color: '#c0554d', fontStyle: 'bold' }).setOrigin(0.5);
+      const banish = this.add.text(bxX, bxY, '✕', { fontFamily: MONO, fontSize: '20px', color: '#c0554d', fontStyle: 'bold' }).setOrigin(0.5);
       this.draftRoot.add([bg, t, b, banish]);
       this.draftCards.push({ bg, title: t, body: b, banish });
       this.draftHit.push({ x0: cx - cw / 2, y0: 300 - 85, x1: cx + cw / 2, y1: 300 + 85, i });
@@ -1270,11 +1271,11 @@ export class GameScene extends Phaser.Scene {
     // reroll button below the cards
     const ry = 300 + 85 + 36;
     const rbg = this.add.rectangle(480, ry, 220, 42, 0x101a12).setStrokeStyle(1, 0x3ea45a);
-    const rlabel = this.add.text(480, ry, '', { fontFamily: 'monospace', fontSize: '14px', color: '#cfe8d4', fontStyle: 'bold' }).setOrigin(0.5);
+    const rlabel = this.add.text(480, ry, '', { fontFamily: MONO, fontSize: '14px', color: '#cfe8d4', fontStyle: 'bold' }).setOrigin(0.5);
     this.draftRoot.add([rbg, rlabel]);
     this.rerollBtn = { bg: rbg, label: rlabel };
     this.rerollHit = { x0: 480 - 110, y0: ry - 21, x1: 480 + 110, y1: ry + 21 };
-    const hint = this.add.text(480, ry + 34, 'reroll rolls new options  ·  ✕ banishes a perk for the run', { fontFamily: 'monospace', fontSize: '11px', color: '#4d6b55' }).setOrigin(0.5);
+    const hint = this.add.text(480, ry + 34, 'reroll rolls new options  ·  ✕ banishes a perk for the run', { fontFamily: MONO, fontSize: '11px', color: '#4d6b55' }).setOrigin(0.5);
     this.draftRoot.add(hint);
   }
 
@@ -1284,27 +1285,27 @@ export class GameScene extends Phaser.Scene {
       const color = KIND_COLOR[it.kind] ?? 0xffffff;
       const icon = this.add.star(it.x, it.y, 4, 6, 15, color, 0.9).setDepth(DEPTH_FLOOR + 0.7);
       const label = this.add
-        .text(it.x, it.y - 28, it.label.toUpperCase(), { fontFamily: 'monospace', fontSize: '12px', color: '#cfe8d4', fontStyle: 'bold' })
+        .text(it.x, it.y - 28, it.label.toUpperCase(), { fontFamily: MONO, fontSize: '12px', color: '#cfe8d4', fontStyle: 'bold' })
         .setOrigin(0.5)
         .setDepth(DEPTH_HUD - 2);
       this.codMarkers.push({ icon, label });
     }
     this.boxRevealIcon = this.add.image(0, 0, 'wpn_pistol').setDepth(DEPTH_HUD - 1).setVisible(false);
     this.boxRevealLabel = this.add
-      .text(0, 0, '', { fontFamily: 'monospace', fontSize: '11px', color: '#ffffff', fontStyle: 'bold' })
+      .text(0, 0, '', { fontFamily: MONO, fontSize: '11px', color: '#ffffff', fontStyle: 'bold' })
       .setOrigin(0.5)
       .setDepth(DEPTH_HUD - 1)
       .setVisible(false);
     this.codPrompt = this.add
-      .text(480, 424, '', { fontFamily: 'monospace', fontSize: '16px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#000a' })
+      .text(480, 424, '', { fontFamily: MONO, fontSize: '16px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#000a' })
       .setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setPadding(7, 4, 7, 4).setVisible(false);
     this.pin(this.codPrompt, 'bc');
     this.codNotice = this.add
-      .text(480, 120, '', { fontFamily: 'monospace', fontSize: '30px', color: '#ffcf4e', fontStyle: 'bold' })
+      .text(480, 120, '', { fontFamily: MONO, fontSize: '30px', color: '#ffcf4e', fontStyle: 'bold' })
       .setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setVisible(false);
     this.pin(this.codNotice, 'tc');
     this.codStatus = this.add
-      .text(228, 16, '', { fontFamily: 'monospace', fontSize: '13px', color: '#8affbf', fontStyle: 'bold' })
+      .text(228, 16, '', { fontFamily: MONO, fontSize: '13px', color: '#8affbf', fontStyle: 'bold' })
       .setScrollFactor(0).setDepth(DEPTH_HUD);
     this.pin(this.codStatus, 'tl');
   }
@@ -1313,7 +1314,7 @@ export class GameScene extends Phaser.Scene {
   private buildDeployUI(): void {
     // screen-space build bar (bottom-centre); shown only while a build kind is selected
     this.buildBar = this.add
-      .text(480, 452, '', { fontFamily: 'monospace', fontSize: '14px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#000a', align: 'center' })
+      .text(480, 452, '', { fontFamily: MONO, fontSize: '14px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#000a', align: 'center' })
       .setOrigin(0.5)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD + 1)
@@ -1522,7 +1523,7 @@ export class GameScene extends Phaser.Scene {
     this.sfx('whoosh', 0.6, 0.7); // low, packing-up whoosh — distinct from a spin
     const ghost = this.add.star(x, y, 4, 6, 15, 0xffcf4e, 0.9).setDepth(DEPTH_HUD - 2);
     const tag = this.add
-      .text(x, y - 30, '☒ BOX LEFT', { fontFamily: 'monospace', fontSize: '13px', color: '#ffcf4e', fontStyle: 'bold' })
+      .text(x, y - 30, '☒ BOX LEFT', { fontFamily: MONO, fontSize: '13px', color: '#ffcf4e', fontStyle: 'bold' })
       .setOrigin(0.5)
       .setDepth(DEPTH_HUD - 2);
     this.tweens.add({
@@ -1547,7 +1548,7 @@ export class GameScene extends Phaser.Scene {
       if (!node) {
         const g = this.add.star(pu.x, pu.y, 5, 7, 16, puColor, 0.95).setDepth(1);
         const tx = this.add
-          .text(pu.x, pu.y, style.s, { fontFamily: 'monospace', fontSize: '10px', color: '#101010', fontStyle: 'bold' })
+          .text(pu.x, pu.y, style.s, { fontFamily: MONO, fontSize: '10px', color: '#101010', fontStyle: 'bold' })
           .setOrigin(0.5).setDepth(2);
         node = { g, t: tx };
         this.powerupNodes.set(pu.id, node);
@@ -2006,7 +2007,7 @@ export class GameScene extends Phaser.Scene {
 
   private banner(text: string, color: string): void {
     const t = this.add
-      .text(this.lay.cx, place(this.lay, 'mc', 480, 190).y, text, { fontFamily: 'monospace', fontSize: '42px', color, fontStyle: 'bold' })
+      .text(this.lay.cx, place(this.lay, 'mc', 480, 190).y, text, { fontFamily: MONO, fontSize: '42px', color, fontStyle: 'bold' })
       .setOrigin(0.5)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD)
@@ -2106,7 +2107,7 @@ export class GameScene extends Phaser.Scene {
         const chevron = this.add.triangle(p.x, p.y, 0, 0, 16, 0, 8, 13, kc, 1).setDepth(DEPTH_HUD - 4);
         const dot = this.add.circle(p.x, p.y, 5, kc, 0.85).setStrokeStyle(2, oc, 1).setDepth(DEPTH_HUD - 4);
         const label = this.add
-          .text(p.x, p.y, PING_KIND_LABEL[p.kind] ?? '', { fontFamily: 'monospace', fontSize: '11px', fontStyle: 'bold' })
+          .text(p.x, p.y, PING_KIND_LABEL[p.kind] ?? '', { fontFamily: MONO, fontSize: '11px', fontStyle: 'bold' })
           .setOrigin(0.5, 1)
           .setDepth(DEPTH_HUD - 4);
         node = { chevron, dot, label };
@@ -2140,7 +2141,7 @@ export class GameScene extends Phaser.Scene {
       const back = this.add.rectangle(0, 0, 46, 5, 0x1a0505, 0.85).setDepth(DEPTH_HUD - 5);
       const fill = this.add.rectangle(0, 0, 46, 5, 0x4bd06a, 1).setOrigin(0, 0.5).setDepth(DEPTH_HUD - 5);
       const name = this.add
-        .text(0, 0, '', { fontFamily: 'monospace', fontSize: '10px', fontStyle: 'bold' })
+        .text(0, 0, '', { fontFamily: MONO, fontSize: '10px', fontStyle: 'bold' })
         .setOrigin(0.5, 1)
         .setDepth(DEPTH_HUD - 5);
       hud = { back, fill, name };
@@ -2568,7 +2569,7 @@ export class GameScene extends Phaser.Scene {
         : '';
       this.overlay = this.add
         .text(480, seeded ? 215 : 235, `${head}${scoreLines}`, {
-          fontFamily: 'monospace',
+          fontFamily: MONO,
           fontSize: seeded ? '34px' : '48px',
           color: won ? '#7dffa0' : '#c23b3b',
           align: 'center',
@@ -2782,7 +2783,7 @@ export class GameScene extends Phaser.Scene {
         let tag = this.affixTags.get(e.id);
         if (!tag) {
           tag = this.add
-            .text(img.x, img.y, AFFIX_TAG[e.affix], { fontFamily: 'monospace', fontSize: '11px', color: '#ffffff', fontStyle: 'bold', stroke: '#000000', strokeThickness: 3 })
+            .text(img.x, img.y, AFFIX_TAG[e.affix], { fontFamily: MONO, fontSize: '11px', color: '#ffffff', fontStyle: 'bold', stroke: '#000000', strokeThickness: 3 })
             .setOrigin(0.5)
             .setDepth(DEPTH_BLOOD + 0.6);
           this.affixTags.set(e.id, tag);

@@ -3,6 +3,10 @@ import { GameScene } from './game/GameScene';
 import { todayYYYYMMDD } from './game/scores';
 import { showLobby } from './net/lobby';
 import { setSession } from './net/session';
+import { createGuest, createHost, type GuestNet, type HostNet } from './net/net';
+
+let hostNet!: HostNet;
+let guestNet!: GuestNet;
 import { dailySeedString } from './sim/rng';
 import type { GameMode } from './sim/types';
 
@@ -53,7 +57,41 @@ const qs = new URLSearchParams(window.location.search);
 if (import.meta.env.VITE_BENCH === '1' && !qs.has('bench')) qs.set('bench', '1');
 const debug = ['zoo', 'wave', 'at', 'wpn', 'solo', 'daily', 'seed', 'mode', 'ext', 'hp', 'bench'].some((k) => qs.has(k));
 
-if (debug) {
+// Automated co-op playtest (no lobby clicks): ?coop=host:CODE waits for one guest then
+// starts a 2-player match; ?coop=guest:CODE joins and starts when the host does. The
+// native app has no URL bar, so a VITE_COOP=guest:CODE build does the same there.
+const coop = qs.get('coop') ?? (import.meta.env.VITE_COOP as string | undefined);
+if (coop) {
+  const [role, code] = coop.split(':');
+  const expose = (g: Phaser.Game): void => void ((window as unknown as { __deadlight?: Phaser.Game }).__deadlight = g);
+  if (role === 'host') {
+    void createHost(code, {
+      onJoin: () => {
+        console.log('COOP host: guest joined ' + code);
+        // give the guest's data channel a beat to open (a human clicks START later in the lobby)
+        setTimeout(() => {
+          hostNet.start(2);
+          setSession({ role: 'host', net: hostNet, players: 2 });
+          expose(launch());
+        }, 1500);
+      },
+    }).then((n) => {
+      hostNet = n;
+      console.log('COOP host ready ' + code);
+    });
+  } else {
+    void createGuest(code, {
+      onStart: () => {
+        console.log('COOP guest: match started ' + code);
+        setSession({ role: 'guest', net: guestNet, you: guestNet.you });
+        expose(launch());
+      },
+    }).then((n) => {
+      guestNet = n;
+      console.log('COOP guest connected, slot ' + n.you);
+    }).catch((e) => console.log('COOP guest FAILED ' + String(e)));
+  }
+} else if (debug) {
   const seedParam = qs.get('seed');
   const seed = seedParam ?? (qs.has('daily') ? dailySeedString(todayYYYYMMDD()) : undefined);
   const modeParam = qs.get('mode');

@@ -24,16 +24,16 @@ const MODES: GameMode[] = ['endless', 'extraction', 'defend'];
 const MODE_LABEL: Record<GameMode, string> = { endless: 'SURVIVE', extraction: 'EXTRACT', defend: 'DEFEND' };
 
 const CSS = `
-#lobby{position:fixed;inset:0;background:#06070a;display:grid;place-items:center;font-family:monospace;color:#8fef9f;z-index:1000;overflow-y:auto;-webkit-overflow-scrolling:touch;box-sizing:border-box;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#lobby{position:fixed;inset:0;background:#06070a;display:grid;place-items:center;font-family:Menlo,monospace;color:#8fef9f;z-index:1000;overflow-y:auto;-webkit-overflow-scrolling:touch;box-sizing:border-box;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #lobby input{-webkit-user-select:text;user-select:text}
 #lobby .grid{display:block}
 #lobby .box{width:min(440px,90vw);background:#0c0f14;border:1px solid #1c2a20;border-radius:10px;padding:28px;text-align:center;box-shadow:0 0 60px #000}
 #lobby h1{margin:0 0 4px;font-size:34px;letter-spacing:6px;color:#cfe8d4}
 #lobby .sub{color:#4d6b55;margin-bottom:22px;font-size:12px;letter-spacing:2px}
-#lobby button{width:100%;padding:13px;margin:6px 0;background:#101a12;color:#8fef9f;border:1px solid #2b4a34;border-radius:7px;font-family:monospace;font-size:15px;cursor:pointer;letter-spacing:1px}
+#lobby button{width:100%;padding:13px;margin:6px 0;background:#101a12;color:#8fef9f;border:1px solid #2b4a34;border-radius:7px;font-family:Menlo,monospace;font-size:15px;cursor:pointer;letter-spacing:1px}
 #lobby button:hover{background:#16261a;border-color:#3ea45a}
 #lobby button.ghost{background:transparent;color:#5c7a63;border-color:#233}
-#lobby input{width:100%;box-sizing:border-box;padding:12px;margin:8px 0;background:#06090b;border:1px solid #2b4a34;border-radius:7px;color:#cfe8d4;font-family:monospace;font-size:22px;letter-spacing:8px;text-align:center;text-transform:uppercase}
+#lobby input{width:100%;box-sizing:border-box;padding:12px;margin:8px 0;background:#06090b;border:1px solid #2b4a34;border-radius:7px;color:#cfe8d4;font-family:Menlo,monospace;font-size:22px;letter-spacing:8px;text-align:center;text-transform:uppercase}
 #lobby .code{font-size:44px;letter-spacing:12px;color:#7dffa0;margin:14px 0}
 #lobby .msg{color:#6d8f74;font-size:13px;margin:10px 0;min-height:18px}
 #lobby .players{color:#cfe8d4;font-size:15px;margin:8px 0}

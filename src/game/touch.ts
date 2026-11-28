@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { MONO } from './fonts';
 import type { PlayerInput } from '../sim/types';
 import type { InputCollector } from './input';
 import { place, type Layout } from './layout';
@@ -121,7 +122,7 @@ export class TouchControls {
     for (const def of BUTTONS) {
       const circle = scene.add.circle(def.x, def.y, BTN_R, def.color, 0.18).setStrokeStyle(2, def.color, 0.7).setScrollFactor(0).setDepth(DEPTH);
       const text = scene.add
-        .text(def.x, def.y, def.label, { fontFamily: 'monospace', fontSize: '11px', color: '#e8eef5', fontStyle: 'bold' })
+        .text(def.x, def.y, def.label, { fontFamily: MONO, fontSize: '11px', color: '#e8eef5', fontStyle: 'bold' })
         .setOrigin(0.5)
         .setScrollFactor(0)
         .setDepth(DEPTH + 1);
