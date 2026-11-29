@@ -51,6 +51,8 @@ export interface Light3D {
 }
 
 const TILT = 0.92; // rad the cast leans back toward the camera (≈ 53°: a 3/4 view)
+/** How far up the screen (world px) a point `h` px above the floor shows on the leaning cast. */
+export const rise = (h: number): number => h * Math.sin(TILT);
 const MAX_SPOTS = 4;
 const MAX_POINTS = 8;
 
@@ -75,12 +77,16 @@ interface Instance {
   hand: THREE.Object3D | null; // the right hand bone (where a weapon is held)
   gun: THREE.Mesh | null;
   gunKey: string;
+  /** the held gun's muzzle this frame, on screen (world px) + the barrel's on-screen angle */
+  tip: { x: number; y: number; ang: number } | null;
 }
 
 /** A weapon card: grip (the sprite's 0.16 / 0.5 point) at the origin, barrel along +Z, top side to +X (the holder's left). */
 const GUN_GEO = new THREE.PlaneGeometry(1, 1).translate(0.34, 0, 0).rotateX(-Math.PI / 2).rotateY(-Math.PI / 2);
+const GUN_TIP = 0.84; // the card's far end (its muzzle), in card lengths from the grip
 const GUN_SCALE = 1.3; // the sprites' lengths were set against the old top-down bodies; held by a standing figure they read short
 const tmpV = new THREE.Vector3();
+const tmpG = new THREE.Vector3();
 
 /**
  * three r162 still runs on WebGL1 (Phaser's context) except for its skinning chunk,
@@ -261,7 +267,7 @@ export class Chars3D {
       type === 'player'
         ? { tone: new THREE.Color(1, 1, 1), scale: 1 }
         : { tone: new THREE.Color().setHSL(0.08 + r * 0.06, 0.12 + r2 * 0.1, 0.5).multiplyScalar(1.6).lerp(new THREE.Color(1, 1, 1), 0.55), scale: 0.9 + r * 0.2 };
-    const inst: Instance = { type, tilt, yaw, model, mixer, actions, current: '', mats, vary, seen: 0, hand: model.getObjectByName('RightHand') ?? null, gun: null, gunKey: '' };
+    const inst: Instance = { type, tilt, yaw, model, mixer, actions, current: '', mats, vary, seen: 0, hand: model.getObjectByName('RightHand') ?? null, gun: null, gunKey: '', tip: null };
     this.live.set(key, inst);
     return inst;
   }
@@ -372,6 +378,7 @@ export class Chars3D {
   private hold(inst: Instance, a: Actor3D): void {
     const w = a.weapon;
     const show = !!w && !!inst.hand && a.mode !== 'death' && a.mode !== 'downed';
+    inst.tip = null;
     if (!show) {
       if (inst.gun) inst.gun.visible = false;
       return;
@@ -402,6 +409,22 @@ export class Chars3D {
     inst.gun.position.copy(tmpV);
     if (w.melee) inst.gun.position.z -= len * 0.1; // a blade's grip sits a little back in the fist
     inst.gun.visible = true;
+    // where its rounds leave, as the camera sees it (straight down: world x / z → screen x / y)
+    inst.gun.updateMatrixWorld();
+    inst.gun.localToWorld(tmpV.set(0, 0, GUN_TIP));
+    inst.gun.localToWorld(tmpG.set(0, 0, 0));
+    inst.tip = { x: tmpV.x, y: tmpV.z, ang: Math.atan2(tmpV.z - tmpG.z, tmpV.x - tmpG.x) };
+  }
+
+  /** The muzzle of what `key` holds this frame (on screen, world px), or null (no gun / not drawn). */
+  muzzle(key: string): { x: number; y: number; ang: number } | null {
+    return (this.enabled && this.live.get(key)?.tip) || null;
+  }
+
+  /** Debug / tests: the held gun's grip height above the floor (px, unleaned), or null. */
+  gripHeight(key: string): number | null {
+    const g = this.live.get(key)?.gun;
+    return g && g.visible ? g.position.y : null;
   }
 
   /** The weapon sprite's image as a three texture (cached; null if Phaser doesn't have it). */

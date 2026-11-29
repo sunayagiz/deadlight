@@ -51,6 +51,16 @@ detaylı gözüksünler." → "hepsini yap".
   elite affixes tint, hits flash white; teammates wear their team colour, the local
   player their outfit.
 
+- **Rounds leave the 3D gun (#53).** Patron: "mermiler adamın ayağından çıkıyormuş gibi
+  görünüyor". The sim still flies rounds along the floor from the feet; the view draws
+  them out of the held gun's muzzle (`Chars3D.muzzle`) and at gun height — rise(0.74 ×
+  a survivor's height), the shoulder line of the rifle walk, the plane every leaning
+  chest is on, so a round meets a zombie at the torso — easing from the muzzle onto
+  that line over its first 140 px (`src/game/shot3d.ts`). Muzzle flash / smoke / bloom
+  sit on the muzzle; casings and mags pop out at the hip and drop to the floor; wall
+  sparks and blood spray start where the round struck and fall to the floor; headshot
+  mist / label at head height. With the flat sprites nothing moves (lift 0).
+
 ## Pipeline
 `node tools/art/build_chars3d.mjs [name …]` (deps in `art-src/renderdeps`, git-ignored:
 @gltf-transform core / functions / extensions, meshoptimizer, sharp):
@@ -64,6 +74,7 @@ deduped, pruned, textures → 1024 px WebP, quantized + meshopt-compressed →
 - `src/game/chars3d.ts` — `Chars3D` (load / ensure, spawn, per-frame `update(actors,
   lights, ambient, dt)`, the Extern render, held weapons).
 - `src/game/chars3d.data.ts` — the gait table (pure data, tested).
+- `src/game/shot3d.ts` — where a round is drawn on the leaning cast (pure, tested).
 - `src/game/GameScene.ts` — `feedChars3d` (actors + lights per frame, the perf guard),
   3D corpses, `hide3d` / `unhide3d`.
 - `src/game/res.ts` — 2× mobile canvas + `lowerResCap`.
@@ -75,4 +86,6 @@ deduped, pruned, textures → 1024 px WebP, quantized + meshopt-compressed →
   in the dark stay as hidden as the sprites were; no console errors.
 - Bench (32 characters, Mac): 3.16 ms/frame with the 3D cast vs 2.50 ms with sprites.
 - iPhone 17 Pro simulator (WebKit, WebGL1, 2×): the cast renders lit and sharp.
-- `npm run typecheck`, `npm test` (467), `npm run build` green.
+- #53: rounds / pellets / rockets out of the muzzle in all aim directions, hits at the
+  torso, blood falling to the floor (headless frames); sprites mode unchanged.
+- `npm run typecheck`, `npm test` (472), `npm run build` green.
