@@ -109,6 +109,27 @@ export const PROP_KEY: Record<ClutterKind, string> = {
   seats: 'prop_seats',
 };
 
+/** #43 2.5D: how tall each kind of cover stands, as a fraction of a full wall. */
+export const PROP_RISE: Record<ClutterKind, number> = {
+  car: 0.3,
+  crates: 0.42,
+  bench: 0.17,
+  gurney: 0.24,
+  planter: 0.28,
+  counter: 0.32,
+  barrels: 0.36,
+  generator: 0.45,
+  firebarrel: 0.33,
+  machine: 0.72,
+  workbench: 0.3,
+  train: 0.55,
+  turnstile: 0.26,
+  booth: 0.68,
+  seats: 0.2,
+};
+/** #43 the breakable sim props. */
+export const SIM_PROP_RISE = { crate: 0.3, barrel: 0.34 } as const;
+
 export interface Decal {
   key: DecalKey;
   x: number;

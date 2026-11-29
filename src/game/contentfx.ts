@@ -15,6 +15,8 @@ import type { GameState, Hazard, MachinePerk, PlayerState, ThrowKind, ThrownStat
  * and the HUD bits (machine-perk badges, the THROW count). Pure view of sim state.
  */
 export interface FxHost {
+  /** #43 2.5D: draw this sprite as a standing prop of relative height h (the host hides the original). */
+  stack?(img: Phaser.GameObjects.Image, h: number): void;
   scene: Phaser.Scene;
   depthFloor: number;
   depthDark: number;
@@ -87,6 +89,7 @@ export class ContentFx {
       const body = sc.add.image(it.x, it.y, `mach_${it.perk}`).setDepth(h.depthFloor + 0.42);
       const k = 70 / Math.max(body.width, body.height);
       body.setDisplaySize(body.width * k, body.height * k);
+      h.stack?.(body, 0.72);
       const glow = sc.add
         .image(it.x, it.y + 22, 'light_glow')
         .setTint(MACHINES[it.perk].color)

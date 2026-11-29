@@ -44,6 +44,8 @@ TILES.update({k: 512 for k in ("floor_ticket", "floor_platform", "floor_tracks",
 SPRITES.update({"prop_train": 480, "prop_turnstile": 220, "prop_booth": 220, "prop_seats": 220})
 # already drawn to repeat (rails must line up): resize only, no half-offset cross-fade
 AS_IS = {"floor_tracks"}
+# #43 2.5D wall faces: front elevations, seamless left-right only (the bands must stay put)
+FACES = {"wallface_facility": (512, 256), "wallface_metro": (512, 256)}
 
 
 def squeeze(path: str) -> None:
@@ -68,20 +70,33 @@ def seamless(im: Image.Image) -> Image.Image:
     return Image.composite(im, rolled, m)
 
 
+def seamless_x(im: Image.Image) -> Image.Image:
+    """Cross-fade with the half-width-rolled copy: the left and right edges wrap cleanly."""
+    w, h = im.size
+    rolled = ImageChops.offset(im, w // 2, 0)
+    m = Image.new("L", (w, 1), 0)
+    for x in range(w):
+        t = min(x, w - 1 - x) / (w * 0.22)
+        m.putpixel((x, 0), int(255 * max(0.0, min(1.0, t))))
+    return Image.composite(im, rolled, m.resize((w, h)))
+
+
 def trim(im: Image.Image, thresh=12) -> Image.Image:
     bb = im.getchannel("A").point(lambda v: 255 if v > thresh else 0).getbbox()
     return im.crop(bb) if bb else im
 
 
 def main():
-    names = sys.argv[1:] or list(TILES) + list(SPRITES)
+    names = sys.argv[1:] or list(TILES) + list(SPRITES) + list(FACES)
     for n in names:
         p = os.path.join(SRC, f"{n}.png")
         if not os.path.exists(p):
             print(f"-- {n}: missing")
             continue
         im = Image.open(p).convert("RGBA")
-        if n in TILES:
+        if n in FACES:
+            out = seamless_x(im.convert("RGB")).resize(FACES[n], Image.LANCZOS)
+        elif n in TILES:
             base = im.convert("RGB") if n in globals().get("AS_IS", set()) else seamless(im.convert("RGB"))
             out = base.resize((TILES[n], TILES[n]), Image.LANCZOS)
         else:

@@ -12,6 +12,8 @@ import type { GameState, PlayerState, QuestPartKind } from '../sim/types';
  * (a screen-edge arrow when it's off-screen).
  */
 export interface QuestFxHost {
+  /** #43 2.5D: draw this sprite as a standing prop of relative height h. */
+  stack?(img: Phaser.GameObjects.Image, h: number): void;
   scene: Phaser.Scene;
   depthFloor: number;
   depthDark: number;
@@ -46,12 +48,13 @@ export class QuestFx {
     const sc = h.scene;
     this.g = sc.add.graphics().setDepth(h.depthDark + 0.33);
     this.ui = sc.add.graphics().setScrollFactor(0).setDepth(h.depthHud - 0.5);
-    this.line = h.pin(sc.add.text(16, 93, '', { fontFamily: DISPLAY, fontSize: '13px', color: '#9fe8ff', fontStyle: 'bold' }).setScrollFactor(0).setDepth(h.depthHud).setLetterSpacing(1), 'tl');
+    this.line = h.pin(sc.add.text(16, 103, '', { fontFamily: DISPLAY, fontSize: '13px', color: '#9fe8ff', fontStyle: 'bold' }).setScrollFactor(0).setDepth(h.depthHud).setLetterSpacing(1), 'tl');
     const q = s.quest;
     if (!q) return;
     for (const p of q.parts) this.parts.push(fit(sc.add.image(p.x, p.y, PART_KEY[p.kind]).setDepth(h.depthFloor + 0.85).setVisible(false), PART_LEN[p.kind]));
     sc.add.image(q.bench.x + 6, q.bench.y + 8, 'light_glow').setTint(0x000000).setAlpha(0.75).setDisplaySize(100, 100).setDepth(h.depthFloor + 0.3);
     this.bench = fit(sc.add.image(q.bench.x, q.bench.y, 'q_bench').setDepth(h.depthFloor + 0.42), 74);
+    h.stack?.(this.bench, 0.3);
     for (const v of q.valves) this.valves.push(fit(sc.add.image(v.x, v.y, 'q_valve').setDepth(h.depthFloor + 0.35), 54));
     this.tx = fit(sc.add.image(q.tx.x, q.tx.y, 'q_transmitter').setDepth(h.depthFloor + 0.5).setVisible(false), 70);
   }
