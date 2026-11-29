@@ -346,6 +346,9 @@ export interface ShockRing {
   hit: number; // bitmask of player slots it already hit
 }
 
+/** #35 — which map a run is played on. */
+export type MapId = 'facility' | 'metro';
+
 /** #35 — the round's twist (dogs predate it; `dogRound` stays for the old readers). */
 export type SpecialRound = 'dogs' | 'blackout' | 'fog' | 'rush';
 

@@ -8,7 +8,8 @@ import { loadProgress } from '../game/progress/store';
 import { GamepadPoller } from '../game/gamepad';
 import { COLORBLIND_LABEL, cycleColorblind, getSettings, setSettings } from '../game/settings';
 import { resetTips } from '../game/tips';
-import type { Difficulty, GameMode } from '../sim/types';
+import type { Difficulty, GameMode, MapId } from '../sim/types';
+import { MAP_IDS, MAP_NAME } from '../sim/map';
 import { DIFFICULTY } from '../config';
 import { hapticsAvailable } from '../platform/haptics';
 import { createGuest, createHost, makeRoomCode, type GuestNet, type HostNet } from './net';
@@ -20,9 +21,9 @@ import { createGuest, createHost, makeRoomCode, type GuestNet, type HostNet } fr
 // `mode` = A8 objective (endless/extraction/defend); the host's mode defines the
 // match, carried into the initial serialized state (guests read it from the snapshot).
 export type GameConfig =
-  | { role: 'solo'; seed?: string; loadout?: string; mode?: GameMode; difficulty?: Difficulty }
-  | { role: 'host'; net: HostNet; players: number; loadout?: string; mode?: GameMode; difficulty?: Difficulty }
-  | { role: 'guest'; net: GuestNet; you: number };
+  | { role: 'solo'; seed?: string; loadout?: string; mode?: GameMode; difficulty?: Difficulty; map?: MapId }
+  | { role: 'host'; net: HostNet; players: number; loadout?: string; mode?: GameMode; difficulty?: Difficulty; map?: MapId }
+  | { role: 'guest'; net: GuestNet; you: number; map?: MapId };
 
 // A8 — the three selectable objectives, cycled from the menu.
 const MODES: GameMode[] = ['endless', 'extraction', 'defend'];
@@ -30,6 +31,15 @@ const MODE_LABEL: Record<GameMode, string> = { endless: 'SURVIVE', extraction: '
 // #35 — difficulty, cycled from the menu (remembered between visits)
 const DIFFS: Difficulty[] = ['easy', 'normal', 'hard', 'hardcore'];
 const DIFF_KEY = 'deadlight.difficulty';
+const MAP_KEY = 'deadlight.map'; // #35
+function savedMap(): MapId {
+  try {
+    const m = localStorage.getItem(MAP_KEY) as MapId | null;
+    return m && MAP_IDS.includes(m) ? m : 'facility';
+  } catch {
+    return 'facility';
+  }
+}
 function savedDifficulty(): Difficulty {
   try {
     const d = localStorage.getItem(DIFF_KEY) as Difficulty | null;
@@ -221,6 +231,7 @@ export function showLobby(opts: { join?: string } = {}): Promise<GameConfig> {
     // stays SURVIVE so its seeded leaderboard means one fixed thing.
     let mode: GameMode = 'endless';
     let difficulty: Difficulty = savedDifficulty();
+    let mapId: MapId = savedMap();
 
     const stopPad = padNav(root);
     const done = (cfg: GameConfig) => {
@@ -249,6 +260,7 @@ export function showLobby(opts: { join?: string } = {}): Promise<GameConfig> {
         <div class="grid">
         <button id="mode">◎ MODE · ${MODE_LABEL[mode]}</button>
         <button id="diff">☠ ${DIFFICULTY[difficulty].label}</button>
+        <button class="wide" id="map">▦ MAP · ${MAP_NAME[mapId]}</button>
         <div class="sub wide" style="margin:-2px 0 8px;letter-spacing:2px">${MODE_DESC[mode]} · ${DIFF_DESC[difficulty]}</div>
         <button class="primary" id="solo">▶ SOLO</button>
         <button id="daily">☠ DAILY CHALLENGE</button>
@@ -274,7 +286,16 @@ export function showLobby(opts: { join?: string } = {}): Promise<GameConfig> {
         }
         menu();
       });
-      root.querySelector('#solo')!.addEventListener('click', () => done({ role: 'solo', loadout, mode, difficulty }));
+      root.querySelector('#map')!.addEventListener('click', () => {
+        mapId = MAP_IDS[(MAP_IDS.indexOf(mapId) + 1) % MAP_IDS.length];
+        try {
+          localStorage.setItem(MAP_KEY, mapId);
+        } catch {
+          /* private mode */
+        }
+        menu();
+      });
+      root.querySelector('#solo')!.addEventListener('click', () => done({ role: 'solo', loadout, mode, difficulty, map: mapId }));
       root.querySelector('#daily')!.addEventListener('click', () =>
         done({ role: 'solo', seed: dailySeedString(todayYYYYMMDD()), loadout }), // daily is always SURVIVE
       );
@@ -509,8 +530,8 @@ export function showLobby(opts: { join?: string } = {}): Promise<GameConfig> {
         root.querySelector('#msg')!.textContent = 'waiting for players…';
         startBtn.disabled = false;
         startBtn.addEventListener('click', () => {
-          net.start(count);
-          done({ role: 'host', net, players: count, loadout: getSelectedLoadout(), mode, difficulty });
+          net.start(count, mapId);
+          done({ role: 'host', net, players: count, loadout: getSelectedLoadout(), mode, difficulty, map: mapId });
         });
       } catch (e) {
         root.querySelector('#msg')!.textContent = 'host failed — try again';
@@ -533,7 +554,7 @@ export function showLobby(opts: { join?: string } = {}): Promise<GameConfig> {
         root.querySelector('#msg')!.textContent = 'connecting…';
         try {
           const net = await createGuest(code, {
-            onStart: () => done({ role: 'guest', net, you: net.you }),
+            onStart: (_n, map) => done({ role: 'guest', net, you: net.you, map }),
             title: myTitle(),
           });
           root.querySelector('#msg')!.textContent = 'connected — waiting for host to start…';

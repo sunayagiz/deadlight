@@ -84,7 +84,8 @@ import { LightRig } from './lightrig';
 import { bootMark, releaseGpu } from './boot';
 import { RES } from './res';
 import { FOLLOW_TAU, LEAD_TAU, ZOOM_MIN_FACTOR, ZOOM_TAU, baseZoom, cursorLead, leadVector, situationZoom, smoothK } from './camera';
-import { PROP_KEY, ROOMS, propFit, scatterDecals } from './decor';
+import { PROP_KEY, ROOMS, WET_ROOMS, propFit, scatterDecals, useRooms } from './decor';
+import { worldLights } from './lights';
 import { ContentFx } from './contentfx';
 import { QuestFx } from './questfx';
 import { benchReady, initQuest } from '../sim/quest';
@@ -211,6 +212,9 @@ const ASSETS = [
   'wpn_rpg', 'wpn_katana', 'wpn_bat', 'wpn_chainsaw', 'wpn_raygun',
   'crate', 'ammo', 'health', 'muzzle', 'explosion', 'rocket', 'blood',
   'floor', 'wall', 'door_closed', 'door_open',
+  // #35 BLACKWATER METRO
+  'floor_ticket', 'floor_platform', 'floor_tracks', 'floor_flooded', 'floor_depot', 'floor_office', 'wall_metro',
+  'prop_train', 'prop_turnstile', 'prop_booth', 'prop_seats',
   'light_glow', 'light_cone',
   // room identity (tools/art/world.json): per-room floors, cover props, set dressing
   'floor_lobby', 'floor_hall', 'floor_west', 'floor_east', 'floor_parking', 'floor_warehouse',
@@ -698,8 +702,11 @@ export class GameScene extends Phaser.Scene {
     bootMark('create');
     this.settings = getSettings(); // accessibility prefs (shake/flash/colour-blind/captions/contrast)
     setHapticsEnabled(this.settings.haptics);
-    const map = buildMap();
     const session = getSession();
+    // #35: the host picks the map (guests are told in the start message); ?map=metro for playtests
+    const qmap = new URLSearchParams(window.location.search).get('map');
+    const map = buildMap(qmap === 'metro' || qmap === 'facility' ? qmap : session.map ?? 'facility');
+    useRooms(map.id);
     this.role = session.role;
     if (session.role === 'host') {
       this.hostNet = session.net;
@@ -843,14 +850,14 @@ export class GameScene extends Phaser.Scene {
 
     // Floor: the corridors' concrete, then each room's own floor over it (src/game/decor.ts).
     this.add
-      .tileSprite(map.width / 2, map.height / 2, map.width, map.height, 'floor')
+      .tileSprite(map.width / 2, map.height / 2, map.width, map.height, map.look.floor)
       .setTileScale(0.5)
       .setDepth(DEPTH_FLOOR);
     for (const r of ROOMS) {
       this.add
         .tileSprite(r.x + r.w / 2, r.y + r.h / 2, r.w, r.h, r.floor)
         .setTileScale(r.tileScale)
-        .setTilePosition(r.x * 0.37, r.y * 0.61) // de-align the repeats room to room
+        .setTilePosition(r.name === 'tracks' ? 0 : r.x * 0.37, r.name === 'tracks' ? 0 : r.y * 0.61) // de-align the repeats room to room (the track bed stays aligned)
         .setDepth(DEPTH_FLOOR + 0.05);
     }
     // set dressing: papers, glass, blood trails, puddles … (seeded → identical every run)
@@ -866,7 +873,7 @@ export class GameScene extends Phaser.Scene {
     const edges = this.add.graphics().setDepth(DEPTH_FLOOR + 0.5);
     for (const w of this.state.walls) {
       if (this.clutterKeys.has(clutterKey(w))) continue;
-      this.add.tileSprite(w.x + w.w / 2, w.y + w.h / 2, w.w, w.h, 'wall').setTileScale(0.36).setTilePosition(w.x * 1.7, w.y * 1.3);
+      this.add.tileSprite(w.x + w.w / 2, w.y + w.h / 2, w.w, w.h, map.look.wall).setTileScale(0.36).setTilePosition(w.x * 1.7, w.y * 1.3);
       // crisp boundary: dark outer stroke + lit inner top/left bevel, so walls
       // read as solid edges even at the dim edge of the flashlight.
       edges.lineStyle(3, 0x090a0e, 0.95);
@@ -933,7 +940,7 @@ export class GameScene extends Phaser.Scene {
     this.dmgArrowG = this.add.graphics().setScrollFactor(0).setDepth(DEPTH_HUD - 1); // #33 where the hit came from
     this.genSpots = map.clutter.filter((c) => c.kind === 'generator').map((c) => ({ x: c.x + c.w / 2, y: c.y + 6, cd: 1 + Math.random() * 2 }));
     this.glowImg = this.make.image({ key: 'light_glow', add: false });
-    this.lightRig = new LightRig(this, this.darkRT, DEPTH_DARK + 0.2, (o) => this.worldCamScreen.add(o));
+    this.lightRig = new LightRig(this, this.darkRT, DEPTH_DARK + 0.2, (o) => this.worldCamScreen.add(o), worldLights(map.id));
 
     // Camera: follow the player across the building (lerp + deadzone per the
     // Phaser top-down recipe; roundPixels kills sub-pixel shimmer).
@@ -3045,9 +3052,9 @@ export class GameScene extends Phaser.Scene {
         }
     }
     // sewer: drips ring the water near you
-    const sewer = ROOMS.find((r) => r.name === 'sewer')!;
+    const sewer = ROOMS.find((r) => WET_ROOMS.includes(r.name)); // #35 the sewer / the flooded line
     this.rippleCd -= dt;
-    if (this.rippleCd <= 0 && lx > sewer.x - 400 && lx < sewer.x + sewer.w + 400 && ly > sewer.y - 500 && ly < sewer.y + sewer.h + 300) {
+    if (sewer && this.rippleCd <= 0 && lx > sewer.x - 400 && lx < sewer.x + sewer.w + 400 && ly > sewer.y - 500 && ly < sewer.y + sewer.h + 300) {
       this.rippleCd = 0.18 + Math.random() * 0.45;
       const x = Math.max(sewer.x + 20, Math.min(sewer.x + sewer.w - 20, view.x + Math.random() * view.w));
       const y = sewer.y + 20 + Math.random() * (sewer.h - 40);

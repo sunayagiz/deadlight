@@ -5,6 +5,7 @@
  * seeded RNG, so every run and every co-op screen dresses the building the same.
  */
 import type { ClutterKind } from '../sim/map';
+import type { MapId } from '../sim/types';
 import type { Rect } from './lights';
 
 export type DecalKey =
@@ -37,7 +38,7 @@ const R = (name: string, x0: number, y0: number, x1: number, y1: number, floor: 
  * Rooms in draw order (later ones overlap earlier ones: the cave and the generator
  * room cut into the sewer tunnel). Cell coords match src/sim/map.ts.
  */
-export const ROOMS: Room[] = [
+export const FACILITY_ROOMS: Room[] = [
   R('lobby', 58, 24, 86, 40, 'floor_lobby', 0.5, ['decal_papers', 'decal_glass', 'decal_bloodtrail', 'decal_debris']),
   R('hall', 40, 4, 106, 20, 'floor_hall', 0.55, ['decal_papers', 'decal_debris', 'decal_glass', 'decal_bloodtrail']),
   R('west', 4, 23, 48, 42, 'floor_west', 0.5, ['decal_papers', 'decal_glass', 'decal_cables', 'decal_bloodtrail', 'decal_puddle']),
@@ -49,6 +50,31 @@ export const ROOMS: Room[] = [
   R('generator', 116, 53, 140, 62, 'floor_generator', 0.5, ['decal_oil', 'decal_cables', 'decal_hazard', 'decal_grate']),
   R('vault', 54, 57, 90, 62, 'floor_generator', 0.42, ['decal_cables', 'decal_hazard', 'decal_grate', 'decal_bones'], 0.5), // #35
 ];
+
+/** #35 BLACKWATER METRO (cell coords match buildMetro in src/sim/map.ts). */
+export const METRO_ROOMS: Room[] = [
+  R('platform_n', 4, 26, 140, 32, 'floor_platform', 0.42, ['decal_papers', 'decal_bloodtrail', 'decal_glass', 'decal_debris'], 0.45),
+  R('platform_s', 4, 40, 140, 46, 'floor_platform', 0.42, ['decal_papers', 'decal_bloodtrail', 'decal_puddle', 'decal_debris'], 0.45),
+  R('tracks', 2, 32, 142, 40, 'floor_tracks', 0.47, ['decal_bones', 'decal_debris', 'decal_oil'], 0.35),
+  R('ticket', 54, 5, 90, 20, 'floor_ticket', 0.5, ['decal_papers', 'decal_glass', 'decal_bloodtrail', 'decal_debris']),
+  R('offices_w', 6, 5, 26, 18, 'floor_office', 0.55, ['decal_papers', 'decal_glass', 'decal_cables']),
+  R('offices_e', 118, 5, 138, 18, 'floor_office', 0.55, ['decal_papers', 'decal_bloodtrail', 'decal_cables']),
+  R('flooded', 6, 50, 50, 61, 'floor_flooded', 0.5, ['decal_bones', 'decal_debris'], 0.4),
+  R('service', 60, 50, 84, 58, 'floor_depot', 0.5, ['decal_oil', 'decal_cables', 'decal_hazard']),
+  R('depot', 92, 50, 140, 61, 'floor_depot', 0.55, ['decal_oil', 'decal_cables', 'decal_hazard', 'decal_grate']),
+];
+
+/** The current map's rooms (a live binding: set once at run start with useRooms). */
+export let ROOMS: Room[] = FACILITY_ROOMS;
+export function roomsFor(id: MapId): Room[] {
+  return id === 'metro' ? METRO_ROOMS : FACILITY_ROOMS;
+}
+export function useRooms(id: MapId): void {
+  ROOMS = roomsFor(id);
+}
+/** Rooms with standing water (drips + ripples) and rooms with machinery humming. */
+export const WET_ROOMS = ['sewer', 'flooded'];
+export const HUM_ROOMS = ['generator', 'depot'];
 
 /** Display footprint of each decal (world px, long side) + whether it may spin freely. */
 export const DECAL_SIZE: Record<DecalKey, { len: number; spin: boolean }> = {
@@ -77,6 +103,10 @@ export const PROP_KEY: Record<ClutterKind, string> = {
   firebarrel: 'prop_firebarrel',
   machine: '', // #35: drawn per perk by GameScene (mach_<perk>)
   workbench: '', // #35: drawn by the quest renderer (q_bench)
+  train: 'prop_train', // #35 metro
+  turnstile: 'prop_turnstile',
+  booth: 'prop_booth',
+  seats: 'prop_seats',
 };
 
 export interface Decal {
