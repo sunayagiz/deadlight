@@ -590,11 +590,11 @@ export class TouchControls {
       this.targetId = t ? t.id : null;
       this.targetPos = t ? { x: t.x, y: t.y } : null;
       if (t) {
-        aimX = t.x;
-        aimY = t.y;
+        aimX = t.ax ?? t.x; // #55 lead a moving target (the reticle stays on the zombie)
+        aimY = t.ay ?? t.y;
         // remember where we're facing so a lost target doesn't snap the gun back
-        const dx = t.x - playerPos.x;
-        const dy = t.y - playerPos.y;
+        const dx = aimX - playerPos.x;
+        const dy = aimY - playerPos.y;
         const len = Math.hypot(dx, dy);
         if (len > 1e-3 && mode === 'auto') {
           this.aimDirX = dx / len;

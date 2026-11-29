@@ -16,6 +16,24 @@ export interface AimCandidate {
   id: number;
   x: number;
   y: number;
+  /** #55 where to point to hit it on the move (a lead on a moving target); absent = at it */
+  ax?: number;
+  ay?: number;
+}
+
+/** Longest lead (s of bullet flight) — past this the guess is worth less than aiming at it. */
+const MAX_LEAD = 0.6;
+
+/**
+ * #55 the intercept: where a round fired now at `speed` from `from` meets a target at
+ * `at` moving with `vel` (both straight lines). A few fixed-point steps of
+ * t = |at + vel·t − from| / speed converge fast for any target slower than the round.
+ */
+export function leadPoint(from: { x: number; y: number }, at: { x: number; y: number }, vel: { x: number; y: number }, speed: number): { x: number; y: number } {
+  if (!(speed > 0) || (!vel.x && !vel.y)) return { x: at.x, y: at.y };
+  let t = Math.hypot(at.x - from.x, at.y - from.y) / speed;
+  for (let i = 0; i < 4; i++) t = Math.min(MAX_LEAD, Math.hypot(at.x + vel.x * t - from.x, at.y + vel.y * t - from.y) / speed);
+  return { x: at.x + vel.x * t, y: at.y + vel.y * t };
 }
 
 export interface AimOpts {
