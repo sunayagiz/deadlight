@@ -103,6 +103,7 @@ export interface PlayerState {
   owned: WeaponId[]; // everything the player can switch to
   ammo: Record<string, number>; // reserve for limited weapons; absent = infinite
   spin: number; // minigun spin-up, 0..1
+  heat?: number; // #55 sustained-fire bloom 0..1 (absent = cold): the first shot is tight, held fire opens to the weapon's spread
   meleeSwing: number; // seconds left in the current melee swing (view + re-hit gate)
   fireCooldown: number; // seconds until next shot/swing allowed
   dash: {
@@ -283,6 +284,9 @@ export interface BulletState {
   owner: number; // firing player's slot (-1 = enemy/hostile); used for life-steal credit
   wpn?: WeaponId; // render-only: which weapon fired it (energy bolts vs rockets vs incendiary pellets)
   elem?: Element; // #35: Pack-a-Punch element carried by the round
+  pierce?: number; // #55 bodies this round can still go through after the next hit (absent = stops at the first)
+  hit?: number[]; // #55 enemy ids a piercing round already went through (never hits one twice)
+  aim?: 1; // #55 a steady (first / controlled) shot: likelier to be a headshot
   lag: number; // B10: ticks to rewind the enemy overlap test for this bullet (favor-the-shooter). 0 = host/solo/live-view — the unchanged current-position path. Only guest shots with a stale view get lag > 0 (clamped to LAGCOMP_HISTORY).
 }
 
