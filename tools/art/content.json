@@ -5,7 +5,8 @@
     "badge": "Single small game HUD icon: a round metal bottle-cap badge with a bold simple embossed symbol in the middle, flat front view, centered, transparent background, no text, no letters, no numbers, clean crisp edges, readable at 32 pixels, slightly worn enamel paint.",
     "fx": "Single game visual-effect sprite on a transparent background, centered, no text, no frame, soft glowing edges, high detail.",
     "tile": "Seamless tileable game texture, perfectly flat orthographic top-down view looking straight down, edge to edge, no perspective, no vignette, no objects, no characters, no text, even diffuse lighting with no cast shadows, high detail.",
-    "tile2": "Seamless tileable game texture, perfectly flat orthographic top-down view looking straight down, edge to edge, no perspective, no vignette, no objects, no characters, no text, even diffuse lighting with no cast shadows, gritty realistic survival-horror art direction, high detail. Mid-dark value overall (the game lights it only with flashlights and a few lamps), muted desaturated colours."
+    "tile2": "Seamless tileable game texture, perfectly flat orthographic top-down view looking straight down, edge to edge, no perspective, no vignette, no objects, no characters, no text, even diffuse lighting with no cast shadows, gritty realistic survival-horror art direction, high detail. Mid-dark value overall (the game lights it only with flashlights and a few lamps), muted desaturated colours.",
+    "face": "Seamless tileable game texture of a WALL seen straight on from the front (orthographic elevation, camera looking horizontally at the wall), the wall fills the frame edge to edge, no floor, no ceiling, no perspective, no vignette, no objects, no characters, no text, even diffuse lighting with no cast shadows, gritty realistic survival-horror art direction, high detail. The texture must repeat seamlessly left-to-right."
   },
   "items": [
     {
@@ -258,6 +259,20 @@
       "transparent": true,
       "out": "art-src/props/prop_seats.png",
       "prompt": "SUBJECT: one long metro platform bench of four joined moulded plastic seats on a steel frame, faded orange seats, one seat broken, seen from directly above, horizontal."
+    },
+    {
+      "name": "wallface_facility",
+      "style": "face",
+      "size": "1536x1024",
+      "out": "art-src/props/wallface_facility.png",
+      "prompt": "SUBJECT: an abandoned hospital corridor wall: the lower third is dirty pale green ceramic tiles with cracked grout and a scuffed dark skirting at the very bottom, above it stained off-white painted concrete with water streaks, peeling paint and soot. Mid-dark overall value."
+    },
+    {
+      "name": "wallface_metro",
+      "style": "face",
+      "size": "1536x1024",
+      "out": "art-src/props/wallface_metro.png",
+      "prompt": "SUBJECT: an abandoned subway station wall: grimy cracked white subway tiles with a dark maroon tile band at waist height, black mould, soot and rust streaks running down, a dark grimy skirting strip at the very bottom. Mid-dark overall value."
     }
   ]
 }

@@ -10,7 +10,7 @@ export type ClutterKind = 'car' | 'crates' | 'bench' | 'gurney' | 'planter' | 'c
 export interface MapDef {
   id: MapId; // #35
   name: string; // shown in the lobby
-  look: { floor: string; wall: string }; // #35 corridor floor + rock textures
+  look: { floor: string; wall: string; face: string }; // #35 corridor floor + rock textures; #43 the walls' standing faces
   width: number;
   height: number;
   walls: Wall[];
@@ -173,7 +173,7 @@ function buildFacility(): MapDef {
   return {
     id: 'facility',
     name: MAP_NAME.facility,
-    look: { floor: 'floor', wall: 'wall' },
+    look: { floor: 'floor', wall: 'wall', face: 'wallface_facility' },
     width: COLS * CELL,
     height: ROWS * CELL,
     walls: c.toWalls(),
@@ -386,7 +386,7 @@ function buildMetro(): MapDef {
   return {
     id: 'metro',
     name: MAP_NAME.metro,
-    look: { floor: 'floor_platform', wall: 'wall_metro' },
+    look: { floor: 'floor_platform', wall: 'wall_metro', face: 'wallface_metro' },
     width: COLS * CELL,
     height: ROWS * CELL,
     walls: c.toWalls(),

@@ -81,11 +81,15 @@ import { haptic, setHapticsEnabled, type HapticKind } from '../platform/haptics'
 import { emptyInput } from '../sim/state';
 import { clearEdges, mergeEdges } from '../sim/inputEdges';
 import { LightRig } from './lightrig';
+import { Walls3D } from './walls3d';
+import { PropStack } from './stack3d';
+import { WALL_RISE, type Flash, type PointLight, type ShadowLight } from './persp';
+import { CastShadows, type Caster } from './castshadow';
 import { bootMark, releaseGpu } from './boot';
 import { RES } from './res';
 import { FOLLOW_TAU, LEAD_TAU, ZOOM_MIN_FACTOR, ZOOM_TAU, baseZoom, cursorLead, leadVector, situationZoom, smoothK } from './camera';
-import { PROP_KEY, ROOMS, WET_ROOMS, propFit, scatterDecals, useRooms } from './decor';
-import { worldLights } from './lights';
+import { PROP_KEY, PROP_RISE, ROOMS, SIM_PROP_RISE, WET_ROOMS, propFit, scatterDecals, useRooms } from './decor';
+import { worldLights, type WorldLight } from './lights';
 import { ContentFx } from './contentfx';
 import { QuestFx } from './questfx';
 import { benchReady, initQuest } from '../sim/quest';
@@ -188,6 +192,10 @@ const PING_KIND_LABEL: Record<string, string> = { enemy: 'ENEMY', loot: 'LOOT', 
 const DEPTH_FLOOR = -3;
 const DEPTH_BLOOD = -2;
 const DEPTH_DARK = 10;
+/** #43 2.5D: standing props draw over the characters (a zombie behind a train is behind it), under the dark. */
+const DEPTH_PROPS = 4.5;
+/** #43 2.5D: the standing walls light themselves, so they sit over the darkness + the coloured light passes. */
+const DEPTH_WALLS3D = DEPTH_DARK + 0.27;
 /** Kill hitstop (solo only — in co-op a freeze would stall everyone's sim). */
 const HITSTOP_BIG = 0.06;
 const HITSTOP_CD = 0.6;
@@ -211,7 +219,7 @@ const ASSETS = [
   'wpn_pistol', 'wpn_smg', 'wpn_shotgun', 'wpn_machinegun', 'wpn_minigun',
   'wpn_rpg', 'wpn_katana', 'wpn_bat', 'wpn_chainsaw', 'wpn_raygun',
   'crate', 'ammo', 'health', 'muzzle', 'explosion', 'rocket', 'blood',
-  'floor', 'wall', 'door_closed', 'door_open',
+  'floor', 'wall', 'door_closed', 'door_open', 'wallface_facility', 'wallface_metro', // #43 wall faces
   // #35 BLACKWATER METRO
   'floor_ticket', 'floor_platform', 'floor_tracks', 'floor_flooded', 'floor_depot', 'floor_office', 'wall_metro',
   'prop_train', 'prop_turnstile', 'prop_booth', 'prop_seats',
@@ -389,7 +397,7 @@ export class GameScene extends Phaser.Scene {
   private perfZeds = 0;
   // Accessibility settings (render-layer, localStorage). Loaded once in create()
   // — they change only in the lobby, never mid-run, so no netcode/determinism risk.
-  private settings: Settings = { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false, cinematic: true, voice: true, volMaster: 1, volMusic: 0.8, volSfx: 1, volVoice: 1 };
+  private settings: Settings = { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false, cinematic: true, depth3d: true, voice: true, volMaster: 1, volMusic: 0.8, volSfx: 1, volVoice: 1 };
   // Captions: a small pooled stack of fading lines under the HUD for key audio cues.
   private captionRoot!: Phaser.GameObjects.Container;
   private captionLines: { t: Phaser.GameObjects.Text; life: number; max: number }[] = [];
@@ -541,6 +549,12 @@ export class GameScene extends Phaser.Scene {
   private darkY0 = 0;
   private lastInput: PlayerInput | null = null; // this frame's local intent (camera lead)
   private worldCamScreen = new Set<Phaser.GameObjects.GameObject>(); // screen-space but drawn by the world camera
+  private selfDrawn = new Set<Phaser.GameObjects.GameObject>(); // #43 drawn by the PropStack, never by a camera
+  private walls3d?: Walls3D; // #43
+  private stack!: PropStack; // #43
+  private shadows!: CastShadows; // #43 character shadows
+  private depthFlashes: Flash[] = []; // #43 this frame's flashlights (walls + shadows)
+  private worldLamps: WorldLight[] = []; // #43 the map's lamps (same order as the LightRig's levels)
   private warmFlares: Phaser.GameObjects.Image[] = [];
   private routed = new WeakSet<Phaser.GameObjects.GameObject>();
   private fpsText?: Phaser.GameObjects.Text;
@@ -867,6 +881,9 @@ export class GameScene extends Phaser.Scene {
       const k = d.len / Math.max(img.width, img.height);
       img.setDisplaySize(img.width * k, img.height * k);
     }
+    // #43 2.5D: props stand up (sprite stacking); the walls get faces (see Walls3D below)
+    this.stack = new PropStack(DEPTH_PROPS, this);
+    this.shadows = new CastShadows(this, DEPTH_BLOOD + 0.5);
     // Rock: tiling rubble with a crisp edge. Cover blocks are real objects instead.
     const clutterKey = (r: { x: number; y: number; w: number; h: number }): string => `${r.x},${r.y},${r.w},${r.h}`;
     this.clutterKeys = new Set(map.clutter.map(clutterKey));
@@ -900,7 +917,7 @@ export class GameScene extends Phaser.Scene {
         .setAlpha(0.75)
         .setDisplaySize(c.w * 1.6, c.h * 1.6)
         .setDepth(DEPTH_FLOOR + 0.3);
-      this.add.image(cx, cy, key).setRotation(fit.rot).setDisplaySize(fit.w, fit.h).setDepth(DEPTH_FLOOR + 0.4);
+      this.standUp(this.add.image(cx, cy, key).setRotation(fit.rot).setDisplaySize(fit.w, fit.h).setDepth(DEPTH_FLOOR + 0.4), PROP_RISE[c.kind]);
     }
     // #33: breakable crates + red barrels (sim props; the sprite follows their hp)
     this.state.props.forEach((pr, i) => {
@@ -911,12 +928,27 @@ export class GameScene extends Phaser.Scene {
         .setRotation(pr.kind === 'crate' ? ((i * 1.7) % 0.5) - 0.25 : i * 2.3)
         .setDisplaySize(sz * 1.12, sz * 1.12)
         .setDepth(DEPTH_FLOOR + 0.45);
+      this.standUp(this.propSprites[i], SIM_PROP_RISE[pr.kind]);
       this.propPrevHp[i] = pr.hp;
     });
     this.doorSprites = this.state.doors.map((d) => {
       const img = this.add.image(d.x + d.w / 2, d.y + d.h / 2, 'door_closed');
       this.sizeDoor(img, d);
       return img;
+    });
+    this.worldLamps = worldLights(map.id); // #43 shared by the standing walls, the shadows and the LightRig
+    this.walls3d = new Walls3D(this, {
+      rock: this.state.walls.filter((w) => !this.clutterKeys.has(clutterKey(w))),
+      doors: this.state.doors,
+      lamps: this.worldLamps,
+      width: map.width,
+      height: map.height,
+      cell: 60,
+      faceKey: map.look.face,
+      capKey: map.look.wall,
+      doorKey: 'door_closed',
+      decalKey: 'decal_splat',
+      depth: DEPTH_WALLS3D,
     });
 
     this.meleeArc = this.add.circle(0, 0, 60, COLORS.melee, 0.25).setVisible(false);
@@ -940,7 +972,7 @@ export class GameScene extends Phaser.Scene {
     this.dmgArrowG = this.add.graphics().setScrollFactor(0).setDepth(DEPTH_HUD - 1); // #33 where the hit came from
     this.genSpots = map.clutter.filter((c) => c.kind === 'generator').map((c) => ({ x: c.x + c.w / 2, y: c.y + 6, cd: 1 + Math.random() * 2 }));
     this.glowImg = this.make.image({ key: 'light_glow', add: false });
-    this.lightRig = new LightRig(this, this.darkRT, DEPTH_DARK + 0.2, (o) => this.worldCamScreen.add(o), worldLights(map.id));
+    this.lightRig = new LightRig(this, this.darkRT, DEPTH_DARK + 0.2, (o) => this.worldCamScreen.add(o), this.worldLamps);
 
     // Camera: follow the player across the building (lerp + deadzone per the
     // Phaser top-down recipe; roundPixels kills sub-pixel shimmer).
@@ -1149,6 +1181,7 @@ export class GameScene extends Phaser.Scene {
         ear: () => this.earPos,
         pulse: (x, y, life, size, tint) => void this.lightPulses.push({ x, y, life, max: life, size, tint }),
         steady: (x, y, size, alpha, tint) => void this.steadyLights.push({ x, y, size, alpha, tint }),
+        stack: (img, h) => void this.standUp(img, h),
         blast: (x, y, size) => this.blastFx(x, y, size),
         shake: (ms, i) => this.shakeCam(ms, i),
         haptic: (k) => haptic(k),
@@ -1200,6 +1233,7 @@ export class GameScene extends Phaser.Scene {
         depthDark: DEPTH_DARK,
         depthHud: DEPTH_HUD,
         steady: (x, y, size, alpha, tint) => void this.steadyLights.push({ x, y, size, alpha, tint }),
+        stack: (img, h) => void this.standUp(img, h),
         pin: (o, a) => this.pin(o, a),
         view: () => this.cameras.main.worldView,
         toScreen: (x, y) => {
@@ -1636,6 +1670,10 @@ export class GameScene extends Phaser.Scene {
       if (this.routed.has(o)) continue;
       this.routed.add(o);
       const sf = (o as unknown as { scrollFactorX?: number }).scrollFactorX;
+      if (this.selfDrawn.has(o)) {
+        o.cameraFilter = main | ui; // #43 the PropStack draws it
+        continue;
+      }
       o.cameraFilter = sf === 0 && o !== this.darkRT && !this.worldCamScreen.has(o) ? main : ui; // the camera(s) that must NOT draw it
     }
   }
@@ -1683,6 +1721,73 @@ export class GameScene extends Phaser.Scene {
     ctx.restore();
     tex.refresh();
     return key;
+  }
+
+  /** #43 2.5D: hand a sprite to the PropStack (it draws it as a standing prop; no camera draws the original). */
+  private standUp(img: Phaser.GameObjects.Image, h: number): Phaser.GameObjects.Image {
+    if (this.game.renderer.type !== Phaser.WEBGL) return img; // Canvas: the flat sprite draws itself
+    this.stack.add(img, h);
+    this.selfDrawn.add(img);
+    this.routed.delete(img);
+    return img;
+  }
+
+  /**
+   * #43 2.5D: this frame's light for the standing walls (they sit over the darkness, so
+   * they light themselves): every survivor's flashlight, muzzle flashes / blasts, the
+   * steady glows and the lamps' live levels.
+   */
+  private feedDepth(
+    players: PlayerState[],
+    srcOf: (i: number, p: PlayerState) => PlayerState,
+    posOf: (i: number, p: PlayerState) => { x: number; y: number },
+    coneLen: number,
+  ): void {
+    const k = this.settings.depth3d ? WALL_RISE : 0;
+    this.stack.k = k;
+    const w = this.walls3d;
+    if (!w) return;
+    w.enabled = k > 0;
+    if (!w.enabled) return;
+    w.syncDoors(this.state.doors);
+    const flashes: Flash[] = [];
+    players.forEach((pl, i) => {
+      if (!pl.alive) return;
+      const src = srcOf(i, pl);
+      const p = posOf(i, pl);
+      flashes.push({ x: p.x, y: p.y, ang: src.downed ? null : src.aimAngle, len: coneLen, half: FLASHLIGHT_HALF_ANGLE, halo: AMBIENT_RADIUS * 1.7, color: i === this.localIndex ? this.myStyle.light : 0xffcf8f });
+    });
+    const points: (PointLight & { los?: boolean })[] = [];
+    // blasts light the walls; muzzle flashes (short, rapid) don't — a wall strobing at an
+    // SMG's fire rate would break the ≤ 3 flashes/s photosensitive rule
+    for (const pulse of this.lightPulses) {
+      const f = Math.max(0, pulse.life / pulse.max);
+      if (pulse.max >= 0.15 && f > 0.02) points.push({ x: pulse.x, y: pulse.y, r: pulse.size * 0.6, power: 1.9 * f, color: pulse.tint ?? 0xffb060, los: true });
+    }
+    for (const L of this.steadyLights) points.push({ x: L.x, y: L.y, r: L.size * 0.5, power: L.alpha * 0.9, color: L.tint ?? 0xfff0d8 });
+    const dark = DARKNESS_ALPHA + (0.96 - DARKNESS_ALPHA) * this.blackK;
+    w.update({ k, ambient: 1 - dark, flashes, points, lampLevel: this.lightRig.levels });
+    this.depthFlashes = flashes;
+  }
+
+  /** #43 every visible character's contact shadow + the long one thrown by the strongest light on it. */
+  private updateShadows(): void {
+    const on = this.settings.depth3d;
+    const casters: Caster[] = [];
+    const lights: ShadowLight[] = [];
+    if (on) {
+      for (const [, img] of this.playerBodies) if (img.visible) casters.push({ x: img.x, y: img.y, r: PLAYER_RADIUS });
+      for (const e of this.state.enemies) {
+        const img = this.enemySprites.get(e.id);
+        if (img?.visible) casters.push({ x: img.x, y: img.y, r: ZOMBIES[e.type].radius });
+      }
+      for (const f of this.depthFlashes) if (f.ang !== null) lights.push({ x: f.x, y: f.y, reach: f.len, power: 1, ang: f.ang, half: f.half });
+      const lv = this.lightRig.levels;
+      this.worldLamps.forEach((l, i) => {
+        if ((lv[i] ?? 0) > 0.05) lights.push({ x: l.x, y: l.y, reach: l.r * 0.95, power: lv[i] * l.power * 1.1 });
+      });
+    }
+    this.shadows.update(casters, lights, on);
   }
 
   /** The darkness overlay: screen-pinned, drawn by the (zoomed) world camera — see routeCameras. */
@@ -2081,6 +2186,7 @@ export class GameScene extends Phaser.Scene {
           img = this.add.image(d.x, d.y, 'crate').setDepth(DEPTH_FLOOR + 0.6);
           this.setSpriteHeight(img, BARRICADE_SIZE);
           img.setDisplaySize(BARRICADE_SIZE, BARRICADE_SIZE);
+          this.standUp(img, 0.32); // #43 a barricade is a box you can hide behind
           this.barricadeSprites.set(d.id, img);
         }
         // healthy = pale timber, battered = charred red
@@ -3390,6 +3496,7 @@ reconnecting… ${left}s`).setVisible(true);
         .setAlpha(0.85)
         .setDepth(0.05);
       img.setDisplaySize(30 + 16 * heft, 22 + 10 * heft);
+      this.walls3d?.addDecal(px - dx * 3, py - dy * 3, 30 + 16 * heft, 22 + 10 * heft, img.rotation, 0.85); // #43 on the standing face
       this.bloodDecals.push(img);
       if (this.bloodDecals.length > 200) this.bloodDecals.shift()!.destroy();
       return;
@@ -4036,6 +4143,7 @@ reconnecting… ${left}s`).setVisible(true);
         warm(this.warmFlares, fi++, 'light_glow', 0.5).setPosition(L.x, L.y).setDisplaySize(L.size * 0.8, L.size * 0.8).setTint(L.tint).setAlpha(0.22 * L.alpha).setVisible(true);
       }
     }
+    this.feedDepth(players, srcOf, posOf, coneLen);
     this.steadyLights.length = 0;
     const x = lx;
     const y = ly;
@@ -4226,6 +4334,7 @@ reconnecting… ${left}s`).setVisible(true);
     this.qfx.update(this.state, lp); // #35 the main quest
     if (this.state.quest?.step === 'done') this.questDone = true;
 
+    this.updateShadows(); // #43
     // Loot: weapon drops show the actual weapon, ammo shows the ammo box.
     this.syncSprites(
       this.lootSprites,

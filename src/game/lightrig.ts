@@ -165,7 +165,11 @@ export class LightRig {
     this.wasPowered = powerOn;
     this.powerSeqT += dt;
     const seq = this.powerSeqT;
+    if (this.levels.length !== this.lamps.length) this.levels = new Float32Array(this.lamps.length);
+    this.levels.fill(0);
+    let li = -1;
     for (const lamp of this.lamps) {
+      li++;
       const l = lamp.l;
       // keep textures only for lamps within ~half a screen of the view
       const keep = rectNear({ x: view.x - view.w / 2, y: view.y - view.h / 2, w: view.w * 2, h: view.h * 2 }, l.x, l.y, l.r);
@@ -193,6 +197,7 @@ export class LightRig {
         lamp.color?.setVisible(false);
         continue;
       }
+      this.levels[li] = Math.min(1, k); // #43 the standing walls light themselves from this
       this.ensure(lamp);
       const rt = lamp.rt!;
       const color = lamp.color!;
@@ -201,6 +206,9 @@ export class LightRig {
       color.setVisible(true).setAlpha((l.color === 0xff3a2e ? 0.38 : 0.26) * k);
     }
   }
+
+  /** #43 each world lamp's live brightness this frame (0 = off / out of range), same order as the lamp list. */
+  levels = new Float32Array(0);
 
   private screenW = 0;
   private screenH = 0;
