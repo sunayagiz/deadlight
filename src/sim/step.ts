@@ -17,6 +17,7 @@ import { banishPerk, choosePerk, effectiveMaxHp, regenPerSec, rerollDraft, speed
 import { buy } from './shop';
 import { drinkSpeed } from './machines';
 import { activeLures, updateHazards, updateThrowing, updateThrown } from './throwables';
+import { updateChat } from './chat';
 import { updateWaves, type Rng } from './waves';
 import { cycleWeapon, equipWeapon, updateAim, updateBullets, updateFiring } from './weapons';
 import { emptyInput } from './state';
@@ -70,7 +71,7 @@ export function stepSim(
   // they can still drag themselves toward safety at a crawl; the dead are inert.
   state.players.forEach((p, i) => {
     if (!isUp(p)) {
-      if (p.alive && p.downed) updateCrawl(p, list[i] ?? emptyInput(), solids, dt);
+      if (p.alive && p.downed && !p.away) updateCrawl(p, list[i] ?? emptyInput(), solids, dt);
       return;
     }
     const input = list[i] ?? emptyInput();
@@ -99,6 +100,7 @@ export function stepSim(
   updateInteractions(state, list, rng); // pay-doors + Mystery Box / PaP / wall / power
   placeDeployables(state, list); // A7: fold build actions into new barricades / traps
   updatePings(state, list, dt); // co-op pings: age out + fold this tick's ping actions in
+  updateChat(state, list, dt); // #35 quick chat
   updateRevives(state, list, dt); // bleedout + teammate revives
   // A9: enemies + their projectiles + boss attack timers run at `dt * zs` (slowed
   // in Zed-Time); traps/barricades/waves stay on real dt (squad-side space control
@@ -124,5 +126,6 @@ export function stepSim(
   updateExtraction(state, dt); // A8: extraction-mode escape objective / win condition
   updateDefend(state, DEFEND_WAVES); // A8: defend-mode generator win/lose check (no-op in other modes)
 
-  if (state.players.every((p) => !p.alive)) state.gameOver = true; // whole squad down
+  // whole squad down (a survivor whose connection dropped doesn't keep the run alive on their own)
+  if (state.players.every((p) => !p.alive || p.away)) state.gameOver = true;
 }

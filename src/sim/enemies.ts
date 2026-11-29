@@ -175,7 +175,7 @@ export function updateEnemies(
   speedScale = 1, // per-wave speed ramp (defaults to 1 for tests/solo callers)
   lures: { x: number; y: number }[] = [], // #35: beeping lures on the floor pull the horde
 ): void {
-  const targets = players.filter((p) => p.alive && !p.downed);
+  const targets = players.filter((p) => p.alive && !p.downed && !p.away);
   const pool = targets.length > 0 ? targets : players;
   const nearest = (e: EnemyState): PlayerState =>
     pool.reduce((a, b) =>
@@ -342,7 +342,7 @@ export function lureFor(e: EnemyState, lures: { x: number; y: number }[], walls:
 
 /** Spitters lob acid globs (hostile bullets) at a player in range with clear LOS. */
 export function updateRangedEnemies(state: GameState, dt: number): void {
-  const up = state.players.filter((p) => p.alive && !p.downed);
+  const up = state.players.filter((p) => p.alive && !p.downed && !p.away);
   if (up.length === 0) return;
   const solids = mapSolids(state);
   const nearestUp = (e: EnemyState) =>

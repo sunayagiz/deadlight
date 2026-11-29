@@ -1,0 +1,38 @@
+{
+  "model": "gpt-4o-mini-tts",
+  "voices": {
+    "a": { "voice": "ash", "style": "A tired, gritty male survivor in a zombie outbreak. Short, punchy, breathy delivery, like shouting over gunfire to a teammate. Raw and urgent, never theatrical, no radio announcer tone." },
+    "b": { "voice": "coral", "style": "A tough, gritty female survivor in a zombie outbreak. Short, punchy, breathy delivery, like shouting over gunfire to a teammate. Raw and urgent, never theatrical, no radio announcer tone." }
+  },
+  "lines": {
+    "reload_1": "Reloading!",
+    "reload_2": "Changing mags!",
+    "frag": "Frag out!",
+    "molotov": "Fire in the hole!",
+    "lure": "Decoy out!",
+    "down_1": "I'm down! I'm down!",
+    "down_2": "Help me up!",
+    "revived": "Thanks. I owe you one.",
+    "reviving": "Hold on, I got you!",
+    "boss_1": "Big one incoming!",
+    "boss_2": "Oh no... that's a big one.",
+    "multi": "Get some!",
+    "lowhp": "I'm hurt bad!",
+    "clear_1": "Wave down.",
+    "clear_2": "That's the last of them. For now.",
+    "power": "Power's on!",
+    "perk": "Oh yeah. That's the stuff.",
+    "noammo": "I'm out of ammo!",
+    "blackout": "Lights are out! Stay close!",
+    "fog": "Can't see a thing in this fog.",
+    "rush": "They're running! Here they come!",
+    "q_help": "Help!",
+    "q_here": "Over here!",
+    "q_ammo": "I need ammo!",
+    "q_revive": "Revive me!",
+    "q_wait": "Wait up!",
+    "q_go": "Go, go, go!",
+    "q_thanks": "Thanks!",
+    "q_nice": "Nice shot!"
+  }
+}

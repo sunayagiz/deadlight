@@ -65,7 +65,7 @@ function hostileBullet(
 
 /** The standing player nearest the boss (falls back to anyone). */
 function targetOf(state: GameState, e: EnemyState): PlayerState {
-  const up = state.players.filter((q) => q.alive && !q.downed);
+  const up = state.players.filter((q) => q.alive && !q.downed && !q.away);
   const pool = up.length > 0 ? up : state.players;
   return pool.reduce((a, b) =>
     (a.pos.x - e.pos.x) ** 2 + (a.pos.y - e.pos.y) ** 2 <= (b.pos.x - e.pos.x) ** 2 + (b.pos.y - e.pos.y) ** 2 ? a : b,

@@ -63,7 +63,7 @@ export function updateLoot(state: GameState, dt: number): void {
     if (l.ttl <= 0) continue;
     // the first standing player to walk over it grabs it
     const taker = state.players.find(
-      (p) => p.alive && !p.downed && (p.pos.x - l.pos.x) ** 2 + (p.pos.y - l.pos.y) ** 2 <= rr * rr,
+      (p) => p.alive && !p.downed && !p.away && (p.pos.x - l.pos.x) ** 2 + (p.pos.y - l.pos.y) ** 2 <= rr * rr,
     );
     if (!state.gameOver && taker) {
       applyPickup(state, taker, l);

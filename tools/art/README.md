@@ -141,3 +141,10 @@ picked by the floor under the walker (`ROOM_SURFACE` in `audiomix.ts`).
   bottle clink / freeze crack (Kenney Impact glass), and synthesised ones: the fire loop
   (brown noise + crackle pops, cross-faded), the ignition whoosh, the lure beep, the machine
   jingle (an original four-note bell arpeggio) and the tesla arc.
+
+### Survivor voices (#35)
+
+`python3 tools/art/gen_voice.py` turns `voice.json` (two voices × 29 lines: barks + quick chat)
+into `public/assets/audio/vo_<a|b>_<line>.wav` with OpenAI text-to-speech (`gpt-4o-mini-tts`,
+a gritty "shouting over gunfire" direction), then trims silence, cuts rumble, adds a little
+presence + compression and peak-normalises (mono 22.05 kHz). Raw downloads stay in `art-src/voice/`.

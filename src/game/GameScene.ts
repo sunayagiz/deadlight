@@ -86,6 +86,12 @@ import { RES } from './res';
 import { FOLLOW_TAU, LEAD_TAU, ZOOM_MIN_FACTOR, ZOOM_TAU, baseZoom, cursorLead, leadVector, situationZoom, smoothK } from './camera';
 import { PROP_KEY, ROOMS, propFit, scatterDecals } from './decor';
 import { ContentFx } from './contentfx';
+import { VOICE_KEYS, VoiceDirector } from './voices';
+import { ChatWheel } from './chatwheel';
+import { createGuest } from '../net/net';
+import { createPlayer } from '../sim/state';
+import { setNotice } from '../sim/cod';
+import { MAX_PLAYERS } from '../config';
 import { RunTracker } from './progress/tracker';
 import { ProgressUi } from './progress/ui';
 import { foldRun, liveAchievements, loadProgress, rollChallenges, saveProgress, todaysChallenges, type Progress } from './progress/store';
@@ -374,7 +380,7 @@ export class GameScene extends Phaser.Scene {
   private perfZeds = 0;
   // Accessibility settings (render-layer, localStorage). Loaded once in create()
   // — they change only in the lobby, never mid-run, so no netcode/determinism risk.
-  private settings: Settings = { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false, cinematic: true };
+  private settings: Settings = { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false, cinematic: true, voice: true };
   // Captions: a small pooled stack of fading lines under the HUD for key audio cues.
   private captionRoot!: Phaser.GameObjects.Container;
   private captionLines: { t: Phaser.GameObjects.Text; life: number; max: number }[] = [];
@@ -451,6 +457,10 @@ export class GameScene extends Phaser.Scene {
   private todays: { daily: ChallengeDef[]; weekly: ChallengeDef[] } = { daily: [], weekly: [] };
   private runStartMs = 0;
   private questDone = false; // #35 part 6 sets it
+  private voices!: VoiceDirector; // #35 survivor voices + quick-chat bubbles
+  private wheel!: ChatWheel;
+  private reconnect: { since: number; next: number; busy: boolean; fails: number; ended: boolean } | null = null;
+  private reconnectText?: Phaser.GameObjects.Text;
   private myStyle = { tracer: [0xffb347, 0xffe8b0] as [number, number], light: 0xffcf8f, outfit: undefined as number | undefined };
   private prevSpecial: string | null = null;
   private steadyLights: { x: number; y: number; size: number; alpha: number; tint?: number }[] = []; // this frame's extra lights (#35)
@@ -624,6 +634,7 @@ export class GameScene extends Phaser.Scene {
   /** Load all sound assets in the background; play the music bed once ready. */
   private loadAudioDeferred(): void {
     for (const key of SOUNDS) this.load.audio(key, `${ASSET_BASE}assets/audio/${key}.wav`);
+    for (const key of VOICE_KEYS) this.load.audio(key, `${ASSET_BASE}assets/audio/${key}.wav`); // #35 survivor voices
     this.load.audio('music', `${ASSET_BASE}assets/audio/music.wav`);
     const startMusic = () => {
       if (this.sound.locked || !this.cache.audio.exists('music')) return;
@@ -1141,6 +1152,24 @@ export class GameScene extends Phaser.Scene {
       sfx: (k, v, r) => this.sfx(k as SoundKey, v, r ?? 1, 0, undefined, 'ui'),
       haptic: (k) => haptic(k),
     });
+    // #35 co-op voices + quick chat
+    this.voices = new VoiceDirector({
+      scene: this,
+      depth: DEPTH_DARK + 0.6,
+      play: (key, vol, at) => {
+        if (this.eng) this.eng.play(key, { vol, at, group: 'speech', reverb: 0.4, jitter: 0 });
+        else if (this.cache.audio.exists(key)) this.sound.play(key, { volume: vol });
+      },
+      caption: (t) => this.caption(t),
+      enabled: () => this.settings.voice,
+      localIndex: () => this.localIndex,
+    });
+    this.wheel = new ChatWheel(this, DEPTH_HUD + 4);
+    if (this.role !== 'solo') {
+      this.touch.setWheel(this.wheel);
+      this.inputCollector.setWheel(this.wheel, this.lay.cx, this.lay.cy);
+    }
+    if (this.hostNet) this.hostNet.names[0] = styleItem('title', this.progress.style.title).name;
     this.applyHighContrastHud(); // brighten HP bar + HUD text when high-contrast is on
 
     // All sound (SFX + music) loads in the background now that the scene is up.
@@ -1630,6 +1659,7 @@ export class GameScene extends Phaser.Scene {
    * shortly after boot (iOS can report safe-area insets a beat late).
    */
   private relayout(): void {
+    if (this.wheel && this.role !== 'solo') this.inputCollector?.setWheel(this.wheel, this.lay.cx, this.lay.cy);
     // canvas pixels vs DESIGN units (the RES× canvas, src/game/res.ts): layout, hit
     // tests and the world framing think in design units; cameras are sized in pixels
     const pw = this.scale.width;
@@ -2374,7 +2404,9 @@ export class GameScene extends Phaser.Scene {
         this.bcastAccum += dt;
         if (this.bcastAccum >= 1 / 30) {
           this.bcastAccum = 0;
-          this.hostNet!.broadcast(snapshot(this.state));
+          const snap = snapshot(this.state);
+          snap.nm = this.hostNet!.names; // #35 name tags
+          this.hostNet!.broadcast(snap);
         }
       }
     }
@@ -2419,6 +2451,9 @@ export class GameScene extends Phaser.Scene {
       this.liveProgress();
     }
     if (!this.state.gameOver) this.progressUi.update(); // (the end screen lists them instead)
+    this.voices.update(this.state, dt);
+    if (this.role === 'host') this.syncRoster();
+    if (this.role === 'guest') this.guestLink();
     this.gameFeelEvents(dt);
     this.updateTips(dt);
     this.renderState(this.role === 'guest' ? 1 : alpha, dt);
@@ -2587,6 +2622,7 @@ export class GameScene extends Phaser.Scene {
     if (kills > this.prevKills) {
       const n = this.chain.add(kills - this.prevKills, this.state.time);
       if (n >= 2) this.showChain(n);
+      if (n >= 5) this.voices.chain(this.state, n);
     }
     this.prevKills = kills;
     if (this.chainText && this.time.now > this.chainHideAt && this.chainText.alpha > 0) {
@@ -3036,6 +3072,93 @@ export class GameScene extends Phaser.Scene {
     void dt;
   }
 
+  /**
+   * #35 host: keep the squad in step with who is connected. A guest who drops is held
+   * (away: out of the fight, faded, ignored by the horde) and gets their survivor back on
+   * rejoin; a new guest joining mid-match gets a fresh survivor next to the host.
+   */
+  private syncRoster(): void {
+    const net = this.hostNet!;
+    const s = this.state;
+    for (let i = 1; i < MAX_PLAYERS; i++) {
+      const on = net.connected[i];
+      const p = s.players[i];
+      if (on && !p) {
+        const host = s.players[0];
+        while (s.players.length < i) {
+          const gap = createPlayer(host.pos.x, host.pos.y, s.difficulty);
+          gap.alive = false;
+          gap.away = true;
+          s.players.push(gap);
+        }
+        const np = createPlayer(host.pos.x + 24, host.pos.y + 18, s.difficulty);
+        s.players.push(np);
+        setNotice(s, `P${i + 1} JOINED`);
+      } else if (p && on && p.away) {
+        p.away = false;
+        if (!p.alive && p.hp <= 0) {
+          // a gap slot filled by a late joiner: bring them in alive next to the host
+          Object.assign(p, createPlayer(s.players[0].pos.x + 24, s.players[0].pos.y + 18, s.difficulty));
+        }
+        setNotice(s, `P${i + 1} IS BACK`);
+      } else if (p && !on && !p.away && p.alive) {
+        p.away = true;
+        setNotice(s, `P${i + 1} DROPPED — HOLDING THEIR SPOT`);
+      }
+    }
+  }
+
+  /**
+   * #35 guest: the link to the host dropped → keep trying to rejoin (same device id, so
+   * the host hands back our survivor) for 45 s; if the host is really gone, say so.
+   */
+  private guestLink(): void {
+    const net = this.guestNet!;
+    if (net.latest && net.you !== this.localIndex) this.localIndex = net.you;
+    if (!net.closed) {
+      if (this.reconnect && !this.reconnect.ended) {
+        this.reconnect = null;
+        this.reconnectText?.setVisible(false);
+      }
+      return;
+    }
+    const now = this.time.now;
+    if (!this.reconnect) {
+      this.reconnect = { since: now, next: now + 800, busy: false, fails: 0, ended: false };
+      this.reconnectText ??= this.pin(
+        this.add.text(480, 250, '', { fontFamily: DISPLAY, fontSize: '22px', color: '#ffd27a', fontStyle: 'bold', align: 'center', backgroundColor: '#05070ad8' }).setOrigin(0.5).setPadding(18, 12, 18, 12).setScrollFactor(0).setDepth(DEPTH_HUD + 6),
+        'mc',
+      );
+      this.relayout();
+    }
+    const r = this.reconnect;
+    if (r.ended) return;
+    const left = Math.ceil(45 - (now - r.since) / 1000);
+    if (left <= 0 || r.fails >= 8) {
+      r.ended = true;
+      this.reconnectText!.setText('THE HOST LEFT THE GAME').setVisible(true);
+      this.makeButton(480, 320, 220, 46, '⌂ LOBBY', 0x8fc4ff, () => this.backToLobby());
+      this.relayout();
+      return;
+    }
+    this.reconnectText!.setText(`CONNECTION LOST
+reconnecting… ${left}s`).setVisible(true);
+    if (!r.busy && now >= r.next) {
+      r.busy = true;
+      createGuest(net.code, { title: styleItem('title', this.progress.style.title).name })
+        .then((n) => {
+          net.destroy();
+          this.guestNet = n;
+          r.busy = false;
+        })
+        .catch(() => {
+          r.fails++;
+          r.busy = false;
+          r.next = this.time.now + 2500;
+        });
+    }
+  }
+
   /** #35 weapon mastery: the camo tint of this weapon (saved kills + this run's), 0 = none yet. */
   private masteryCamo(w: string): number {
     const kills = (this.progress.wk[w] ?? 0) + (this.local().stats?.wk?.[w] ?? 0);
@@ -3452,11 +3575,16 @@ export class GameScene extends Phaser.Scene {
     hud.fill.setPosition(px - 23, by).setVisible(true);
     hud.fill.width = 46 * frac;
     hud.fill.setFillStyle(pl.downed ? 0x6a1418 : frac < 0.3 ? 0xc23b3b : 0x4bd06a);
-    const label = pl.downed
-      ? pl.reviveProgress > 0
-        ? `REVIVING ${Math.floor(pl.reviveProgress * 100)}%`
-        : 'DOWN'
-      : `P${i + 1}`;
+    const nm = (this.role === 'host' ? this.hostNet?.names[i] : this.guestNet?.latest?.nm?.[i]) || '';
+    const label = pl.away
+      ? 'RECONNECTING…'
+      : pl.downed
+        ? pl.reviveProgress > 0
+          ? `REVIVING ${Math.floor(pl.reviveProgress * 100)}%`
+          : 'DOWN'
+        : nm
+          ? `P${i + 1} · ${nm}`
+          : `P${i + 1}`;
     hud.name.setPosition(px, by - 5).setText(label).setColor(pl.downed ? '#ff6b80' : cc).setVisible(true);
   }
 
@@ -3604,7 +3732,7 @@ export class GameScene extends Phaser.Scene {
         }
         this.remoteFireCd.set(i, pl.fireCooldown);
       }
-      body.setFrame(frameAt(ph, pArt.frames)).setDisplaySize(pSize, pSize);
+      body.setFrame(frameAt(ph, pArt.frames)).setDisplaySize(pSize, pSize).setAlpha(pl.away ? 0.35 : 1); // #35 a dropped survivor fades
       body.setPosition(px + kx, py + ky).setRotation(src.aimAngle - ART_FACING);
       if (src.downed) body.setTint(0x6a1418);
       else if (src.dash.timeLeft > 0) body.setTint(COLORS.dashTint);
@@ -4184,7 +4312,7 @@ export class GameScene extends Phaser.Scene {
 
   /** Show/refresh the between-wave shop (intermission only, not during a draft). */
   private updateShopUI(): void {
-    const open = this.state.wave.phase === 'intermission' && !this.state.perkDraft && !this.state.gameOver;
+    const open = this.state.wave.phase === 'intermission' && !this.state.perkDraft && !this.state.gameOver && !this.reconnect; // (#35 not while the link is down)
     this.shopRoot.setVisible(open);
     if (!open) return;
     const ptr = this.toBase(this.input.activePointer.x, this.input.activePointer.y);

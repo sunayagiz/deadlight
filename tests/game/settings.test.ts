@@ -19,6 +19,7 @@ const base = (over: Partial<Settings> = {}): Settings => ({
   haptics: true,
   showFps: false,
   cinematic: true,
+  voice: true,
   ...over,
 });
 

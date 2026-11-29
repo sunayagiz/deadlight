@@ -58,7 +58,7 @@ function resupply(p: PlayerState): void {
 export function buy(state: GameState, pi: number, index: number): boolean {
   const item = SHOP[index];
   const p = state.players[pi];
-  if (!item || !p || !p.alive || p.downed) return false;
+  if (!item || !p || !p.alive || p.downed || p.away) return false;
   if (state.cash < item.cost) return false;
 
   if (item.kind === 'heal') {

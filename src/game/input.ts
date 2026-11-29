@@ -32,6 +32,9 @@ export class InputCollector {
   private pendingUse = false; // [F]
   private pendingAbility = false; // [X]
   private pendingThrow = false; // [G] #35: lob the throwable at the cursor
+  private pendingChat = -1; // #35: quick-chat line picked on the wheel ([C] held)
+  private wheel: { open: boolean; show(cx: number, cy: number): void; point(dx: number, dy: number): void; close(): number } | null = null;
+  private wheelCenter = { x: 480, y: 270 };
   private buildIndex = -1; // A7 build mode: -1 = off, else index into BUILD_KINDS
   private pendingPlace: { x: number; y: number; kind: DeployableKind } | null = null; // build click since the last sample
 
@@ -48,12 +51,16 @@ export class InputCollector {
         else if (ev.code === 'KeyX') this.pendingAbility = true;
         else if (ev.code === 'KeyR') this.pendingReload = true;
         else if (ev.code === 'KeyG') this.pendingThrow = true;
+        else if (ev.code === 'KeyC' && this.wheel && !this.wheel.open) this.wheel.show(this.wheelCenter.x, this.wheelCenter.y);
       }
       if (ev.key >= '1' && ev.key <= '9') this.pendingSlot = Number(ev.key) - 1;
       else if (ev.key === 'q' || ev.key === 'Q') this.pendingCycle = -1;
       else if (ev.key === 'e' || ev.key === 'E') this.pendingCycle = 1;
       else if (ev.key === 'z' || ev.key === 'Z') this.pendingPing = true; // ping at the cursor
       else if (ev.key === 'b' || ev.key === 'B') this.buildIndex = this.buildIndex >= BUILD_KINDS.length - 1 ? -1 : this.buildIndex + 1; // cycle the build bar
+    });
+    scene.input.keyboard!.on('keyup-C', () => {
+      if (this.wheel?.open) this.pendingChat = this.wheel.close();
     });
     scene.input.on('wheel', (_p: unknown, _o: unknown, _dx: number, dy: number) => {
       this.pendingCycle = dy > 0 ? 1 : -1;
@@ -67,6 +74,12 @@ export class InputCollector {
         this.pendingPlace = { x: world.x, y: world.y, kind: BUILD_KINDS[this.buildIndex] };
       }
     });
+  }
+
+  /** #35: the quick-chat wheel, centred at (cx, cy) in design units (moves with the layout). */
+  setWheel(w: { open: boolean; show(cx: number, cy: number): void; point(dx: number, dy: number): void; close(): number }, cx: number, cy: number): void {
+    this.wheel = w;
+    this.wheelCenter = { x: cx, y: cy };
   }
 
   /** A7 — the deployable currently selected in the build bar, or null when not building (drives the preview + fire suppression). */
@@ -137,13 +150,18 @@ export class InputCollector {
     const use = this.pendingUse;
     const ability = this.pendingAbility;
     const throwAt = this.pendingThrow ? { x: world.x, y: world.y } : null;
+    // #35 chat wheel open: the mouse points at a line (and never fires)
+    const wheelOpen = !!this.wheel?.open;
+    if (wheelOpen) this.wheel!.point(pointer.x - this.wheelCenter.x, pointer.y - this.wheelCenter.y);
+    const chat = this.pendingChat;
+    this.pendingChat = -1;
     this.pendingReload = this.pendingDash = this.pendingUse = this.pendingAbility = this.pendingThrow = false;
     return {
       moveX: (this.keys.D.isDown ? 1 : 0) - (this.keys.A.isDown ? 1 : 0),
       moveY: (this.keys.S.isDown ? 1 : 0) - (this.keys.W.isDown ? 1 : 0),
       aimWorldX: world.x,
       aimWorldY: world.y,
-      fire: building ? false : pointer.isDown, // building steals the left click for placement
+      fire: building || wheelOpen ? false : pointer.isDown, // building steals the left click for placement
       dash,
       sprint: this.keys.SHIFT.isDown,
       weaponSlot: slot,
@@ -158,6 +176,7 @@ export class InputCollector {
       place,
       reload,
       throwAt,
+      chat,
       viewTick: 0, // B10: GameScene stamps this on the guest before sendInput; 0 = live/host/solo (no lag comp)
     };
   }

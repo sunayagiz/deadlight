@@ -3,7 +3,7 @@ import { todayYYYYMMDD } from '../game/scores';
 import { LOADOUTS, getLoadout } from '../game/loadouts';
 import { getProfile, getSelectedLoadout, isUnlocked, mergeProfile, rawProfile, selectLoadout, spend, unlock } from '../game/profile';
 import { PROGRESS_CSS, levelStrip, progressFlow, transferHtml, wireTransfer } from './lobbyProgress';
-import { LOADOUT_LEVEL, levelFromXp } from '../game/progress/levels';
+import { LOADOUT_LEVEL, levelFromXp, styleItem } from '../game/progress/levels';
 import { loadProgress } from '../game/progress/store';
 import { COLORBLIND_LABEL, cycleColorblind, getSettings, setSettings } from '../game/settings';
 import { resetTips } from '../game/tips';
@@ -99,7 +99,37 @@ const CSS = `
 }
 `;
 
-export function showLobby(): Promise<GameConfig> {
+/** #35: the web address a friend can open to join (the page's own address on the web; VITE_PUBLIC_URL in the app). */
+export function inviteUrl(code: string): string | null {
+  const isApp = location.protocol === 'capacitor:' || location.hostname === 'localhost' && !location.port;
+  const base = (import.meta.env.VITE_PUBLIC_URL as string | undefined) || (isApp ? '' : location.origin + location.pathname);
+  return base ? `${base}${base.includes('?') ? '&' : '?'}join=${code}` : null;
+}
+
+/** #35: share a room — the share sheet where there is one, the clipboard otherwise. */
+async function shareInvite(code: string): Promise<string> {
+  const url = inviteUrl(code);
+  const text = `Join my Deadlight squad — room code ${code}${url ? '' : ` (app: deadlight://join?code=${code})`}`;
+  const nav = navigator as Navigator & { share?: (d: { title?: string; text?: string; url?: string }) => Promise<void> };
+  try {
+    if (nav.share) {
+      await nav.share({ title: 'Deadlight', text, ...(url ? { url } : {}) });
+      return 'invite sent';
+    }
+  } catch {
+    /* cancelled: fall through to copying */
+  }
+  try {
+    await navigator.clipboard.writeText(url ? `${text}\n${url}` : text);
+    return 'invite copied — paste it to a friend';
+  } catch {
+    return `room code ${code}`;
+  }
+}
+
+const myTitle = (): string => styleItem('title', loadProgress().style.title).name;
+
+export function showLobby(opts: { join?: string } = {}): Promise<GameConfig> {
   return new Promise((resolve) => {
     const style = document.createElement('style');
     style.textContent = CSS + PROGRESS_CSS;
@@ -119,6 +149,7 @@ export function showLobby(): Promise<GameConfig> {
     let difficulty: Difficulty = savedDifficulty();
 
     const done = (cfg: GameConfig) => {
+      (window as unknown as { __deadlightJoin?: unknown }).__deadlightJoin = undefined; // links no longer reach a closed lobby
       root.remove();
       style.remove();
       resolve(cfg);
@@ -172,7 +203,7 @@ export function showLobby(): Promise<GameConfig> {
         done({ role: 'solo', seed: dailySeedString(todayYYYYMMDD()), loadout }), // daily is always SURVIVE
       );
       root.querySelector('#host')!.addEventListener('click', hostFlow);
-      root.querySelector('#join')!.addEventListener('click', joinFlow);
+      root.querySelector('#join')!.addEventListener('click', () => joinFlow());
       root.querySelector('#loadouts')!.addEventListener('click', loadoutFlow);
       root.querySelector('#progress')!.addEventListener('click', () => progressFlow(root, menu));
       root.querySelector('#settings')!.addEventListener('click', settingsFlow);
@@ -194,7 +225,7 @@ export function showLobby(): Promise<GameConfig> {
         ['Weapon chips', 'tap to switch guns'],
         ['Reload', 'automatic — when the mag runs dry, or as soon as you stop firing on a low mag'],
         ['Shop', 'between waves: guns, ammo, barricades & traps'],
-        ['PING', 'co-op only: mark where you aim'],
+        ['PING', 'co-op only: tap = mark where you aim · hold + drag = quick chat (HELP / OVER HERE / NEED AMMO …)'],
         ['II', 'pause'],
       ];
       const keyControls: [string, string][] = [
@@ -207,6 +238,7 @@ export function showLobby(): Promise<GameConfig> {
         ['F', 'interact · buy (doors / box / Pack-a-Punch / walls / power)'],
         ['B', 'build (barricade / trap)'],
         ['Z', 'ping (mark enemy / loot / go)'],
+        ['C (hold)', 'co-op quick chat: point the mouse at a line, let go'],
         ['X', 'Zed-Time (slow enemies when the meter is full)'],
         ['R', 'reload · restart after death'],
         ['Esc / P', 'pause'],
@@ -253,6 +285,8 @@ export function showLobby(): Promise<GameConfig> {
             <button id="hc">${s.highContrast ? 'ON' : 'OFF'}</button></div>
           <div class="set"><span class="sname">Cinematic filter</span>
             <button id="cine">${s.cinematic ? 'ON' : 'OFF'}</button></div>
+          <div class="set"><span class="sname">Voice lines</span>
+            <button id="vo">${s.voice ? 'ON' : 'OFF'}</button></div>
           <div class="set"><span class="sname">FPS counter</span>
             <button id="fps">${s.showFps ? 'ON' : 'OFF'}</button></div>
           ${hapticsAvailable() ? `<div class="set"><span class="sname">Haptics</span>
@@ -280,6 +314,10 @@ export function showLobby(): Promise<GameConfig> {
         });
         root.querySelector('#cine')!.addEventListener('click', () => {
           setSettings({ cinematic: !getSettings().cinematic });
+          render();
+        });
+        root.querySelector('#vo')!.addEventListener('click', () => {
+          setSettings({ voice: !getSettings().voice });
           render();
         });
         root.querySelector('#fps')!.addEventListener('click', () => {
@@ -355,9 +393,13 @@ export function showLobby(): Promise<GameConfig> {
         <div class="code">${code}</div>
         <div class="players" id="pc">Players: 1 / 4</div>
         <div class="msg" id="msg">starting broker…</div>
+        <button id="invite">⇪ INVITE A FRIEND</button>
         <button id="start" disabled>START MATCH</button>
         <button class="ghost" id="back">← back</button></div>`;
       root.querySelector('#back')!.addEventListener('click', menu);
+      root.querySelector('#invite')!.addEventListener('click', async () => {
+        root.querySelector('#msg')!.textContent = await shareInvite(code);
+      });
       let count = 1;
       const pc = root.querySelector('#pc')!;
       const startBtn = root.querySelector('#start') as HTMLButtonElement;
@@ -383,7 +425,7 @@ export function showLobby(): Promise<GameConfig> {
       }
     };
 
-    const joinFlow = () => {
+    const joinFlow = (prefill = '') => {
       root.innerHTML = `<div class="box"><h1>JOIN</h1><div class="sub">ENTER ROOM CODE</div>
         <input id="code" maxlength="4" placeholder="----" autofocus autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="go">
         <div class="msg" id="msg"></div>
@@ -392,6 +434,7 @@ export function showLobby(): Promise<GameConfig> {
       root.querySelector('#back')!.addEventListener('click', menu);
       const input = root.querySelector('#code') as HTMLInputElement;
       input.focus();
+      if (prefill) input.value = prefill.toUpperCase().slice(0, 4);
       const connect = async () => {
         const code = input.value.trim().toUpperCase();
         if (code.length < 4) return;
@@ -399,6 +442,7 @@ export function showLobby(): Promise<GameConfig> {
         try {
           const net = await createGuest(code, {
             onStart: () => done({ role: 'guest', net, you: net.you }),
+            title: myTitle(),
           });
           root.querySelector('#msg')!.textContent = 'connected — waiting for host to start…';
         } catch {
@@ -409,8 +453,12 @@ export function showLobby(): Promise<GameConfig> {
       input.addEventListener('keydown', (e) => {
         if ((e as KeyboardEvent).key === 'Enter') connect();
       });
+      if (prefill.length >= 4) void connect(); // #35 opened from an invite link
     };
+    // #35 the app was opened from a deadlight://join link while the menu is up
+    (window as unknown as { __deadlightJoin?: (c: string) => void }).__deadlightJoin = (c) => joinFlow(c);
 
-    menu();
+    if (opts.join) joinFlow(opts.join);
+    else menu();
   });
 }

@@ -34,6 +34,8 @@ export interface Settings {
   showFps: boolean;
   /** Cinematic filter on the world: colour grade, vignette, film grain. */
   cinematic: boolean;
+  /** #35 survivor voice lines (frag out, I'm down, quick chat …). */
+  voice: boolean;
 }
 
 /** Colour-blind mode cycle order (used by the lobby's cycle button). */
@@ -49,7 +51,7 @@ export const COLORBLIND_LABEL: Record<ColorblindMode, string> = {
 
 /** Defaults preserve the current look/feel: everything on, full intensity. */
 function fresh(): Settings {
-  return { colorblind: 'off', captions: false, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false, cinematic: true };
+  return { colorblind: 'off', captions: false, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false, cinematic: true, voice: true };
 }
 
 /** Clamp any input to 0..1 (bad/NaN → 0). Pure — exported for unit tests + reuse. */
@@ -74,6 +76,7 @@ function load(): Settings {
       haptics: typeof p.haptics === 'boolean' ? p.haptics : d.haptics,
       showFps: typeof p.showFps === 'boolean' ? p.showFps : d.showFps,
       cinematic: typeof p.cinematic === 'boolean' ? p.cinematic : d.cinematic,
+      voice: typeof p.voice === 'boolean' ? p.voice : d.voice,
     };
   } catch {
     return fresh(); // storage disabled / private mode / bad JSON → defaults
@@ -106,6 +109,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
     haptics: next.haptics === undefined ? true : !!next.haptics,
     showFps: !!next.showFps,
     cinematic: next.cinematic === undefined ? true : !!next.cinematic,
+    voice: next.voice === undefined ? true : !!next.voice,
   };
   save(clean);
   return clean;

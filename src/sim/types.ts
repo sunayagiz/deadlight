@@ -24,6 +24,7 @@ export interface PlayerInput {
   place: { x: number; y: number; kind: DeployableKind } | null; // A7: request to build a deployable at a world point; null = none
   reload: boolean; // start a reload of the equipped weapon this tick (R / tap the weapon panel); auto-reload also kicks in when empty or idle
   throwAt?: { x: number; y: number } | null; // #35: lob the held throwable at this world point this tick (one-shot)
+  chat?: number; // #35: quick-chat phrase index this tick (one-shot); -1 / absent = none
   viewTick: number; // B10: sim tick of the snapshot the sender was viewing when it built this input. A guest stamps its last-applied snapshot tick; the host derives per-bullet rewind (lag) from currentTick - viewTick. 0 = live/host/solo view → no rewind. Off-wire host-internal derivation; carried on the input only.
 }
 
@@ -128,6 +129,15 @@ export interface PlayerState {
   throws?: number; // charges of it left
   throwCd?: number; // seconds until the next throw is allowed
   drinks?: MachinePerk[]; // machine perks this player drank (newest last; max MAX_DRINKS)
+  away?: boolean; // #35 co-op: this survivor's connection dropped — held for a rejoin, out of the fight meanwhile
+  chatCd?: number; // #35 quick-chat cooldown
+}
+
+/** #35 — a quick-chat line said this tick (rolling log; the render pops a bubble + voice). */
+export interface ChatEvent {
+  id: number;
+  slot: number;
+  msg: number; // index into QUICK_CHAT
 }
 
 /** #35 — what the THROW slot holds. */
@@ -206,7 +216,7 @@ export interface PropState {
 
 /** A player is a live combat threat only while up. */
 export function isUp(p: PlayerState): boolean {
-  return p.alive && !p.downed;
+  return p.alive && !p.downed && !p.away;
 }
 
 export interface BulletState {
@@ -505,6 +515,8 @@ export interface GameState {
   difficulty: Difficulty;
   shocks: ShockRing[]; // live shockwave rings
   nextShockId: number;
+  chats: ChatEvent[]; // #35 rolling quick-chat log
+  nextChatId: number;
   // ── B10: host-side lag compensation ──
   lagHistory?: LagHistory; // rolling enemy-position history (host-only; NOT serialized — snapshot() skips it). Absent on guests (they never run the sim / hit test).
 }

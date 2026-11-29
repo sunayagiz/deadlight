@@ -147,7 +147,7 @@ let cacheField: FlowField | null = null;
 
 export function getFlowField(state: GameState, solids: Wall[]): FlowField {
   // sources = every standing player; enemies flow toward whichever is nearest by path
-  const up = state.players.filter((p) => p.alive && !p.downed);
+  const up = state.players.filter((p) => p.alive && !p.downed && !p.away);
   const sources: Vec2[] = (up.length > 0 ? up : state.players).map((p) => p.pos);
   // A8 defend: the live generator is an extra flow source, so part of the horde
   // paths to it and claws it even when the squad kites away — the objective can
