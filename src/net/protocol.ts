@@ -33,6 +33,9 @@ import type {
  */
 export interface Snapshot {
   t: number; // sim time
+  cid?: (string | null)[]; // #45 each slot's device id (a guest that takes over hands slots back by it)
+  ep?: number; // #45 the room's hand-over count
+  hs?: number; // #45 the host's own slot
   over: boolean;
   players: PlayerState[];
   enemies: EnemyState[];
