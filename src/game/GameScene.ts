@@ -48,6 +48,7 @@ import { SoundEngine, type VoiceGroup, type WebAudioHost } from './audio';
 import { lowHpMuffle } from './audiomix';
 import { Soundscape, footfall, roomAt } from './soundscape';
 import { addRun } from './progress/runlog';
+import { clearRun, loadRun, reviveState, saveRun, type SavedRun } from './resume';
 import { KillChain, chainLabel, chainTier, runAwards, soloSummary } from './moments';
 import { applyLoadout } from './loadouts';
 import { addCurrency, runReward } from './profile';
@@ -445,6 +446,10 @@ export class GameScene extends Phaser.Scene {
   private fireGlow = new Map<number, number>(); // #45 per-slot smoothed fire glow on the walls
   private doorWasShut: boolean[] = []; // #45
   private mapId: MapId = 'facility'; // #45
+  private resumed: SavedRun | null = null; // #45 the save this run was continued from
+  private savedWave = -1; // #45 the wave the last autosave saw
+  private resumePause = false; // #45 a continued run opens paused
+  private loadoutId?: string; // #45
   private watchText?: Phaser.GameObjects.Text;
   private attackingIds = new Set<number>();
   private barkCd = 0;
@@ -780,6 +785,16 @@ export class GameScene extends Phaser.Scene {
     // part of the netcoded Snapshot). See src/game/loadouts.ts.
     if (session.role !== 'guest' && session.loadout) {
       applyLoadout(this.state, this.state.players[this.localIndex], session.loadout);
+    }
+    // #45 resume: CONTINUE brings the saved solo run back exactly as it was saved;
+    // any other solo start begins a new run, so the old save goes
+    if (session.role === 'solo') {
+      this.loadoutId = session.loadout;
+      const saved = session.resume ? loadRun() : null;
+      if (saved && saved.map === map.id) {
+        this.state = reviveState(saved.state);
+        this.resumed = saved;
+      } else if (!session.seed) clearRun();
     }
 
     // Debug/playtest: ?wave=N jumps straight to wave N with a short countdown;
@@ -1227,6 +1242,15 @@ export class GameScene extends Phaser.Scene {
     this.progress = rollChallenges(loadProgress(), new Date());
     this.todays = todaysChallenges(new Date());
     this.runStartMs = this.time.now;
+    if (this.resumed) {
+      // #45 the clock, the tracker and the chain record carry on; start paused so the
+      // player picks the run back up with a tap
+      this.runStartMs -= this.resumed.elapsed * 1000;
+      this.tracker.restore(this.resumed.tracker);
+      this.chain.best = this.resumed.chainBest;
+      this.savedWave = this.state.wave.index;
+      this.resumePause = true; // paused before the first sim step (see update)
+    }
     {
       const tr = styleItem('tracer', this.progress.style.tracer);
       this.myStyle = { tracer: [tr.color ?? 0xffb347, tr.core ?? 0xffe8b0], light: styleItem('light', this.progress.style.light).color ?? 0xffcf8f, outfit: styleItem('outfit', this.progress.style.outfit).color };
@@ -1581,6 +1605,7 @@ export class GameScene extends Phaser.Scene {
    * input (still running/firing) until we come back. Host: iOS suspends us — nothing to do.
    */
   private onAppHidden(): void {
+    this.autosave(true); // #45 iOS may not let the app come back: save the run right now
     this.touch.reset();
     if (this.role === 'solo' && !this.state.gameOver) this.setPaused(true);
     if (this.role === 'guest') this.guestNet?.sendInput(emptyInput());
@@ -1676,6 +1701,7 @@ export class GameScene extends Phaser.Scene {
 
   /** Leave the run and go back to the lobby (drops any co-op connection). */
   private backToLobby(): void {
+    this.autosave(true); // #45 quit = save & quit (CONTINUE waits in the lobby)
     this.hostNet?.destroy();
     this.guestNet?.destroy();
     // Free the GPU NOW: the old page's WebGL context + textures otherwise linger while
@@ -1897,6 +1923,12 @@ export class GameScene extends Phaser.Scene {
    * brand-new scene instance so no per-run field (pools, hit rects, overlay) leaks.
    */
   private restartRun(): void {
+    // #45 RESTART is always a fresh run, even when this one was continued from a save
+    const ses = getSession();
+    if (ses.role === 'solo') {
+      ses.resume = false;
+      clearRun();
+    }
     const next = new GameScene(`game-${++GameScene.runSeq}`);
     this.game.scene.remove(this.scene.key);
     this.game.scene.add(next.sys.settings.key, next, true);
@@ -2500,6 +2532,28 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
+  /**
+   * #45 save the solo run: at every wave start (`force` = now — the app is going to
+   * the background or the player is quitting). Seeded / daily runs never save.
+   */
+  private autosave(force: boolean): void {
+    if (this.role !== 'solo' || this.seed || this.bench || !this.state || this.state.gameOver) return;
+    const w = this.state.wave.index;
+    if (!force && (w === this.savedWave || this.state.wave.phase !== 'active')) return;
+    this.savedWave = w;
+    saveRun({
+      map: this.mapId,
+      mode: this.state.mode,
+      difficulty: this.state.difficulty ?? 'normal',
+      loadout: this.loadoutId,
+      wave: w,
+      elapsed: Math.round((this.time.now - this.runStartMs) / 1000),
+      chainBest: this.chain.best,
+      tracker: this.tracker.save(),
+      state: this.state,
+    });
+  }
+
   /** #45 grit shaken loose as a door rolls up: soft grey puffs along its frame. */
   private doorDust(d: { x: number; y: number; w: number; h: number }): void {
     for (let i = 0; i < 10; i++) {
@@ -2592,6 +2646,10 @@ export class GameScene extends Phaser.Scene {
 
   update(_time: number, deltaMs: number): void {
     if (this.bootFrames < 121 && ++this.bootFrames % 60 === 1) bootMark(`frame ${this.bootFrames}`);
+    if (this.resumePause) {
+      this.resumePause = false;
+      this.setPaused(true); // #45 a continued run waits for the player's tap
+    }
     const dt = deltaMs / 1000;
     // modal screens hide + disarm the touch controls; the touch pause button shows in play
     const modal = this.paused || !!this.state.perkDraft || this.state.gameOver;
@@ -2721,6 +2779,7 @@ export class GameScene extends Phaser.Scene {
     this.updateAudio(dt);
     this.specialEvents(); // #35
     this.tracker.observe(this.state, this.localIndex);
+    this.autosave(false); // #45 every wave start
     if (!this.state.gameOver && !this.bench && (this.progT += dt) >= 1) {
       this.progT = 0;
       this.liveProgress();
@@ -4611,6 +4670,7 @@ reconnecting… ${left}s`).setVisible(true);
     this.updateThreatArrows(); // screen-edge arrows toward off-screen bosses/hounds
 
     if (this.state.gameOver && !this.overlay) {
+      if (this.role === 'solo' && !this.bench) clearRun(); // #45 a finished run can't be continued
       // Meta-progression: award run currency exactly once (the !this.overlay guard —
       // the overlay is created just below and gates this whole block per run). Stored
       // in the localStorage profile, OUTSIDE GameState / the netcoded snapshot.
