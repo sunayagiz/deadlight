@@ -94,6 +94,7 @@ export const ROOM_REVERB: Record<string, ReverbKind> = {
   flooded: 'cave',
   service: 'metal',
   depot: 'garage',
+  siding: 'garage', // #45
 };
 
 /**
@@ -163,6 +164,7 @@ export const ROOM_SURFACE: Record<string, Surface> = {
   flooded: 'water',
   service: 'metal',
   depot: 'con',
+  siding: 'con', // #45
 };
 
 /** How many recorded variants each surface has (tools/art/pack_sfx.py FX). */

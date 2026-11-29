@@ -273,6 +273,42 @@
       "size": "1536x1024",
       "out": "art-src/props/wallface_metro.png",
       "prompt": "SUBJECT: an abandoned subway station wall: grimy cracked white subway tiles with a dark maroon tile band at waist height, black mould, soot and rust streaks running down, a dark grimy skirting strip at the very bottom. Mid-dark overall value."
+    },
+    {
+      "name": "q_coupler",
+      "style": "top",
+      "transparent": true,
+      "out": "art-src/props/q_coupler.png",
+      "prompt": "SUBJECT: one heavy rusted steel railway coupler (knuckle coupling head with its short drawbar), greasy, chipped yellow paint, seen from directly above, lying flat."
+    },
+    {
+      "name": "q_brakes",
+      "style": "top",
+      "transparent": true,
+      "out": "art-src/props/q_brakes.png",
+      "prompt": "SUBJECT: one railway air-brake valve unit: a chunky cast-iron valve block with a red handle and two short rubber hoses, grimy, seen from directly above, lying flat."
+    },
+    {
+      "name": "q_battery",
+      "style": "top",
+      "transparent": true,
+      "out": "art-src/props/q_battery.png",
+      "prompt": "SUBJECT: one heavy industrial traction battery: a dark grey steel box with two big brass terminals and a carrying handle, warning stickers without readable text, seen from directly above, lying flat."
+    },
+    {
+      "name": "q_lever",
+      "style": "top",
+      "transparent": true,
+      "out": "art-src/props/q_lever.png",
+      "prompt": "SUBJECT: one railway track-switch lever stand: a cast-iron base plate bolted down with a long lever arm and a round counterweight, faded red and white paint, seen from directly above."
+    },
+    {
+      "name": "q_railcar",
+      "style": "top",
+      "transparent": true,
+      "size": "1536x1024",
+      "out": "art-src/props/q_railcar.png",
+      "prompt": "SUBJECT: one small rescue rail car: a short yellow-and-black maintenance railcar (draisine) with an open flatbed, a small driver cab with a roof, a big headlight at the front, warning stripes, battered and dirty, seen from directly above, the car lying HORIZONTALLY across the image."
     }
   ]
 }

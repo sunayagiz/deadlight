@@ -22,6 +22,8 @@ import { isUp, type GameState, type QuestPartKind, type QuestState } from './typ
  * Host-authoritative plain data; everything renders from `state.quest`.
  */
 export interface QuestDef {
+  kind?: QuestKind; // #45 THE SIGNAL (the Facility) or LAST TRAIN (the metro)
+  evac?: { x: number; y: number }; // #45 where the escape is (default: the map's extraction point)
   spots: { x: number; y: number }[]; // candidate part spots (five are picked)
   bench: { x: number; y: number };
   valves: { x: number; y: number }[];
@@ -30,19 +32,86 @@ export interface QuestDef {
   tx: { x: number; y: number };
 }
 
-export const PART_NAME: Record<QuestPartKind, string> = { fuse: 'FUSE', antenna: 'ANTENNA', circuit: 'CIRCUIT BOARD', tripod: 'TURRET TRIPOD', barrel: 'TURRET BARREL' };
-const TX_PARTS: QuestPartKind[] = ['fuse', 'antenna', 'circuit'];
-const ALL_PARTS: QuestPartKind[] = ['fuse', 'antenna', 'circuit', 'tripod', 'barrel'];
+export type QuestKind = 'signal' | 'lasttrain';
+
+export const PART_NAME: Record<QuestPartKind, string> = {
+  fuse: 'FUSE',
+  antenna: 'ANTENNA',
+  circuit: 'CIRCUIT BOARD',
+  tripod: 'TURRET TRIPOD',
+  barrel: 'TURRET BARREL',
+  coupler: 'COUPLER',
+  brakes: 'BRAKE VALVE',
+  battery: 'TRACTION BATTERY',
+};
+/** #45 each quest's three main parts (the turret's two side parts are shared). */
+export const MAIN_PARTS: Record<QuestKind, QuestPartKind[]> = { signal: ['fuse', 'antenna', 'circuit'], lasttrain: ['coupler', 'brakes', 'battery'] };
+const TURRET_PARTS: QuestPartKind[] = ['tripod', 'barrel'];
+const kindOf = (q: QuestState): QuestKind => q.kind ?? 'signal';
+const isMain = (q: QuestState, k: QuestPartKind): boolean => MAIN_PARTS[kindOf(q)].includes(k);
+
+/** #45 what each quest calls its steps (the engine is the same). */
+export const QUEST_TEXT: Record<QuestKind, {
+  name: string; start: string; allParts: string; built: string; missed: string; open: string; defend: string; down: string; answered: string; evacNotice: string;
+  power: string; parts: string; build: string; valves: string; valve2: string; vault: string; hold: string; boss: string; evac: string;
+}> = {
+  signal: {
+    name: 'THE SIGNAL',
+    start: 'THE SIGNAL — FIND 3 TRANSMITTER PARTS',
+    allParts: 'ALL PARTS — BUILD THE TRANSMITTER AT THE WORKBENCH',
+    built: 'TRANSMITTER BUILT — OPEN BOTH SEWER VALVES',
+    missed: 'THE VALVES SLAMMED SHUT — TURN BOTH TOGETHER',
+    open: 'THE VAULT IS OPEN',
+    defend: 'DEFEND THE TRANSMITTER',
+    down: 'TRANSMITTER DOWN — REBOOTING, HOLD IT AGAIN',
+    answered: 'SIGNAL SENT — SOMETHING ANSWERED',
+    evacNotice: 'EVAC INBOUND — REACH THE GENERATOR ROOM',
+    power: 'turn on the power',
+    parts: 'find the transmitter parts',
+    build: 'build the transmitter at the workbench',
+    valves: 'turn both sewer valves together',
+    valve2: 'second valve',
+    vault: 'get into the vault',
+    hold: 'hold the transmitter',
+    boss: 'kill what answered',
+    evac: 'evac in the generator room',
+  },
+  lasttrain: {
+    name: 'LAST TRAIN',
+    start: 'LAST TRAIN — FIND 3 COUPLING PARTS',
+    allParts: 'ALL PARTS — RIG THE COUPLING AT THE DEPOT BENCH',
+    built: 'COUPLING RIGGED — THROW BOTH SWITCH LEVERS',
+    missed: 'THE SWITCHES SPRANG BACK — THROW BOTH TOGETHER',
+    open: 'THE SIDING IS OPEN',
+    defend: 'HOLD THE RESCUE CAR WHILE IT CHARGES',
+    down: 'THE CAR LOST ITS CHARGE — HOLD IT AGAIN',
+    answered: 'CHARGED — SOMETHING HEARD THE ENGINE',
+    evacNotice: 'ALL ABOARD — GET ON THE RESCUE CAR',
+    power: 'turn on the power',
+    parts: 'find the coupling parts',
+    build: 'rig the coupling at the depot bench',
+    valves: 'throw both switch levers together',
+    valve2: 'second lever',
+    vault: 'get to the rescue car on the siding',
+    hold: 'hold the rescue car',
+    boss: 'kill what came for the car',
+    evac: 'board the rescue car',
+  },
+};
+export const questText = (q: QuestState) => QUEST_TEXT[kindOf(q)];
 
 /** Set the quest up for a run: five of the candidate spots get a part (seeded). */
 export function initQuest(def: QuestDef, rng: Rng): QuestState {
   const spots = def.spots.slice();
-  const parts = ALL_PARTS.map((kind) => {
+  const qk: QuestKind = def.kind ?? 'signal';
+  const parts = [...MAIN_PARTS[qk], ...TURRET_PARTS].map((kind) => {
     const i = Math.floor(rng() * spots.length) % spots.length;
     const s = spots.splice(i, 1)[0];
     return { kind, x: s.x, y: s.y, got: false };
   });
   return {
+    ...(qk !== 'signal' ? { kind: qk } : {}),
+    evac: def.evac ? { ...def.evac } : null,
     step: 'power',
     parts,
     bench: { ...def.bench },
@@ -58,8 +127,8 @@ export function initQuest(def: QuestDef, rng: Rng): QuestState {
   };
 }
 
-export const txPartsFound = (q: QuestState): number => q.parts.filter((p) => TX_PARTS.includes(p.kind) && p.got).length;
-const turretReady = (q: QuestState): boolean => !q.turretBuilt && q.parts.filter((p) => !TX_PARTS.includes(p.kind) && p.got).length === 2;
+export const txPartsFound = (q: QuestState): number => q.parts.filter((p) => isMain(q, p.kind) && p.got).length;
+const turretReady = (q: QuestState): boolean => !q.turretBuilt && q.parts.filter((p) => !isMain(q, p.kind) && p.got).length === 2;
 
 /** USE at the workbench: build the transmitter (quest) and / or the sentry turret (side job). */
 export function useBench(state: GameState): boolean {
@@ -68,7 +137,7 @@ export function useBench(state: GameState): boolean {
   let did = false;
   if (q.step === 'build' && txPartsFound(q) === 3) {
     q.step = 'valves';
-    setNotice(state, 'TRANSMITTER BUILT — OPEN BOTH SEWER VALVES');
+    setNotice(state, questText(q).built);
     did = true;
   }
   if (turretReady(q)) {
@@ -97,7 +166,7 @@ export function updateQuest(state: GameState, dt: number): void {
 
   if (q.step === 'power' && state.powerOn) {
     q.step = 'parts';
-    setNotice(state, 'THE SIGNAL — FIND 3 TRANSMITTER PARTS');
+    setNotice(state, questText(q).start);
   }
   // parts can be picked up any time the power is on
   if (q.step !== 'power') {
@@ -105,12 +174,12 @@ export function updateQuest(state: GameState, dt: number): void {
       if (part.got) continue;
       if (!up.some((p) => (p.pos.x - part.x) ** 2 + (p.pos.y - part.y) ** 2 <= PART_PICKUP * PART_PICKUP)) continue;
       part.got = true;
-      const tx = TX_PARTS.includes(part.kind);
+      const tx = isMain(q, part.kind);
       setNotice(state, tx ? `${PART_NAME[part.kind]} FOUND  ${txPartsFound(q)}/3` : `${PART_NAME[part.kind]} FOUND`);
     }
     if (q.step === 'parts' && txPartsFound(q) === 3) {
       q.step = 'build';
-      setNotice(state, 'ALL PARTS — BUILD THE TRANSMITTER AT THE WORKBENCH');
+      setNotice(state, questText(q).allParts);
     }
   }
 
@@ -126,12 +195,12 @@ export function updateQuest(state: GameState, dt: number): void {
       q.valveT = 0;
       state.doors[q.door].open = true;
       q.step = 'vault';
-      setNotice(state, 'THE VAULT IS OPEN');
+      setNotice(state, questText(q).open);
     } else if (q.valveT > 0) {
       q.valveT = Math.max(0, q.valveT - dt);
       if (q.valveT === 0) {
         for (const v of q.valves) v.turn = 0;
-        setNotice(state, 'THE VALVES SLAMMED SHUT — TURN BOTH TOGETHER');
+        setNotice(state, questText(q).missed);
       }
     }
   }
@@ -140,14 +209,14 @@ export function updateQuest(state: GameState, dt: number): void {
     q.step = 'defend';
     q.hold = 0;
     state.objective = { x: q.tx.x, y: q.tx.y, hp: TX_HP, maxHp: TX_HP };
-    setNotice(state, 'DEFEND THE TRANSMITTER');
+    setNotice(state, questText(q).defend);
   }
 
   if (q.step === 'defend' && state.objective) {
     if (state.objective.hp <= 0) {
       state.objective.hp = state.objective.maxHp;
       q.hold = 0;
-      setNotice(state, 'TRANSMITTER DOWN — REBOOTING, HOLD IT AGAIN');
+      setNotice(state, questText(q).down);
     } else {
       q.hold += dt;
       if (q.hold >= TX_HOLD) {
@@ -158,15 +227,16 @@ export function updateQuest(state: GameState, dt: number): void {
         b.hp = Math.round(b.hp * FINAL_BOSS_HP);
         b.maxHp = b.hp;
         q.bossId = b.id;
-        setNotice(state, 'SIGNAL SENT — SOMETHING ANSWERED');
+        setNotice(state, questText(q).answered);
       }
     }
   }
 
   if (q.step === 'boss' && !state.enemies.some((e) => e.id === q.bossId)) {
     q.step = 'evac';
-    state.extraction = { x: state.extractPoint.x, y: state.extractPoint.y, progress: 0 };
-    setNotice(state, 'EVAC INBOUND — REACH THE GENERATOR ROOM');
+    const at = q.evac ?? state.extractPoint;
+    state.extraction = { x: at.x, y: at.y, progress: 0 };
+    setNotice(state, questText(q).evacNotice);
   }
 }
 
@@ -186,7 +256,7 @@ export function questTarget(state: GameState, from: { x: number; y: number }): {
     case 'power':
       return near(state.interactables.filter((i) => i.kind === 'power'));
     case 'parts':
-      return near(q.parts.filter((p) => !p.got && TX_PARTS.includes(p.kind)));
+      return near(q.parts.filter((p) => !p.got && isMain(q, p.kind)));
     case 'build':
       return q.bench;
     case 'valves':
@@ -209,26 +279,28 @@ export function questTarget(state: GameState, from: { x: number; y: number }): {
 export function questLine(state: GameState): string {
   const q = state.quest;
   if (!q) return '';
+  const T = questText(q);
+  const L = (t: string): string => `${T.name} · ${t}`;
   switch (q.step) {
     case 'power':
-      return 'THE SIGNAL · turn on the power';
+      return L(T.power);
     case 'parts':
-      return `THE SIGNAL · find the transmitter parts ${txPartsFound(q)}/3`;
+      return L(`${T.parts} ${txPartsFound(q)}/3`);
     case 'build':
-      return 'THE SIGNAL · build the transmitter at the workbench';
+      return L(T.build);
     case 'valves': {
       const done = q.valves.filter((v) => v.turn >= 1).length;
-      return q.valveT > 0 ? `THE SIGNAL · second valve — ${Math.ceil(q.valveT)}s!` : `THE SIGNAL · turn both sewer valves together ${done}/2`;
+      return q.valveT > 0 ? L(`${T.valve2} — ${Math.ceil(q.valveT)}s!`) : L(`${T.valves} ${done}/2`);
     }
     case 'vault':
-      return 'THE SIGNAL · get into the vault';
+      return L(T.vault);
     case 'defend':
-      return `THE SIGNAL · hold the transmitter ${Math.floor(q.hold)}/${TX_HOLD}s`;
+      return L(`${T.hold} ${Math.floor(q.hold)}/${TX_HOLD}s`);
     case 'boss':
-      return 'THE SIGNAL · kill what answered';
+      return L(T.boss);
     case 'evac':
-      return 'THE SIGNAL · evac in the generator room';
+      return L(T.evac);
     default:
-      return 'THE SIGNAL · complete';
+      return L('complete');
   }
 }

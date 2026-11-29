@@ -37,6 +37,7 @@ SPRITES = {
     # the main quest (#35): parts, workbench, valve, transmitter, sentry turret
     "q_fuse": 80, "q_antenna": 96, "q_circuit": 96, "q_tripod": 96, "q_barrel": 112,
     "q_bench": 192, "q_valve": 128, "q_transmitter": 192, "q_turret": 160,
+    "q_coupler": 96, "q_brakes": 96, "q_battery": 96, "q_lever": 128, "q_railcar": 384,  # #45 LAST TRAIN
 }
 TILES["fx_fog"] = 512  # the fog-round overlay (#35) — seamless like the floors
 # #35 BLACKWATER METRO floors + wall

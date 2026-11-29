@@ -16,9 +16,9 @@ describe('BLACKWATER METRO (#35)', () => {
     const kinds = new Set(map.interactables.map((i) => i.kind));
     for (const k of ['mysterybox', 'wallbuy', 'power', 'packapunch', 'perkmachine']) expect(kinds.has(k as never), k).toBe(true);
     expect(map.interactables.filter((i) => i.kind === 'perkmachine')).toHaveLength(6);
-    expect(map.quest).toBeUndefined(); // the main quest lives on the Facility
+    expect(map.quest?.kind).toBe('lasttrain'); // #45 the metro has its own main quest
     expect(map.props.length).toBeGreaterThan(20);
-    for (const c of map.clutter) if (c.kind !== 'machine') expect(PROP_KEY[c.kind], c.kind).toBeTruthy();
+    for (const c of map.clutter) if (c.kind !== 'machine' && c.kind !== 'workbench') expect(PROP_KEY[c.kind], c.kind).toBeTruthy(); // (the quest renderer draws the bench)
   });
 
   it('every prop stands on open floor, clear of doors, spawns, buyables and the start', () => {
@@ -39,15 +39,15 @@ describe('BLACKWATER METRO (#35)', () => {
   it('nothing important sits inside rock; with every door open, everything reaches the start', () => {
     const solidAt = (x: number, y: number) => map.walls.some((w) => x > w.x && x < w.x + w.w && y > w.y && y < w.y + w.h);
     for (const z of map.spawnZones) expect(solidAt(z.x, z.y), `spawn ${z.x},${z.y}`).toBe(false);
-    for (const it of map.interactables) if (it.kind !== 'perkmachine') expect(solidAt(it.x, it.y), it.label).toBe(false);
+    for (const it of map.interactables) if (it.kind !== 'perkmachine' && it.kind !== 'bench') expect(solidAt(it.x, it.y), it.label).toBe(false); // (machines + the bench are solid blocks)
     expect(solidAt(map.playerStart.x, map.playerStart.y)).toBe(false);
     const s = createGameState(map.walls, map.spawnZones, map.doors, map.playerStart, { width: map.width, height: map.height }, 1, map.extractionPoint, map.interactables, 'endless', map.generatorPoint, map.props);
     for (const d of s.doors) d.open = true;
     const field = computeFlowField(s.mapW, s.mapH, mapSolids(s), [map.playerStart]);
     for (const z of map.spawnZones) expect(pathDistance(field, z.x, z.y), `spawn ${z.x},${z.y}`).toBeGreaterThan(0);
     for (const it of map.interactables) {
-      // a perk machine is a solid block: check the floor right next to it
-      const y = it.kind === 'perkmachine' ? it.y + 60 : it.y;
+      // a perk machine / the bench is a solid block: check the floor right next to it
+      const y = it.kind === 'perkmachine' || it.kind === 'bench' ? it.y + 60 : it.y;
       expect(pathDistance(field, it.x, y), it.label).toBeGreaterThan(0);
     }
     expect(pathDistance(field, map.extractionPoint.x, map.extractionPoint.y)).toBeGreaterThan(0);

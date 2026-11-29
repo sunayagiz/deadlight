@@ -315,8 +315,22 @@ def content_pack():
     synth("zap", "0.6*(random(0)*2-1)*(0.5+0.5*sin(2*PI*120*t))*exp(-9*t)+0.4*sin(2*PI*(2600*t-2200*t*t))*exp(-10*t)", 0.28, -4)
 
 
+def train_pack():
+    """#45 the metro's live line: a two-tone diesel horn, the rumble growing in the tunnel, the pass."""
+    # horn: two notes a minor third apart (311 / 392 Hz) with their overtones and a hint of vibrato
+    synth("horn", "min(1,t*14)*(0.34*(sin(2*PI*311*t+0.6*sin(2*PI*5*t))+0.5*sin(2*PI*622*t)+0.25*sin(2*PI*933*t))"
+          "+0.3*(sin(2*PI*392*t+0.6*sin(2*PI*5*t))+0.5*sin(2*PI*784*t)+0.25*sin(2*PI*1176*t)))", 1.7, -2)
+    # the warning rumble: low tones + rail hiss, swelling over the 6 s warning
+    synth("train_rumble", "(t/6)*(0.55*sin(2*PI*41*t)+0.3*sin(2*PI*62*t)+0.22*(random(0)*2-1))", 6.0, -6)
+    # the pass: a roar that swells and dies, wheels clacking over the joints
+    synth("train_pass", "sin(PI*t/3.2)*(0.5*sin(2*PI*48*t)+0.32*sin(2*PI*73*t)+0.4*(random(0)*2-1)"
+          "+0.7*exp(-34*mod(t,0.23))*sin(2*PI*120*t))", 3.2, -1)
+
+
 def main():
     import sys
+    if "--train" in sys.argv:  # only the metro train set (#45)
+        return train_pack()
     if "--fx" in sys.argv:  # only the feel-pack set (leaves the gun recordings untouched)
         return feel_pack()
     if "--cp" in sys.argv:  # only the content-pack set (#35)

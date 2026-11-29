@@ -387,6 +387,14 @@ export const VALVE_WINDOW = 9; // s to finish the second valve after the first
 export const TX_HP = 2600; // transmitter structure
 export const TX_HOLD = 75; // s to hold it
 export const FINAL_BOSS_HP = 2.2; // × the final Warden's HP
+// #45 the metro's live line
+export const TRAIN_FROM_WAVE = 3; // the trains start running from this wave
+export const TRAIN_FIRST = 25; // s into that wave before the first one
+export const TRAIN_EVERY = 90; // s between trains
+export const TRAIN_WARN = 6; // s of horn + headlight before it arrives
+export const TRAIN_SPEED = 1500; // px/s
+export const TRAIN_LEN = 1680; // px: two cars
+export const TRAIN_BOSS_DMG = 0.4; // × a boss's max HP, once per pass (bosses survive a train — barely)
 export const TURRET_TIME = 75; // s of fire per kit
 export const TURRET_RANGE = 440; // px
 export const TURRET_RATE = 7; // shots / s

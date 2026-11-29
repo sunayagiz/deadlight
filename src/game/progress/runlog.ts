@@ -41,6 +41,7 @@ export const ROOM_LABEL: Record<string, string> = {
   flooded: 'THE FLOODED LINE',
   service: 'THE SERVICE ROOM',
   depot: 'THE DEPOT',
+  siding: 'THE SIDING',
   corridors: 'THE CORRIDORS',
 };
 

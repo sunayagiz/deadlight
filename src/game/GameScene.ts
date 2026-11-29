@@ -87,6 +87,7 @@ import { Walls3D } from './walls3d';
 import { PropStack } from './stack3d';
 import { WALL_RISE, fireEnvelope, type Flash, type PointLight, type ShadowLight } from './persp';
 import { CastShadows, type Caster } from './castshadow';
+import { TrainFx } from './trainfx';
 import { bootMark, releaseGpu } from './boot';
 import { RES } from './res';
 import { FOLLOW_TAU, LEAD_TAU, ZOOM_MIN_FACTOR, ZOOM_TAU, baseZoom, cursorLead, leadVector, situationZoom, smoothK } from './camera';
@@ -246,6 +247,7 @@ const ASSETS = [
   'fx_flame', 'fx_fog',
   // #35 the main quest
   'q_fuse', 'q_antenna', 'q_circuit', 'q_tripod', 'q_barrel', 'q_bench', 'q_valve', 'q_transmitter', 'q_turret',
+  'q_coupler', 'q_brakes', 'q_battery', 'q_lever', 'q_railcar', // #45 LAST TRAIN
 ] as const;
 
 const SOUNDS = [
@@ -273,6 +275,7 @@ const SOUNDS = [
   'zv_death_1', 'zv_death_2', 'zv_death_3', 'zv_death_4',
   'crate_hit_1', 'crate_hit_2', 'crate_break_1', 'crate_break_2', 'barrel_hit_1', 'barrel_hit_2', 'debris',
   'glass_1', 'glass_2', 'steam_1', 'steam_2', 'splat_1', 'splat_2', 'slam', 'mk_sting', 'drips', 'gen_hum',
+  'horn', 'train_rumble', 'train_pass', // #45 the metro train
   // #35 content pack (tools/art/pack_sfx.py --cp)
   'pin', 'drink', 'freeze', 'clink', 'fire_loop', 'ignite', 'beep', 'jingle', 'zap', 'powerdown',
 ] as const;
@@ -569,6 +572,7 @@ export class GameScene extends Phaser.Scene {
   private walls3d?: Walls3D; // #43
   private stack!: PropStack; // #43
   private shadows!: CastShadows; // #43 character shadows
+  private trainFx?: TrainFx; // #45 the metro train
   private depthFlashes: Flash[] = []; // #43 this frame's flashlights (walls + shadows)
   private worldLamps: WorldLight[] = []; // #43 the map's lamps (same order as the LightRig's levels)
   private warmFlares: Phaser.GameObjects.Image[] = [];
@@ -776,6 +780,7 @@ export class GameScene extends Phaser.Scene {
       difficulty,
     );
     if (session.role === 'guest') this.state.players.forEach((p, i) => (p.alive = i === this.localIndex));
+    this.state.track = map.track ?? null; // #45 the metro's live line (static: every peer builds it from the map)
     // #35 THE SIGNAL: the main quest runs in endless mode (guests get it from the snapshot)
     this.hasQuest = !!map.quest && mode === 'endless' && !(session.role === 'solo' && session.seed);
     if (this.hasQuest && session.role !== 'guest') this.state.quest = initQuest(map.quest!, this.simRng ?? Math.random);
@@ -973,6 +978,17 @@ export class GameScene extends Phaser.Scene {
       this.sizeDoor(img, d);
       return img;
     });
+    // #45 the metro train (its own lights, sounds and the two moving cars)
+    if (map.track)
+      this.trainFx = new TrainFx({
+        scene: this,
+        depth: DEPTH_FLOOR + 0.4,
+        steady: (x, y, size, alpha, tint) => void this.steadyLights.push({ x, y, size, alpha, tint }),
+        sfx: (k, v, r, at) => this.sfx(k as SoundKey, v, r ?? 1, 0.02, at, 'world', 1.2),
+        shake: (ms, i) => this.shakeCam(ms, i),
+        stack: (img, h) => void this.standUp(img, h),
+        camera: () => this.cameras.main.midPoint,
+      });
     this.worldLamps = worldLights(map.id); // #43 shared by the standing walls, the shadows and the LightRig
     this.walls3d = new Walls3D(this, {
       rock: this.state.walls.filter((w) => !this.clutterKeys.has(clutterKey(w))),
@@ -1199,7 +1215,7 @@ export class GameScene extends Phaser.Scene {
     // Load the once-ever "seen" set into memory so per-frame detection never hits storage.
     this.tipsSeen = loadSeenTips();
     this.tipText = this.add
-      .text(480, 122, '', { fontFamily: DISPLAY, fontSize: '16px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#000b', align: 'center', wordWrap: { width: 620 } })
+      .text(480, 148, '', { fontFamily: DISPLAY, fontSize: '16px', color: '#ffe08a', fontStyle: 'bold', backgroundColor: '#000b', align: 'center', wordWrap: { width: 620 } }) // #45 below the quest tracker (y 103) + the WATCHING tag
       .setOrigin(0.5)
       .setScrollFactor(0)
       .setDepth(DEPTH_HUD + 2)
@@ -2858,7 +2874,7 @@ export class GameScene extends Phaser.Scene {
     }
     tickTipQueue(this.tipQueue, dt);
     // the perk draft fills the top half: its tip moves to the bottom edge instead of over the title
-    this.tipText.setY(place(this.lay, s.perkDraft ? 'bc' : 'tc', 480, s.perkDraft ? 506 : 122).y);
+    this.tipText.setY(place(this.lay, s.perkDraft ? 'bc' : 'tc', 480, s.perkDraft ? 506 : 148).y);
     const cur = this.tipQueue.current;
     if (cur) {
       // fade out over the last 0.6 s so dismissal reads as intentional, not a pop
@@ -4356,6 +4372,7 @@ export class GameScene extends Phaser.Scene {
     this.blackK += ((sp === 'blackout' ? 1 : 0) - this.blackK) * smoothK(dt, 0.6);
     const coneLen = FLASHLIGHT_RANGE * 1.12 * flicker * (1 - 0.42 * this.fogK);
     this.cfx.lights(this.state); // #35 machine glows, fire pools, lure blink → steadyLights
+    this.trainFx?.update(this.state); // #45 the train's headlight + signal lamps → steadyLights
     this.darkRT.clear();
     this.darkRT.fill(0x04060c, DARKNESS_ALPHA + (0.96 - DARKNESS_ALPHA) * this.blackK); // a hair bluer: the grade turns it into a cold night
     const warm = (pool: Phaser.GameObjects.Image[], i: number, key: string, ox0: number): Phaser.GameObjects.Image => {
@@ -4800,7 +4817,7 @@ export class GameScene extends Phaser.Scene {
         ? this.state.mode === 'defend'
           ? 'DEFENDED!'
           : this.state.quest?.step === 'done'
-            ? 'SIGNAL SENT'
+            ? this.state.quest.kind === 'lasttrain' ? 'LAST TRAIN OUT' : 'SIGNAL SENT'
             : 'YOU ESCAPED'
         : genLost
           ? 'GENERATOR LOST'

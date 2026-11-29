@@ -94,6 +94,7 @@ export interface Snapshot {
   nch?: number;
   nm?: string[]; // survivors' titles by slot (co-op name tags)
   qs?: QuestState | null; // #35 the main quest
+  tr?: import('../sim/types').TrainState | null; // #45 the metro train
 }
 
 export function snapshot(s: GameState): Snapshot {
@@ -155,6 +156,7 @@ export function snapshot(s: GameState): Snapshot {
     ch: s.chats,
     nch: s.nextChatId,
     qs: s.quest,
+    tr: s.train ?? null,
   };
 }
 
@@ -218,6 +220,7 @@ export function applySnapshot(s: GameState, snap: Snapshot): void {
   s.chats = snap.ch ?? [];
   s.nextChatId = snap.nch ?? s.nextChatId;
   s.quest = snap.qs ?? null;
+  s.train = snap.tr ?? null;
   snap.pr?.forEach((hp, i) => {
     if (s.props[i]) {
       s.props[i].hp = hp;

@@ -24,6 +24,7 @@ export interface MapDef {
   interactables: Interactable[]; // COD buyables: Mystery Box / Pack-a-Punch / wall guns / power
   props: PropSpot[]; // breakable supply crates + explosive red barrels (#33)
   quest?: QuestDef; // #35 the main quest's fixed pieces (vault, bench, valves, part spots)
+  track?: import('./types').TrackDef; // #45 the metro's live line (the train runs it)
 }
 
 // ── Carving engine ───────────────────────────────────────────────────────────
@@ -352,6 +353,7 @@ function buildMetro(): MapDef {
   c.rect(6, 50, 50, 61); // FLOODED LINE (SW)
   c.rect(60, 50, 84, 58); // SERVICE ROOM
   c.rect(92, 50, 140, 61); // DEPOT (SE)
+  c.rect(54, 60, 90, 63); // #45 THE SIDING under the service room: the rescue car (LAST TRAIN), locked until the levers are thrown
   // platform pillars (rock): a colonnade down both platforms
   for (let x = 12; x < 136; x += 12) {
     c.fill(x, 28, x + 1, 30);
@@ -365,9 +367,11 @@ function buildMetro(): MapDef {
   vneck(26, 30, 46, 50, 0, 1000); // south platform ↔ flooded line
   vneck(70, 74, 46, 50, 0, 1000); // south platform ↔ service room
   vneck(114, 118, 46, 50, 0, 1000); // south platform ↔ depot
-  // ── clutter: parked train cars on both lines, turnstiles, booths, platform seats, depot gear ──
+  const sidingDoor = doors.length;
+  vneck(70, 74, 58, 60, QUEST_LOCK_WAVE, 0); // #45 service room ↔ the siding: only the quest's levers open it
+  // ── clutter: parked train cars on the SOUTH line (#45 the north line is live — the train runs it),
+  //    turnstiles, booths, platform seats, depot gear ──
   const clutter: [number, number, number, number, ClutterKind][] = [
-    [10, 33, 24, 35, 'train'], [32, 33, 46, 35, 'train'], [72, 33, 86, 35, 'train'], [104, 33, 118, 35, 'train'],
     [20, 37, 34, 39, 'train'], [52, 37, 66, 39, 'train'], [90, 37, 104, 39, 'train'], [122, 37, 136, 39, 'train'],
     [59, 16, 62, 17, 'turnstile'], [82, 16, 85, 17, 'turnstile'],
     [57, 8, 59, 10, 'booth'], [85, 8, 87, 10, 'booth'],
@@ -375,6 +379,7 @@ function buildMetro(): MapDef {
     [9, 9, 11, 11, 'bench'], [20, 13, 22, 15, 'bench'], [122, 9, 124, 11, 'bench'], [133, 13, 135, 15, 'bench'], // office desks
     [97, 56, 99, 59, 'generator'], [135, 52, 137, 55, 'crates'], [106, 53, 108, 55, 'crates'], // depot
     [36, 55, 38, 57, 'crates'], [14, 52, 16, 54, 'barrels'], // flooded line
+    [METRO_BENCH[0], METRO_BENCH[1], METRO_BENCH[0] + 1, METRO_BENCH[1] + 1, 'workbench'], // #45 LAST TRAIN's bench (depot)
     [66, 9, 67, 10, 'firebarrel'], [44, 58, 45, 59, 'firebarrel'], // burn barrels (lit)
   ];
   for (const [, mx, my] of METRO_MACHINES) clutter.push([mx, my, mx + 1, my + 1, 'machine']);
@@ -409,6 +414,19 @@ function buildMetro(): MapDef {
     ],
     playerStart: P(72, 13),
     extractionPoint: P(128, 58), // the depot's loading dock
+    // #45 the live line (north line, rows 33-34), tunnel mouth to tunnel mouth
+    track: { x0: px(2), x1: px(142), y0: px(33), y1: px(35) },
+    // #45 LAST TRAIN: coupling parts → the depot bench → both switch levers → the siding → hold the car → board it
+    quest: {
+      kind: 'lasttrain',
+      spots: [[14, 10], [130, 10], [86, 14], [100, 29], [20, 44], [30, 56], [66, 54], [120, 58]].map(([x, y]) => ({ x: px(x) + 30, y: px(y) + 30 })),
+      bench: P(METRO_BENCH[0], METRO_BENCH[1]),
+      valves: [P(42, 30), P(42, 42)], // one lever per platform: the live line runs between them
+      vault: { x: px(54), y: px(60), w: px(36), h: px(3) },
+      door: sidingDoor,
+      tx: { x: px(72), y: px(61) + 30 },
+      evac: { x: px(72), y: px(61) + 30 },
+    },
     generatorPoint: P(80, 11),
     interactables: [
       { kind: 'mysterybox', ...boxHomes[0], cost: 950, label: 'Mystery Box', boxUses: 0, homes: boxHomes },
@@ -417,6 +435,7 @@ function buildMetro(): MapDef {
       { kind: 'wallbuy', ...P(60, 44), cost: 1600, label: 'Machine Gun', weapon: 'machinegun' },
       { kind: 'power', ...P(72, 51), cost: 0, label: 'Power' },
       { kind: 'packapunch', ...P(124, 55), cost: 5000, label: 'Pack-a-Punch', needsPower: true },
+      { kind: 'bench', ...P(METRO_BENCH[0], METRO_BENCH[1]), cost: 0, label: 'Workbench' }, // #45 rigs the coupling / the turret
       ...METRO_MACHINES.map(([perk, mx, my]): Interactable => ({ kind: 'perkmachine', ...P(mx, my), cost: MACHINES[perk].cost, label: MACHINES[perk].name, perk, needsPower: MACHINES[perk].needsPower })),
     ],
     props: [
@@ -431,6 +450,9 @@ function buildMetro(): MapDef {
     ],
   };
 }
+
+/** #45 LAST TRAIN's workbench (depot, cell coords). */
+const METRO_BENCH: [number, number] = [101, 52];
 
 /** #35 the metro's perk machines (cell coords). */
 const METRO_MACHINES: [MachinePerk, number, number][] = [

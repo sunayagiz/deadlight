@@ -62,6 +62,7 @@ export const METRO_ROOMS: Room[] = [
   R('flooded', 6, 50, 50, 61, 'floor_flooded', 0.5, ['decal_bones', 'decal_debris'], 0.4),
   R('service', 60, 50, 84, 58, 'floor_depot', 0.5, ['decal_oil', 'decal_cables', 'decal_hazard']),
   R('depot', 92, 50, 140, 61, 'floor_depot', 0.55, ['decal_oil', 'decal_cables', 'decal_hazard', 'decal_grate']),
+  R('siding', 54, 60, 90, 63, 'floor_tracks', 0.47, ['decal_oil', 'decal_debris'], 0.4), // #45 the rescue car's siding
 ];
 
 /** The current map's rooms (a live binding: set once at run start with useRooms). */
