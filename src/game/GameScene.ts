@@ -86,6 +86,11 @@ import { RES } from './res';
 import { FOLLOW_TAU, LEAD_TAU, ZOOM_MIN_FACTOR, ZOOM_TAU, baseZoom, cursorLead, leadVector, situationZoom, smoothK } from './camera';
 import { PROP_KEY, ROOMS, propFit, scatterDecals } from './decor';
 import { ContentFx } from './contentfx';
+import { RunTracker } from './progress/tracker';
+import { ProgressUi } from './progress/ui';
+import { foldRun, liveAchievements, loadProgress, rollChallenges, saveProgress, todaysChallenges, type Progress } from './progress/store';
+import { advance, type ChallengeDef } from './progress/challenges';
+import { MASTERY_TINT, masteryTier, styleItem } from './progress/levels';
 import { MACHINES, hasDrink } from '../sim/machines';
 import { DIFFICULTY, MAX_DRINKS } from '../config';
 import type { Rect as LightRect } from './lights';
@@ -436,6 +441,17 @@ export class GameScene extends Phaser.Scene {
   private fogK = 0; // #35 eased fog-round amount
   private blackK = 0; // #35 eased blackout amount
   private fogImg?: Phaser.GameObjects.TileSprite;
+  // #35 progression: this run's tracker, the saved profile, live toasts
+  private tracker = new RunTracker();
+  private progress: Progress = loadProgress();
+  private progressUi!: ProgressUi;
+  private progT = 0;
+  private runAch = new Set<string>();
+  private runChal = new Set<string>();
+  private todays: { daily: ChallengeDef[]; weekly: ChallengeDef[] } = { daily: [], weekly: [] };
+  private runStartMs = 0;
+  private questDone = false; // #35 part 6 sets it
+  private myStyle = { tracer: [0xffb347, 0xffe8b0] as [number, number], light: 0xffcf8f, outfit: undefined as number | undefined };
   private prevSpecial: string | null = null;
   private steadyLights: { x: number; y: number; size: number; alpha: number; tint?: number }[] = []; // this frame's extra lights (#35)
   private minimapG!: Phaser.GameObjects.Graphics; // static part: walls/doors/fog
@@ -1110,6 +1126,21 @@ export class GameScene extends Phaser.Scene {
       this.state,
       !this.touch.active,
     );
+    // #35 progression: today's challenges, my cosmetics, the toast queue
+    this.progress = rollChallenges(loadProgress(), new Date());
+    this.todays = todaysChallenges(new Date());
+    this.runStartMs = this.time.now;
+    {
+      const tr = styleItem('tracer', this.progress.style.tracer);
+      this.myStyle = { tracer: [tr.color ?? 0xffb347, tr.core ?? 0xffe8b0], light: styleItem('light', this.progress.style.light).color ?? 0xffcf8f, outfit: styleItem('outfit', this.progress.style.outfit).color };
+    }
+    this.progressUi = new ProgressUi({
+      scene: this,
+      depthHud: DEPTH_HUD,
+      pin: (o, a) => this.pin(o, a),
+      sfx: (k, v, r) => this.sfx(k as SoundKey, v, r ?? 1, 0, undefined, 'ui'),
+      haptic: (k) => haptic(k),
+    });
     this.applyHighContrastHud(); // brighten HP bar + HUD text when high-contrast is on
 
     // All sound (SFX + music) loads in the background now that the scene is up.
@@ -2382,6 +2413,12 @@ export class GameScene extends Phaser.Scene {
     }
     this.updateAudio(dt);
     this.specialEvents(); // #35
+    this.tracker.observe(this.state, this.localIndex);
+    if (!this.state.gameOver && !this.bench && (this.progT += dt) >= 1) {
+      this.progT = 0;
+      this.liveProgress();
+    }
+    if (!this.state.gameOver) this.progressUi.update(); // (the end screen lists them instead)
     this.gameFeelEvents(dt);
     this.updateTips(dt);
     this.renderState(this.role === 'guest' ? 1 : alpha, dt);
@@ -2433,7 +2470,7 @@ export class GameScene extends Phaser.Scene {
     }
     // advance the queue (age the current tip, promote the next) and render it — but hold it
     // while a big banner / boss card owns the top of the screen (they used to stack up)
-    if (this.time.now < this.bannerUntil || this.shopRoot.visible) {
+    if (this.time.now < this.bannerUntil || this.shopRoot.visible || s.gameOver) {
       this.tipText.setVisible(false); // (the shop panel covers the tip's spot too)
       return;
     }
@@ -2999,6 +3036,36 @@ export class GameScene extends Phaser.Scene {
     void dt;
   }
 
+  /** #35 weapon mastery: the camo tint of this weapon (saved kills + this run's), 0 = none yet. */
+  private masteryCamo(w: string): number {
+    const kills = (this.progress.wk[w] ?? 0) + (this.local().stats?.wk?.[w] ?? 0);
+    return MASTERY_TINT[masteryTier(kills)] ?? 0;
+  }
+
+  /** #35: what this run has earned so far → achievement / challenge toasts (achievements save at once). */
+  private liveProgress(): void {
+    const f = this.tracker.facts(this.state, this.localIndex, this.chain.best, (this.time.now - this.runStartMs) / 1000, this.questDone);
+    const fresh = liveAchievements(this.progress, f).filter((id) => !this.runAch.has(id));
+    if (fresh.length) {
+      const at = Date.now();
+      for (const id of fresh) {
+        this.runAch.add(id);
+        this.progress.ach[id] = at;
+        this.progressUi.achievement(id);
+      }
+      saveProgress(this.progress);
+    }
+    for (const [bucket, defs, weekly] of [[this.progress.daily, this.todays.daily, false], [this.progress.weekly, this.todays.weekly, true]] as const) {
+      for (const c of defs) {
+        if (bucket.done.includes(c.id) || this.runChal.has(c.id)) continue;
+        if (advance(c, bucket.prog[c.id] ?? 0, f) >= c.goal) {
+          this.runChal.add(c.id);
+          this.progressUi.challenge(c.text.replace('{n}', c.goal.toLocaleString('en-US')), weekly);
+        }
+      }
+    }
+  }
+
   /** #35 special-round arrivals: banner + stinger (+ the building powering down for a blackout). */
   private specialEvents(): void {
     const sp = this.state.special;
@@ -3542,6 +3609,7 @@ export class GameScene extends Phaser.Scene {
       if (src.downed) body.setTint(0x6a1418);
       else if (src.dash.timeLeft > 0) body.setTint(COLORS.dashTint);
       else if (!isLocal) body.setTint(TEAM_TINT[i % 4]);
+      else if (this.myStyle.outfit !== undefined) body.setTint(this.myStyle.outfit); // #35 outfit
       else body.clearTint();
 
       let wpn = this.playerWeapons.get(i);
@@ -3562,7 +3630,9 @@ export class GameScene extends Phaser.Scene {
         .setTexture(wskin.key)
         .setPosition(px + kx + ca * hx - sa * hy, py + ky + sa * hx + ca * hy)
         .setRotation(src.aimAngle);
+      const camo = isLocal ? this.masteryCamo(src.weapon) : 0;
       if (wskin.tint !== null) wpn.setTint(wskin.tint);
+      else if (camo) wpn.setTint(camo); // #35 weapon mastery camo
       else wpn.clearTint();
       this.setSpriteLength(wpn, WEAPON_LEN[wskin.key] ?? 28);
 
@@ -3657,7 +3727,7 @@ export class GameScene extends Phaser.Scene {
       const src = srcOf(i, pl);
       const { x: px, y: py } = posOf(i, pl);
       const coneW = 2 * Math.tan(FLASHLIGHT_HALF_ANGLE) * coneLen * 1.35;
-      this.lightRig.flashlight(i, px, py, src.downed ? null : src.aimAngle, coneLen, coneW, AMBIENT_RADIUS, tall, lowAll, ox, oy, 0.13 * flicker);
+      this.lightRig.flashlight(i, px, py, src.downed ? null : src.aimAngle, coneLen, coneW, AMBIENT_RADIUS, tall, lowAll, ox, oy, 0.13 * flicker, i === this.localIndex ? this.myStyle.light : undefined);
       lit.add(i);
     });
     this.lightRig.endFrame(lit);
@@ -3939,7 +4009,7 @@ export class GameScene extends Phaser.Scene {
     const hudSkin = weaponSkin(lp.weapon);
     // HUD shows a clean light silhouette of the render (a black pistol vanishes on the dark
     // glass otherwise); the skin's rarity tint, when there is one, colours the silhouette.
-    this.weaponIcon.setTexture(hudSkin.key).setTintFill(hudSkin.tint ?? 0xdde3ea);
+    this.weaponIcon.setTexture(hudSkin.key).setTintFill(hudSkin.tint ?? (this.masteryCamo(lp.weapon) || 0xdde3ea));
     this.setSpriteFit(this.weaponIcon, 36, 28);
     // B7 — show the held weapon's Pack-a-Punch tier ("SMG ✦II") so the chase is legible.
     const tier = this.state.papTier[lp.weapon] ?? 0;
@@ -4018,6 +4088,16 @@ export class GameScene extends Phaser.Scene {
       // in the localStorage profile, OUTSIDE GameState / the netcoded snapshot.
       const reward = runReward(this.state.wave.index, this.state.totalKills);
       addCurrency(reward);
+      // #35 progression: fold the run into the saved profile (XP, stats, mastery, challenges)
+      const facts = this.tracker.facts(this.state, this.localIndex, this.chain.best, (this.time.now - this.runStartMs) / 1000, this.questDone);
+      const folded = foldRun(this.progress, facts, new Date());
+      const summary = folded.summary;
+      summary.achievements = [...new Set([...this.runAch, ...summary.achievements])];
+      if (!this.bench) {
+        this.progress = folded.next;
+        saveProgress(this.progress);
+        if (summary.currency > 0) addCurrency(summary.currency);
+      }
       const won = this.state.won;
       haptic(won ? 'success' : 'error');
       // A8: mode-flavoured end-screen headline. Defend: DEFENDED! / GENERATOR LOST;
@@ -4051,23 +4131,26 @@ export class GameScene extends Phaser.Scene {
       const dim = this.add.rectangle(480, 270, 960, 540, 0x020306, 0).setScrollFactor(0).setDepth(DEPTH_HUD - 0.5);
       this.fullRects.push(dim);
       this.tweens.add({ targets: dim, fillAlpha: 0.6, duration: 600 });
+      // #35: one column, top to bottom — headline, who-did-what, the XP block, the buttons
+      let y = seeded ? 54 : 78;
       this.overlay = this.add
-        .text(480, seeded ? 215 : 235, `${head}${scoreLines}`, {
+        .text(480, y, `${head}${scoreLines}`, {
           fontFamily: DISPLAY,
-          fontSize: seeded ? '40px' : '68px',
+          fontSize: seeded ? '34px' : '60px',
           color: won ? '#7dffa0' : '#e03c3c',
           fontStyle: 'bold',
           align: 'center',
         })
         .setLetterSpacing(seeded ? 4 : 10)
-        .setOrigin(0.5)
+        .setOrigin(0.5, 0)
         .setScrollFactor(0)
         .setDepth(DEPTH_HUD);
       this.pin(this.overlay, 'mc');
+      y += this.overlay.height + 8;
       if (awardText) {
         const lines = awardText.split('\n').length;
         const at = this.add
-          .text(480, seeded ? 318 : 300, awardText, { fontFamily: DISPLAY, fontSize: lines > 1 ? '15px' : '17px', color: '#ffcf7a', fontStyle: 'bold', align: 'center', lineSpacing: 3 })
+          .text(480, y, awardText, { fontFamily: DISPLAY, fontSize: lines > 1 ? '14px' : '16px', color: '#ffcf7a', fontStyle: 'bold', align: 'center', lineSpacing: 2 })
           .setLetterSpacing(2)
           .setOrigin(0.5, 0)
           .setScrollFactor(0)
@@ -4075,17 +4158,19 @@ export class GameScene extends Phaser.Scene {
           .setAlpha(0);
         this.pin(at, 'mc');
         this.tweens.add({ targets: at, alpha: 1, delay: 450, duration: 500 });
-        this.awardH = lines * 21;
+        this.awardH = lines * 19;
+        y += this.awardH + 12;
       }
+      y += this.progressUi.endPanel(y, summary) + 10;
       this.relayout();
       // Touch-first end-screen actions (R still restarts on desktop).
-      const btnY = (seeded ? 440 : 330) + (this.awardH > 0 ? (seeded ? 20 : this.awardH + 26) : 0);
+      const btnY = Math.min(512, y + (seeded ? 62 : 26));
       const kb = !this.touch.active;
       this.makeButton(480 - 115, btnY, 210, 46, `↻ ${won ? 'PLAY AGAIN' : 'RESTART'}${kb ? '  [R]' : ''}`, 0x7dffa0, () => this.restartRun());
       this.makeButton(480 + 115, btnY, 210, 46, '⌂ LOBBY', 0x8fc4ff, () => this.backToLobby());
       if (seeded) {
         // tap-to-copy the seed string so players can share/challenge a run
-        const copy = this.makeButton(480, 385, 260, 36, '⧉ COPY SEED', 0x8affbf, () => {
+        const copy = this.makeButton(480, y + 18, 260, 32, '⧉ COPY SEED', 0x8affbf, () => {
           void navigator.clipboard?.writeText(this.seed!);
           (copy.getAt(1) as Phaser.GameObjects.Text).setText('✓ SEED COPIED');
         });
@@ -4467,7 +4552,7 @@ export class GameScene extends Phaser.Scene {
       }
       if (b.splashRadius > 0) continue; // RPG: rocket sprite
       // tracer: ~22 ms of travel behind the round, fading to its hot head (#35: element rounds wear their colour)
-      const ec = b.elem ? ELEM_TRACER[b.elem] : null;
+      const ec = b.elem ? ELEM_TRACER[b.elem] : b.owner === this.localIndex ? this.myStyle.tracer : null; // #35 element / my tracer style
       g.lineStyle(ec ? 3 : 2.2, ec?.[0] ?? 0xffb347, ec ? 0.5 : 0.35).lineBetween(x - vx * 0.024, y - vy * 0.024, x, y);
       g.lineStyle(1.4, ec?.[1] ?? 0xffe8b0, 0.85).lineBetween(x - vx * 0.011, y - vy * 0.011, x, y);
       g.fillStyle(0xfff6dc, 1).fillCircle(x, y, 1.6);

@@ -256,7 +256,7 @@ export class LightRig {
    * One survivor's light: halo (+ cone when `aim` is given) with wall shadows,
    * erased from the darkness and laid warm over the floor.
    */
-  flashlight(i: number, px: number, py: number, aim: number | null, coneLen: number, coneW: number, haloR: number, tall: Rect[], low: Rect[], ox: number, oy: number, warmAlpha: number): void {
+  flashlight(i: number, px: number, py: number, aim: number | null, coneLen: number, coneW: number, haloR: number, tall: Rect[], low: Rect[], ox: number, oy: number, warmAlpha: number, tint = 0xffcf8f): void {
     const f = this.flash(i);
     const q = FLASH_Q;
     const sx = (px - ox) / q;
@@ -277,7 +277,7 @@ export class LightRig {
     f.rt.erase(this.shadowG);
     f.rt.setPosition(0, 0).setScale(q).setAlpha(1);
     this.dark.erase(f.rt);
-    f.warm.setVisible(true).setAlpha(warmAlpha);
+    f.warm.setVisible(true).setAlpha(warmAlpha).setTint(tint); // #35: the survivor's beam colour
   }
 
   /** Hide the warm passes of survivors that weren't drawn this frame. */
