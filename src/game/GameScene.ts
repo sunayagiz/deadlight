@@ -56,7 +56,7 @@ import { propAt, propRect, propSize } from '../sim/props';
 import { loadedRounds, magSize, updateAim } from '../sim/weapons';
 import { updateDash, updateMovement } from '../sim/movement';
 import { WEAPONS } from '../sim/weapons';
-import { isUp, type AffixId, type Difficulty, type Door, type EnemyType, type GameState, type PlayerInput, type PlayerState, type WeaponId } from '../sim/types';
+import { isUp, type AffixId, type DeployableKind, type Difficulty, type Door, type EnemyType, type GameState, type PlayerInput, type PlayerState, type WeaponId } from '../sim/types';
 
 /** Static base for runtime asset URLs so the build works under any deploy path. */
 const ASSET_BASE = import.meta.env.BASE_URL;
@@ -86,6 +86,8 @@ import { RES } from './res';
 import { FOLLOW_TAU, LEAD_TAU, ZOOM_MIN_FACTOR, ZOOM_TAU, baseZoom, cursorLead, leadVector, situationZoom, smoothK } from './camera';
 import { PROP_KEY, ROOMS, propFit, scatterDecals } from './decor';
 import { ContentFx } from './contentfx';
+import { QuestFx } from './questfx';
+import { benchReady, initQuest } from '../sim/quest';
 import { VOICE_KEYS, VoiceDirector } from './voices';
 import { DPAD_CHAT, GamepadPoller, type PadState } from './gamepad';
 import { ChatWheel } from './chatwheel';
@@ -224,6 +226,8 @@ const ASSETS = [
   'mach_ironhide', 'mach_quickhands', 'mach_lifeline', 'mach_hairtrigger', 'mach_stride', 'mach_deadeye',
   'icon_ironhide', 'icon_quickhands', 'icon_lifeline', 'icon_hairtrigger', 'icon_stride', 'icon_deadeye',
   'fx_flame', 'fx_fog',
+  // #35 the main quest
+  'q_fuse', 'q_antenna', 'q_circuit', 'q_tripod', 'q_barrel', 'q_bench', 'q_valve', 'q_transmitter', 'q_turret',
 ] as const;
 
 const SOUNDS = [
@@ -459,6 +463,8 @@ export class GameScene extends Phaser.Scene {
   private runStartMs = 0;
   private questDone = false; // #35 part 6 sets it
   private voices!: VoiceDirector; // #35 survivor voices + quick-chat bubbles
+  private qfx!: QuestFx; // #35 the main quest on screen
+  private hasQuest = false;
   private pad = new GamepadPoller(); // #35 gamepad
   private padAim = { x: 1, y: 0 };
   private padAimT = 0; // seconds the pad keeps owning the aim after it last aimed / fired
@@ -558,10 +564,10 @@ export class GameScene extends Phaser.Scene {
   private circlePool: Phaser.GameObjects.Arc[] = [];
   // between-wave shop (Phaser-native, host-authoritative buys via InputCollector)
   private shopRoot!: Phaser.GameObjects.Container;
-  private shopButtons: { bg: GlassBox; label: Phaser.GameObjects.Text; cost: Phaser.GameObjects.Text; item: number; def?: 'barricade' | 'trap' }[] = [];
+  private shopButtons: { bg: GlassBox; label: Phaser.GameObjects.Text; cost: Phaser.GameObjects.Text; item: number; def?: DeployableKind }[] = [];
   // screen-space hit rects (manual hit-testing — Phaser input on a scrollFactor-0
   // container mis-tests once the camera scrolls, so we test pointer.x/y ourselves)
-  private shopHit: { x0: number; y0: number; x1: number; y1: number; i: number; def?: 'barricade' | 'trap' }[] = [];
+  private shopHit: { x0: number; y0: number; x1: number; y1: number; i: number; def?: DeployableKind }[] = [];
   private draftHit: { x0: number; y0: number; x1: number; y1: number; i: number }[] = [];
   private banishHit: { x0: number; y0: number; x1: number; y1: number; i: number }[] = []; // ✕ per card
   private rerollHit: { x0: number; y0: number; x1: number; y1: number } | null = null; // reroll button
@@ -732,6 +738,9 @@ export class GameScene extends Phaser.Scene {
       difficulty,
     );
     if (session.role === 'guest') this.state.players.forEach((p, i) => (p.alive = i === this.localIndex));
+    // #35 THE SIGNAL: the main quest runs in endless mode (guests get it from the snapshot)
+    this.hasQuest = !!map.quest && mode === 'endless' && !(session.role === 'solo' && session.seed);
+    if (this.hasQuest && session.role !== 'guest') this.state.quest = initQuest(map.quest!, this.simRng ?? Math.random);
 
     // Meta-progression: the host/solo player applies its unlocked starting loadout to
     // its OWN player before any snapshot exists. Guests keep the default start (the
@@ -870,7 +879,7 @@ export class GameScene extends Phaser.Scene {
       edges.strokePath();
     }
     for (const c of map.clutter) {
-      if (c.kind === 'machine') continue; // #35: the perk machine on it is drawn by ContentFx
+      if (c.kind === 'machine' || c.kind === 'workbench') continue; // #35: drawn by ContentFx / QuestFx
       if (c.kind === 'firebarrel') this.burnBarrels.push({ x: c.x + c.w / 2, y: c.y + c.h / 2 });
       const key = PROP_KEY[c.kind];
       const tex = this.textures.get(key).getSourceImage() as { width: number; height: number };
@@ -1177,6 +1186,24 @@ export class GameScene extends Phaser.Scene {
       this.inputCollector.setWheel(this.wheel, this.lay.cx, this.lay.cy);
     }
     if (this.hostNet) this.hostNet.names[0] = styleItem('title', this.progress.style.title).name;
+    this.qfx = new QuestFx(
+      {
+        scene: this,
+        depthFloor: DEPTH_FLOOR,
+        depthDark: DEPTH_DARK,
+        depthHud: DEPTH_HUD,
+        steady: (x, y, size, alpha, tint) => void this.steadyLights.push({ x, y, size, alpha, tint }),
+        pin: (o, a) => this.pin(o, a),
+        view: () => this.cameras.main.worldView,
+        toScreen: (x, y) => {
+          const cam = this.cameras.main;
+          return { x: ((x - cam.worldView.x) * cam.zoom) / RES, y: ((y - cam.worldView.y) * cam.zoom) / RES };
+        },
+        screen: () => ({ w: this.scale.width / RES, h: this.scale.height / RES }),
+        sfx: (k, v, r, at) => this.sfx(k as SoundKey, v, r ?? 1, 0.04, at, 'world'),
+      },
+      this.state,
+    );
     this.applyHighContrastHud(); // brighten HP bar + HUD text when high-contrast is on
 
     // All sound (SFX + music) loads in the background now that the scene is up.
@@ -1518,7 +1545,7 @@ export class GameScene extends Phaser.Scene {
    * the player (facing first, then fanning out to the sides, then behind). Sends the
    * sim's normal place request, so cost / cap / range rules and notices all still apply.
    */
-  private placeDefense(kind: 'barricade' | 'trap'): void {
+  private placeDefense(kind: DeployableKind): void {
     const lp = this.local();
     const a0 = lp.aimAngle;
     for (const dist of [100, 140, 70]) {
@@ -1887,8 +1914,9 @@ export class GameScene extends Phaser.Scene {
     const gapY = 6;
     // touch: the build bar has no button any more — barricades / traps are bought here and
     // dropped in front of you (placeDefense). Keyboard players keep [B] build mode.
-    const cells: { item: number; def?: 'barricade' | 'trap' }[] = SHOP.map((_x, i) => ({ item: i }));
+    const cells: { item: number; def?: DeployableKind }[] = SHOP.map((_x, i) => ({ item: i }));
     if (this.touch.active) cells.push({ item: -1, def: 'barricade' }, { item: -1, def: 'trap' });
+    if (this.hasQuest) cells.push({ item: -1, def: 'turret' }); // #35 sentry turret (kit from the workbench)
     const rows = Math.ceil(cells.length / 2);
     const gridW = 2 * cellW + gapX;
     const gridH = rows * cellH + (rows - 1) * gapY;
@@ -2063,7 +2091,7 @@ export class GameScene extends Phaser.Scene {
         bar.fill.setPosition(d.x - BARRICADE_SIZE / 2, d.y - BARRICADE_SIZE / 2 - 6);
         bar.fill.width = BARRICADE_SIZE * frac;
         bar.fill.setFillStyle(frac < 0.3 ? 0xc23b3b : frac < 0.6 ? 0xe0b040 : 0x4bd06a);
-      } else {
+      } else if (d.kind === 'trap') {
         seenTrap.add(d.id);
         const prev = this.prevTrapCd.get(d.id) ?? 0;
         const zapped = (d.cd ?? 0) > prev + 0.001; // cd jumped up → it just fired
@@ -2139,7 +2167,8 @@ export class GameScene extends Phaser.Scene {
       const m = this.codMarkers[i];
       if (!m) return;
       const gated = !!it.needsPower && !s.powerOn;
-      if (it.kind === 'perkmachine') {
+      if (it.kind === 'perkmachine' || it.kind === 'bench') {
+        m.icon.setVisible(false);
         // #35: only label the machine when you're near it (they're bright enough on their own)
         const d = Math.hypot(it.x - lp.pos.x, it.y - lp.pos.y);
         m.label.setAlpha(d < 260 ? (gated ? 0.45 : 0.95) : 0);
@@ -2188,6 +2217,7 @@ export class GameScene extends Phaser.Scene {
       else if (evo) prompt = `[F] EVOLVE — ${evo.name}`;
       else if (near.kind === 'packapunch' && papTier >= PAP_MAX_TIER) prompt = `${WEAPONS[lp.weapon].name} ✦${PAP_ROMAN[PAP_MAX_TIER]} — MAX`;
       else if (near.kind === 'packapunch') prompt = `[F] PACK-A-PUNCH ${PAP_ROMAN[papTier + 1]} — $${interactCost(s, near)}`;
+      else if (near.kind === 'bench') prompt = benchReady(s) ? `[F] BUILD AT THE WORKBENCH` : s.quest ? 'WORKBENCH — bring the parts' : '';
       else if (near.kind === 'perkmachine' && near.perk && hasDrink(lp, near.perk)) prompt = `${near.label} — YOURS`;
       else if (near.kind === 'perkmachine' && (lp.drinks?.length ?? 0) >= MAX_DRINKS) prompt = `${near.label} — ${MAX_DRINKS} PERKS MAX`;
       else if (interactReady(s, near, lp) || near.kind === 'wallbuy' || near.kind === 'mysterybox')
@@ -2513,6 +2543,7 @@ export class GameScene extends Phaser.Scene {
       if (s.zedCharge >= 1) this.maybeTip('zedtime');
       // #35: a horde to throw at, and frags in the pocket
       if (s.wave.phase === 'active' && s.enemies.length >= 6 && (lp.throws ?? 0) > 0) this.maybeTip('throwable');
+      if (s.quest && s.quest.step === 'parts') this.maybeTip('quest');
     }
     // advance the queue (age the current tip, promote the next) and render it — but hold it
     // while a big banner / boss card owns the top of the screen (they used to stack up)
@@ -4185,6 +4216,8 @@ reconnecting… ${left}s`).setVisible(true);
     this.syncDangerAuras(); // pulsing "about to blow" rings behind boomers / volatile elites
     this.syncTelegraphAudio(); // tension cue on the rising edge of a stalker / spitter wind-up
     this.cfx.update(this.state, dt, lp); // #35 thrown / fire / status / zaps / perk badges
+    this.qfx.update(this.state, lp); // #35 the main quest
+    if (this.state.quest?.step === 'done') this.questDone = true;
 
     // Loot: weapon drops show the actual weapon, ammo shows the ammo box.
     this.syncSprites(
@@ -4347,7 +4380,9 @@ reconnecting… ${left}s`).setVisible(true);
       const head = won
         ? this.state.mode === 'defend'
           ? 'DEFENDED!'
-          : 'YOU ESCAPED'
+          : this.state.quest?.step === 'done'
+            ? 'SIGNAL SENT'
+            : 'YOU ESCAPED'
         : genLost
           ? 'GENERATOR LOST'
           : 'YOU DIED';
@@ -4417,7 +4452,7 @@ reconnecting… ${left}s`).setVisible(true);
         });
       }
       this.relayout();
-      if (won) this.banner(this.state.mode === 'defend' ? 'GENERATOR DEFENDED' : 'EXTRACTION COMPLETE', '#7dffa0');
+      if (won) this.banner(this.state.mode === 'defend' ? 'GENERATOR DEFENDED' : this.state.quest?.step === 'done' ? 'YOU MADE IT OUT' : 'EXTRACTION COMPLETE', '#7dffa0');
     }
 
     this.drawMinimap();
@@ -4434,7 +4469,12 @@ reconnecting… ${left}s`).setVisible(true);
       let name: string;
       let price: number;
       let afford: boolean;
-      if (b.def) {
+      if (b.def === 'turret') {
+        const kits = this.state.quest?.turretKits ?? 0;
+        name = kits > 0 ? `Sentry Turret  kit ×${kits}` : 'Sentry Turret  (workbench)';
+        price = 0;
+        afford = kits > 0 && deployCount(this.state, 'turret') < deployMax('turret');
+      } else if (b.def) {
         const n = deployCount(this.state, b.def);
         const max = deployMax(b.def);
         name = `${b.def === 'barricade' ? 'Barricade' : 'Shock Trap'}  ${n}/${max}`;
@@ -4447,7 +4487,7 @@ reconnecting… ${left}s`).setVisible(true);
         afford = this.state.cash >= price;
       }
       b.label.setText(name);
-      b.cost.setText(`$${price}`);
+      b.cost.setText(b.def === 'turret' ? (afford ? 'FREE' : '—') : `$${price}`);
       b.label.setColor(afford ? '#e6eee8' : '#5f6a64');
       b.cost.setColor(afford ? (b.def ? '#ffd88a' : '#7dffa0') : '#5f6a64');
       const accent = b.def ? 0xffcf7a : 0x7dffa0;

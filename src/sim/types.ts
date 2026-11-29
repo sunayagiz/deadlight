@@ -42,7 +42,7 @@ export interface DraftOption {
 }
 
 /** A7 — buildable defence the squad spends points to place (host-authoritative). */
-export type DeployableKind = 'barricade' | 'trap';
+export type DeployableKind = 'barricade' | 'trap' | 'turret'; // #35: + the sentry turret built at the bench
 
 /**
  * A placed deployable. A barricade is SOLID (folds into mapSolids, so pathing /
@@ -56,7 +56,9 @@ export interface Deployable {
   x: number;
   y: number;
   hp?: number; // barricade: structure left (removed at 0)
-  cd?: number; // trap: seconds until it can zap again
+  cd?: number; // trap: seconds until it can zap again · turret: until its next shot
+  ttl?: number; // #35 turret: seconds of fire left
+  aim?: number; // #35 turret: where the gun points (render)
   owner: number; // player slot that placed it
 }
 
@@ -131,6 +133,30 @@ export interface PlayerState {
   drinks?: MachinePerk[]; // machine perks this player drank (newest last; max MAX_DRINKS)
   away?: boolean; // #35 co-op: this survivor's connection dropped — held for a rejoin, out of the fight meanwhile
   chatCd?: number; // #35 quick-chat cooldown
+}
+
+/** #35 — the main quest "THE SIGNAL". */
+export type QuestStep = 'power' | 'parts' | 'build' | 'valves' | 'vault' | 'defend' | 'boss' | 'evac' | 'done';
+export type QuestPartKind = 'fuse' | 'antenna' | 'circuit' | 'tripod' | 'barrel';
+export interface QuestPart {
+  kind: QuestPartKind;
+  x: number;
+  y: number;
+  got: boolean;
+}
+export interface QuestState {
+  step: QuestStep;
+  parts: QuestPart[];
+  bench: { x: number; y: number };
+  valves: { x: number; y: number; turn: number }[]; // turn 0..1
+  valveT: number; // seconds left to finish the other valve once one is done (0 = idle)
+  vault: { x: number; y: number; w: number; h: number };
+  door: number; // index of the vault door in state.doors
+  tx: { x: number; y: number }; // where the transmitter stands in the vault
+  hold: number; // seconds the transmitter has been held
+  bossId: number;
+  turretKits: number; // sentry turrets built and not yet placed
+  turretBuilt: boolean;
 }
 
 /** #35 — a quick-chat line said this tick (rolling log; the render pops a bubble + voice). */
@@ -267,7 +293,7 @@ export type EnemyType =
 export type AffixId = 'swift' | 'tank' | 'volatile' | 'shielded' | 'vampiric';
 
 /** A fixed buyable in the world (COD-style): doors, Mystery Box, Pack-a-Punch, wall guns, power. */
-export type InteractKind = 'mysterybox' | 'packapunch' | 'wallbuy' | 'power' | 'perkmachine';
+export type InteractKind = 'mysterybox' | 'packapunch' | 'wallbuy' | 'power' | 'perkmachine' | 'bench';
 
 export interface Interactable {
   kind: InteractKind;
@@ -517,6 +543,7 @@ export interface GameState {
   nextShockId: number;
   chats: ChatEvent[]; // #35 rolling quick-chat log
   nextChatId: number;
+  quest: QuestState | null; // #35 the main quest (endless mode on the Facility), null when off
   // ── B10: host-side lag compensation ──
   lagHistory?: LagHistory; // rolling enemy-position history (host-only; NOT serialized — snapshot() skips it). Absent on guests (they never run the sim / hit test).
 }

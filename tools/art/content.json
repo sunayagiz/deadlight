@@ -7,39 +7,186 @@
     "tile": "Seamless tileable game texture, perfectly flat orthographic top-down view looking straight down, edge to edge, no perspective, no vignette, no objects, no characters, no text, even diffuse lighting with no cast shadows, high detail."
   },
   "items": [
-    { "name": "thr_frag", "style": "top", "transparent": true, "out": "art-src/props/thr_frag.png",
-      "prompt": "SUBJECT: one olive-drab military fragmentation hand grenade lying on the floor, the ribbed oval body, the metal safety lever (spoon) and the round pull-ring pin clearly visible from above. Worn paint." },
-    { "name": "thr_molotov", "style": "top", "transparent": true, "out": "art-src/props/thr_molotov.png",
-      "prompt": "SUBJECT: one molotov cocktail lying on its side: a green glass liquor bottle half full of amber fuel, a torn dirty cloth rag stuffed in the neck with a small flame at its tip. Seen from directly above." },
-    { "name": "thr_lure", "style": "top", "transparent": true, "out": "art-src/props/thr_lure.png",
-      "prompt": "SUBJECT: one improvised noise-maker decoy bomb: a short steel pipe bomb wrapped in grey duct tape, a cheap kitchen timer and a small round speaker strapped on top, coloured wires, one bright red LED. Seen from directly above." },
-    { "name": "mach_ironhide", "style": "machine", "transparent": true, "out": "art-src/props/mach_ironhide.png",
-      "prompt": "SUBJECT: a heavy deep-red soda vending machine with riveted steel armour plates on the roof and a glowing red front panel showing a shield emblem (no letters)." },
-    { "name": "mach_quickhands", "style": "machine", "transparent": true, "out": "art-src/props/mach_quickhands.png",
-      "prompt": "SUBJECT: a toxic-green soda vending machine with chrome trim and a glowing green front panel showing a stopwatch emblem (no letters)." },
-    { "name": "mach_lifeline", "style": "machine", "transparent": true, "out": "art-src/props/mach_lifeline.png",
-      "prompt": "SUBJECT: a pale cyan-blue medical-style drinks vending machine with a white cross-shaped roof vent and a glowing cyan front panel showing a heart emblem (no letters)." },
-    { "name": "mach_hairtrigger", "style": "machine", "transparent": true, "out": "art-src/props/mach_hairtrigger.png",
-      "prompt": "SUBJECT: a burnt-orange soda vending machine with hazard stripes along the roof edge and a glowing orange front panel showing a bullet emblem (no letters)." },
-    { "name": "mach_stride", "style": "machine", "transparent": true, "out": "art-src/props/mach_stride.png",
-      "prompt": "SUBJECT: a bright mustard-yellow soda vending machine with a racing stripe over the roof and a glowing yellow front panel showing a winged boot emblem (no letters)." },
-    { "name": "mach_deadeye", "style": "machine", "transparent": true, "out": "art-src/props/mach_deadeye.png",
-      "prompt": "SUBJECT: a dark violet-purple soda vending machine with a scope-lens dome on the roof and a glowing purple front panel showing a crosshair emblem (no letters)." },
-    { "name": "icon_ironhide", "style": "badge", "transparent": true, "out": "art-src/props/icon_ironhide.png",
-      "prompt": "Deep red enamel cap, white embossed heater SHIELD symbol." },
-    { "name": "icon_quickhands", "style": "badge", "transparent": true, "out": "art-src/props/icon_quickhands.png",
-      "prompt": "Toxic green enamel cap, white embossed STOPWATCH symbol." },
-    { "name": "icon_lifeline", "style": "badge", "transparent": true, "out": "art-src/props/icon_lifeline.png",
-      "prompt": "Cyan enamel cap, white embossed HEART symbol with a small plus." },
-    { "name": "icon_hairtrigger", "style": "badge", "transparent": true, "out": "art-src/props/icon_hairtrigger.png",
-      "prompt": "Burnt orange enamel cap, white embossed single BULLET symbol with two speed lines." },
-    { "name": "icon_stride", "style": "badge", "transparent": true, "out": "art-src/props/icon_stride.png",
-      "prompt": "Mustard yellow enamel cap, dark embossed WINGED BOOT symbol." },
-    { "name": "icon_deadeye", "style": "badge", "transparent": true, "out": "art-src/props/icon_deadeye.png",
-      "prompt": "Violet purple enamel cap, white embossed CROSSHAIR reticle symbol." },
-    { "name": "fx_flame", "style": "fx", "transparent": true, "out": "art-src/props/fx_flame.png",
-      "prompt": "SUBJECT: one bright licking fire flame tongue, yellow-white hot core fading to orange and deep red at the wispy tips, upright, as an additive particle sprite for a video game." },
-    { "name": "fx_fog", "style": "tile", "out": "art-src/props/fx_fog.png",
-      "prompt": "SUBJECT: soft drifting fog and smoke wisps, greyscale, large soft billowy shapes with dark gaps between them, low contrast, for an overlay texture." }
+    {
+      "name": "thr_frag",
+      "style": "top",
+      "transparent": true,
+      "out": "art-src/props/thr_frag.png",
+      "prompt": "SUBJECT: one olive-drab military fragmentation hand grenade lying on the floor, the ribbed oval body, the metal safety lever (spoon) and the round pull-ring pin clearly visible from above. Worn paint."
+    },
+    {
+      "name": "thr_molotov",
+      "style": "top",
+      "transparent": true,
+      "out": "art-src/props/thr_molotov.png",
+      "prompt": "SUBJECT: one molotov cocktail lying on its side: a green glass liquor bottle half full of amber fuel, a torn dirty cloth rag stuffed in the neck with a small flame at its tip. Seen from directly above."
+    },
+    {
+      "name": "thr_lure",
+      "style": "top",
+      "transparent": true,
+      "out": "art-src/props/thr_lure.png",
+      "prompt": "SUBJECT: one improvised noise-maker decoy bomb: a short steel pipe bomb wrapped in grey duct tape, a cheap kitchen timer and a small round speaker strapped on top, coloured wires, one bright red LED. Seen from directly above."
+    },
+    {
+      "name": "mach_ironhide",
+      "style": "machine",
+      "transparent": true,
+      "out": "art-src/props/mach_ironhide.png",
+      "prompt": "SUBJECT: a heavy deep-red soda vending machine with riveted steel armour plates on the roof and a glowing red front panel showing a shield emblem (no letters)."
+    },
+    {
+      "name": "mach_quickhands",
+      "style": "machine",
+      "transparent": true,
+      "out": "art-src/props/mach_quickhands.png",
+      "prompt": "SUBJECT: a toxic-green soda vending machine with chrome trim and a glowing green front panel showing a stopwatch emblem (no letters)."
+    },
+    {
+      "name": "mach_lifeline",
+      "style": "machine",
+      "transparent": true,
+      "out": "art-src/props/mach_lifeline.png",
+      "prompt": "SUBJECT: a pale cyan-blue medical-style drinks vending machine with a white cross-shaped roof vent and a glowing cyan front panel showing a heart emblem (no letters)."
+    },
+    {
+      "name": "mach_hairtrigger",
+      "style": "machine",
+      "transparent": true,
+      "out": "art-src/props/mach_hairtrigger.png",
+      "prompt": "SUBJECT: a burnt-orange soda vending machine with hazard stripes along the roof edge and a glowing orange front panel showing a bullet emblem (no letters)."
+    },
+    {
+      "name": "mach_stride",
+      "style": "machine",
+      "transparent": true,
+      "out": "art-src/props/mach_stride.png",
+      "prompt": "SUBJECT: a bright mustard-yellow soda vending machine with a racing stripe over the roof and a glowing yellow front panel showing a winged boot emblem (no letters)."
+    },
+    {
+      "name": "mach_deadeye",
+      "style": "machine",
+      "transparent": true,
+      "out": "art-src/props/mach_deadeye.png",
+      "prompt": "SUBJECT: a dark violet-purple soda vending machine with a scope-lens dome on the roof and a glowing purple front panel showing a crosshair emblem (no letters)."
+    },
+    {
+      "name": "icon_ironhide",
+      "style": "badge",
+      "transparent": true,
+      "out": "art-src/props/icon_ironhide.png",
+      "prompt": "Deep red enamel cap, white embossed heater SHIELD symbol."
+    },
+    {
+      "name": "icon_quickhands",
+      "style": "badge",
+      "transparent": true,
+      "out": "art-src/props/icon_quickhands.png",
+      "prompt": "Toxic green enamel cap, white embossed STOPWATCH symbol."
+    },
+    {
+      "name": "icon_lifeline",
+      "style": "badge",
+      "transparent": true,
+      "out": "art-src/props/icon_lifeline.png",
+      "prompt": "Cyan enamel cap, white embossed HEART symbol with a small plus."
+    },
+    {
+      "name": "icon_hairtrigger",
+      "style": "badge",
+      "transparent": true,
+      "out": "art-src/props/icon_hairtrigger.png",
+      "prompt": "Burnt orange enamel cap, white embossed single BULLET symbol with two speed lines."
+    },
+    {
+      "name": "icon_stride",
+      "style": "badge",
+      "transparent": true,
+      "out": "art-src/props/icon_stride.png",
+      "prompt": "Mustard yellow enamel cap, dark embossed WINGED BOOT symbol."
+    },
+    {
+      "name": "icon_deadeye",
+      "style": "badge",
+      "transparent": true,
+      "out": "art-src/props/icon_deadeye.png",
+      "prompt": "Violet purple enamel cap, white embossed CROSSHAIR reticle symbol."
+    },
+    {
+      "name": "fx_flame",
+      "style": "fx",
+      "transparent": true,
+      "out": "art-src/props/fx_flame.png",
+      "prompt": "SUBJECT: one bright licking fire flame tongue, yellow-white hot core fading to orange and deep red at the wispy tips, upright, as an additive particle sprite for a video game."
+    },
+    {
+      "name": "fx_fog",
+      "style": "tile",
+      "out": "art-src/props/fx_fog.png",
+      "prompt": "SUBJECT: soft drifting fog and smoke wisps, greyscale, large soft billowy shapes with dark gaps between them, low contrast, for an overlay texture."
+    },
+    {
+      "name": "q_fuse",
+      "style": "top",
+      "transparent": true,
+      "out": "art-src/props/q_fuse.png",
+      "prompt": "SUBJECT: one heavy industrial cartridge fuse: a thick ceramic cylinder with brass end caps and a red warning band, lying on the floor, seen from directly above."
+    },
+    {
+      "name": "q_antenna",
+      "style": "top",
+      "transparent": true,
+      "out": "art-src/props/q_antenna.png",
+      "prompt": "SUBJECT: one collapsible military radio antenna with a coiled black cable and a chunky connector, lying on the floor, seen from directly above."
+    },
+    {
+      "name": "q_circuit",
+      "style": "top",
+      "transparent": true,
+      "out": "art-src/props/q_circuit.png",
+      "prompt": "SUBJECT: one green printed circuit board with chips, capacitors and a few blinking amber LEDs, slightly scorched at one corner, seen from directly above."
+    },
+    {
+      "name": "q_tripod",
+      "style": "top",
+      "transparent": true,
+      "out": "art-src/props/q_tripod.png",
+      "prompt": "SUBJECT: one folded steel tripod mount for a heavy machine gun, olive drab paint, lying on the floor, seen from directly above."
+    },
+    {
+      "name": "q_barrel",
+      "style": "top",
+      "transparent": true,
+      "out": "art-src/props/q_barrel.png",
+      "prompt": "SUBJECT: one long heavy steel tube with a perforated outer cooling sleeve and a chunky square mounting block at one end, a spare machine part lying on the floor, olive and dark grey metal, seen from directly above."
+    },
+    {
+      "name": "q_bench",
+      "style": "machine",
+      "transparent": true,
+      "out": "art-src/props/q_bench.png",
+      "prompt": "SUBJECT: a heavy steel workshop workbench covered in tools, a vice, wires, a soldering iron and scrap; an orange work lamp clamped to the edge glows over it."
+    },
+    {
+      "name": "q_valve",
+      "style": "top",
+      "transparent": true,
+      "out": "art-src/props/q_valve.png",
+      "prompt": "SUBJECT: one large red cast-iron valve hand-wheel on top of a thick rusty pipe flange set into a concrete floor, seen from directly above."
+    },
+    {
+      "name": "q_transmitter",
+      "style": "machine",
+      "transparent": true,
+      "out": "art-src/props/q_transmitter.png",
+      "prompt": "SUBJECT: an improvised emergency radio transmitter: a battered military radio crate with a tall antenna mast, dials, a car battery, taped cables and a blinking green signal light."
+    },
+    {
+      "name": "q_turret",
+      "style": "top",
+      "transparent": true,
+      "out": "art-src/props/q_turret.png",
+      "prompt": "SUBJECT: one improvised automatic sentry gun: a machine gun on a tripod with a small ammo box and a camera sensor, olive drab, the barrel pointing to the RIGHT, seen from directly above."
+    }
   ]
 }

@@ -377,3 +377,18 @@ export const DIFFICULTY: Record<import('./sim/types').Difficulty, { hp: number; 
   hard: { hp: 1.3, dmg: 1.25, count: 1.15, revives: 1, cash: 1.1, bleed: 0.8, label: 'HARD', xp: 1.4 },
   hardcore: { hp: 1.5, dmg: 1.5, count: 1.3, revives: 0, cash: 1.2, bleed: 0.6, label: 'HARDCORE', xp: 1.9 },
 };
+
+// --- #35: the main quest "THE SIGNAL" + the sentry turret ---
+export const QUEST_LOCK_WAVE = 99999; // the vault door: never opens by wave — only the quest opens it
+export const PART_PICKUP = 46; // px
+export const VALVE_RADIUS = 56; // px: stand this close to turn a valve
+export const VALVE_TURN = 1.1; // s of standing to turn one valve
+export const VALVE_WINDOW = 9; // s to finish the second valve after the first
+export const TX_HP = 2600; // transmitter structure
+export const TX_HOLD = 75; // s to hold it
+export const FINAL_BOSS_HP = 2.2; // × the final Warden's HP
+export const TURRET_TIME = 75; // s of fire per kit
+export const TURRET_RANGE = 440; // px
+export const TURRET_RATE = 7; // shots / s
+export const TURRET_DMG = 22; // wave-1 damage per round (scales like the throwables)
+export const MAX_TURRETS = 2;

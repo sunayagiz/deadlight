@@ -15,7 +15,7 @@ interface Keys {
 }
 
 // A7 build-bar cycle: B steps barricade → trap → off.
-const BUILD_KINDS: DeployableKind[] = ['barricade', 'trap'];
+const BUILD_KINDS: DeployableKind[] = ['barricade', 'trap', 'turret']; // #35 + the sentry turret (needs a kit)
 
 /** The only place that touches raw keyboard/mouse. Everything downstream sees PlayerInput. */
 export class InputCollector {

@@ -83,6 +83,7 @@ export const ROOM_REVERB: Record<string, ReverbKind> = {
   sewer: 'tunnel',
   cave: 'cave',
   generator: 'metal',
+  vault: 'metal', // #35 the sealed vault rings like a tank
 };
 
 /**
@@ -142,6 +143,7 @@ export const ROOM_SURFACE: Record<string, Surface> = {
   sewer: 'water',
   cave: 'grav',
   generator: 'metal',
+  vault: 'metal',
 };
 
 /** How many recorded variants each surface has (tools/art/pack_sfx.py FX). */

@@ -330,7 +330,8 @@ export function showLobby(opts: { join?: string } = {}): Promise<GameConfig> {
         <div class="howtxt">Survive endless waves of the dead. Every hit and kill earns
         shared <b>cash</b> — spend it to open <b>doors</b>, buy guns off the <b>wall</b>
         or the <b>Mystery Box</b>, flip the <b>power</b>, and <b>Pack-a-Punch</b> your
-        weapon (its first pack adds a <b>fire, frost or shock</b> round). Drink from the <b>perk machines</b> (up to 4;
+        weapon (its first pack adds a <b>fire, frost or shock</b> round). In SURVIVE, the main quest <b>THE SIGNAL</b> starts
+        when the power comes on — follow the blue marker to escape. Drink from the <b>perk machines</b> (up to 4;
         going down costs the newest). Every gun has a <b>magazine</b> — watch the count and reload in cover; a lucky
         hit is a <b>headshot</b> for double damage. Between waves, <b>draft a perk</b> (rarer = more levels). Stay together:
         reviving a downed teammate beats going down alone.</div>

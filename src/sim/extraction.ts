@@ -7,6 +7,7 @@ import { isUp, type GameState } from './types';
  * (the `?ext` debug jump, which works in any mode). Endless/defend never open it.
  */
 export function isExtractionOpen(state: GameState): boolean {
+  if (state.quest?.step === 'evac') return true; // #35 the quest's evac
   const w = state.wave.index;
   return w >= EXTRACTION_WAVE || (state.mode === 'extraction' && w >= EXTRACT_OPEN_WAVE);
 }
@@ -38,6 +39,7 @@ export function updateExtraction(state: GameState, dt: number): void {
   if (ex.progress >= EXTRACT_HOLD) {
     state.won = true;
     state.gameOver = true;
+    if (state.quest) state.quest.step = 'done';
   }
 }
 

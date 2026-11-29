@@ -10,7 +10,14 @@ import {
   TRAP_DAMAGE,
   TRAP_PULSE_CD,
   TRAP_RADIUS,
+  MAX_TURRETS,
+  TURRET_DMG,
+  TURRET_RANGE,
+  TURRET_RATE,
+  TURRET_TIME,
 } from '../config';
+import { segmentClear } from './vision';
+import { throwableScale } from './throwables';
 import { setNotice } from './cod';
 import { ZOMBIES } from './enemies';
 import { mapSolids } from './map';
@@ -20,12 +27,12 @@ const HIT_FLASH = 0.08; // match combat.ts so a zapped enemy flashes like a shot
 
 /** Points cost for a deployable kind. */
 export function deployCost(kind: DeployableKind): number {
-  return kind === 'barricade' ? COST_BARRICADE : COST_TRAP;
+  return kind === 'barricade' ? COST_BARRICADE : kind === 'turret' ? 0 : COST_TRAP; // #35: a turret costs a kit, not cash
 }
 
 /** Per-squad build cap for a deployable kind (anti-spam). */
 export function deployMax(kind: DeployableKind): number {
-  return kind === 'barricade' ? MAX_BARRICADES : MAX_TRAPS;
+  return kind === 'barricade' ? MAX_BARRICADES : kind === 'turret' ? MAX_TURRETS : MAX_TRAPS;
 }
 
 /** How many of this kind are currently placed. */
@@ -40,7 +47,7 @@ export function deployCount(state: GameState, kind: DeployableKind): number {
  */
 export function placementClear(state: GameState, x: number, y: number, kind: DeployableKind): boolean {
   const solids = mapSolids(state);
-  if (kind === 'trap') {
+  if (kind === 'trap' || kind === 'turret') {
     return !solids.some((w) => x > w.x && x < w.x + w.w && y > w.y && y < w.y + w.h);
   }
   const half = BARRICADE_SIZE / 2;
@@ -53,6 +60,7 @@ export function placementClear(state: GameState, x: number, y: number, kind: Dep
 
 /** Full placement predicate (affordable + under cap + in range + clear floor) — drives both the sim and the render preview. */
 export function canPlaceDeployable(state: GameState, p: PlayerState, x: number, y: number, kind: DeployableKind): boolean {
+  if (kind === 'turret' && (state.quest?.turretKits ?? 0) <= 0) return false;
   if (state.cash < deployCost(kind)) return false;
   if (deployCount(state, kind) >= deployMax(kind)) return false;
   const dx = x - p.pos.x;
@@ -64,6 +72,10 @@ export function canPlaceDeployable(state: GameState, p: PlayerState, x: number, 
 /** Resolve one player's build request this tick (host-authoritative). */
 function tryPlace(state: GameState, p: PlayerState, owner: number, req: { x: number; y: number; kind: DeployableKind }): void {
   const { x, y, kind } = req;
+  if (kind === 'turret' && (state.quest?.turretKits ?? 0) <= 0) {
+    setNotice(state, 'BUILD A TURRET AT THE WORKBENCH FIRST');
+    return;
+  }
   if (state.cash < deployCost(kind)) {
     setNotice(state, 'NOT ENOUGH POINTS');
     return;
@@ -85,10 +97,13 @@ function tryPlace(state: GameState, p: PlayerState, owner: number, req: { x: num
   state.deployables.push(
     kind === 'barricade'
       ? { id: state.nextDeployableId++, kind, x, y, hp: BARRICADE_HP, owner }
-      : { id: state.nextDeployableId++, kind, x, y, cd: 0, owner },
+      : kind === 'turret'
+        ? { id: state.nextDeployableId++, kind, x, y, cd: 0, ttl: TURRET_TIME, aim: 0, owner }
+        : { id: state.nextDeployableId++, kind, x, y, cd: 0, owner },
   );
   state.cash -= deployCost(kind);
-  setNotice(state, kind === 'barricade' ? 'BARRICADE RAISED' : 'TRAP ARMED');
+  if (kind === 'turret' && state.quest) state.quest.turretKits -= 1;
+  setNotice(state, kind === 'barricade' ? 'BARRICADE RAISED' : kind === 'turret' ? 'SENTRY ONLINE' : 'TRAP ARMED');
 }
 
 /** Fold every standing player's `place` action into new deployables. */
@@ -159,4 +174,54 @@ export function updateBarricadeAttacks(state: GameState, dt: number): void {
   if (state.deployables.some((d) => d.kind === 'barricade' && (d.hp ?? 0) <= 0)) {
     state.deployables = state.deployables.filter((d) => !(d.kind === 'barricade' && (d.hp ?? 0) <= 0));
   }
+}
+
+/**
+ * #35 sentry turrets (built at the quest workbench): each one swivels to the nearest
+ * enemy it can see within TURRET_RANGE and fires TURRET_RATE rounds a second for
+ * TURRET_TIME seconds, then folds away. Its kills belong to whoever placed it.
+ */
+export function updateTurrets(state: GameState, dt: number): void {
+  if (!state.deployables.some((d) => d.kind === 'turret')) return;
+  const solids = mapSolids(state);
+  const keep = [];
+  for (const d of state.deployables) {
+    if (d.kind !== 'turret') {
+      keep.push(d);
+      continue;
+    }
+    d.ttl = (d.ttl ?? 0) - dt;
+    if (d.ttl <= 0) continue;
+    keep.push(d);
+    d.cd = Math.max(0, (d.cd ?? 0) - dt);
+    let best: (typeof state.enemies)[number] | null = null;
+    let bd = TURRET_RANGE * TURRET_RANGE;
+    for (const e of state.enemies) {
+      if (e.hp <= 0) continue;
+      const q = (e.pos.x - d.x) ** 2 + (e.pos.y - d.y) ** 2;
+      if (q < bd && segmentClear({ x: d.x, y: d.y }, e.pos, solids)) {
+        bd = q;
+        best = e;
+      }
+    }
+    if (!best) continue;
+    const a = Math.atan2(best.pos.y - d.y, best.pos.x - d.x);
+    d.aim = a;
+    if (d.cd > 0) continue;
+    d.cd = 1 / TURRET_RATE;
+    const sp = 1000;
+    state.bullets.push({
+      id: state.nextBulletId++,
+      pos: { x: d.x + Math.cos(a) * 18, y: d.y + Math.sin(a) * 18 },
+      vel: { x: Math.cos(a) * sp, y: Math.sin(a) * sp },
+      ttl: TURRET_RANGE / sp + 0.05,
+      damage: TURRET_DMG * throwableScale(state),
+      splashRadius: 0,
+      splashDamage: 0,
+      hostile: false,
+      owner: d.owner,
+      lag: 0,
+    });
+  }
+  state.deployables = keep;
 }

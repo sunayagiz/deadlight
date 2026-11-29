@@ -1,10 +1,11 @@
-import { BARRICADE_SIZE, DOOR_OPEN_RADIUS } from '../config';
+import { BARRICADE_SIZE, DOOR_OPEN_RADIUS, QUEST_LOCK_WAVE } from '../config';
+import type { QuestDef } from './quest';
 import { propSolids, type PropSpot } from './props';
 import { MACHINES } from './machines';
 import type { Door, GameState, Interactable, MachinePerk, SpawnZone, Wall } from './types';
 
 /** What a solid cover block is (the render layer draws the matching prop over it). */
-export type ClutterKind = 'car' | 'crates' | 'bench' | 'gurney' | 'planter' | 'counter' | 'barrels' | 'generator' | 'firebarrel' | 'machine';
+export type ClutterKind = 'car' | 'crates' | 'bench' | 'gurney' | 'planter' | 'counter' | 'barrels' | 'generator' | 'firebarrel' | 'machine' | 'workbench';
 
 export interface MapDef {
   width: number;
@@ -19,6 +20,7 @@ export interface MapDef {
   generatorPoint: { x: number; y: number }; // A8 defend-mode: where the protected generator stands
   interactables: Interactable[]; // COD buyables: Mystery Box / Pack-a-Punch / wall guns / power
   props: PropSpot[]; // breakable supply crates + explosive red barrels (#33)
+  quest?: QuestDef; // #35 the main quest's fixed pieces (vault, bench, valves, part spots)
 }
 
 // ── Carving engine ───────────────────────────────────────────────────────────
@@ -122,6 +124,7 @@ export function buildMap(): MapDef {
   c.disc(23, 54, 5);
   c.disc(10, 60, 4);
   c.rect(116, 52, 140, 62); // GENERATOR room (SE) — top row overlaps the sewer
+  c.rect(54, 57, 90, 62); // #35 THE VAULT under the sewer — sealed until the quest opens it
 
   // ── necks + doors (each door fills its neck exactly) ────────────────────────
   // Pay-to-open doors (COD debris): buy your way deeper.
@@ -133,6 +136,8 @@ export function buildMap(): MapDef {
   vneck(129, 133, 20, 23, 0, 750); // warehouse ↔ east wing
   vneck(24, 28, 42, 46, 0, 1000); // west wing ↔ sewer (loop)
   vneck(116, 120, 42, 46, 0, 1000); // east wing ↔ sewer (loop)
+  const vaultDoor = doors.length;
+  vneck(70, 74, 53, 57, QUEST_LOCK_WAVE, 0); // #35 sewer ↔ vault: only the quest's valves open it
   // cave + generator open directly into the sewer (organic mouths, no doors)
 
   // ── clutter (solid cover, de-boxes the rooms) ───────────────────────────────
@@ -151,6 +156,7 @@ export function buildMap(): MapDef {
   ];
   // #35 perk machines: one solid cell each (cover too), drawn as the machine, used from any side
   for (const [, mx, my] of MACHINE_SPOTS) clutter.push([mx, my, mx + 1, my + 1, 'machine']);
+  clutter.push([BENCH[0], BENCH[1], BENCH[0] + 1, BENCH[1] + 1, 'workbench']); // #35 the quest workbench (warehouse)
   for (const [a, b, d, e] of clutter) c.fill(a, b, d, e);
 
   return {
@@ -181,8 +187,20 @@ export function buildMap(): MapDef {
     generatorPoint: { x: px(78) + 30, y: px(30) + 30 },
     interactables: buildInteractables(),
     props: buildProps(),
+    quest: {
+      // five of these get a part each run (seeded): three transmitter parts + the turret's two
+      spots: [[20, 30], [33, 38], [110, 36], [130, 26], [8, 12], [50, 14], [96, 14], [40, 50], [100, 50], [14, 58], [128, 60]].map(([x, y]) => ({ x: px(x) + 30, y: px(y) + 30 })),
+      bench: { x: px(BENCH[0]) + 30, y: px(BENCH[1]) + 30 },
+      valves: [{ x: px(63) + 30, y: px(49) + 30 }, { x: px(81) + 30, y: px(49) + 30 }],
+      vault: { x: px(54), y: px(57), w: px(36), h: px(5) },
+      door: vaultDoor,
+      tx: { x: px(72), y: px(59) + 30 },
+    },
   };
 }
+
+/** #35 the quest workbench (warehouse, cell coords). */
+const BENCH: [number, number] = [134, 10];
 
 /**
  * Breakable props on open floor (cell coords, centred in the cell): red barrels
@@ -241,6 +259,7 @@ function buildInteractables(): Interactable[] {
     // Pack-a-Punch — deep in the generator room, needs power
     { kind: 'packapunch', ...P(124, 57), cost: 5000, label: 'Pack-a-Punch', needsPower: true },
     ...machines,
+    { kind: 'bench', ...P(BENCH[0], BENCH[1]), cost: 0, label: 'Workbench' }, // #35 builds the transmitter / the turret
   ];
 }
 

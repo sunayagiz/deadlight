@@ -34,6 +34,9 @@ describe('room decor', () => {
         // #35: a perk machine block is drawn from the machine that stands on it
         const m = map.interactables.find((it) => it.kind === 'perkmachine' && it.x === c.x + c.w / 2 && it.y === c.y + c.h / 2);
         expect(m?.perk, `machine block at ${c.x},${c.y}`).toBeTruthy();
+      } else if (c.kind === 'workbench') {
+        // #35: the quest workbench is drawn by the quest renderer, over its own interactable
+        expect(map.interactables.some((it) => it.kind === 'bench' && it.x === c.x + c.w / 2 && it.y === c.y + c.h / 2)).toBe(true);
       } else expect(PROP_KEY[c.kind]).toBeTruthy();
     }
   });

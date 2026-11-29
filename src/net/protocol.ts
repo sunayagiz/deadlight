@@ -1,4 +1,5 @@
 import type {
+  QuestState,
   ChatEvent,
   Difficulty,
   ShockRing,
@@ -89,6 +90,7 @@ export interface Snapshot {
   ch?: ChatEvent[]; // quick-chat log
   nch?: number;
   nm?: string[]; // survivors' titles by slot (co-op name tags)
+  qs?: QuestState | null; // #35 the main quest
 }
 
 export function snapshot(s: GameState): Snapshot {
@@ -149,6 +151,7 @@ export function snapshot(s: GameState): Snapshot {
     nsk: s.nextShockId,
     ch: s.chats,
     nch: s.nextChatId,
+    qs: s.quest,
   };
 }
 
@@ -211,6 +214,7 @@ export function applySnapshot(s: GameState, snap: Snapshot): void {
   s.nextShockId = snap.nsk ?? s.nextShockId;
   s.chats = snap.ch ?? [];
   s.nextChatId = snap.nch ?? s.nextChatId;
+  s.quest = snap.qs ?? null;
   snap.pr?.forEach((hp, i) => {
     if (s.props[i]) {
       s.props[i].hp = hp;

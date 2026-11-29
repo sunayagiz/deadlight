@@ -18,6 +18,8 @@ import { buy } from './shop';
 import { drinkSpeed } from './machines';
 import { activeLures, updateHazards, updateThrowing, updateThrown } from './throwables';
 import { updateChat } from './chat';
+import { questLure, updateQuest } from './quest';
+import { updateTurrets } from './deployables';
 import { updateWaves, type Rng } from './waves';
 import { cycleWeapon, equipWeapon, updateAim, updateBullets, updateFiring } from './weapons';
 import { emptyInput } from './state';
@@ -98,6 +100,7 @@ export function stepSim(
   });
 
   updateInteractions(state, list, rng); // pay-doors + Mystery Box / PaP / wall / power
+  updateQuest(state, dt); // #35 THE SIGNAL
   placeDeployables(state, list); // A7: fold build actions into new barricades / traps
   updatePings(state, list, dt); // co-op pings: age out + fold this tick's ping actions in
   updateChat(state, list, dt); // #35 quick chat
@@ -106,9 +109,13 @@ export function stepSim(
   // in Zed-Time); traps/barricades/waves stay on real dt (squad-side space control
   // and pacing shouldn't slow with the horde — see zs above; zs === 1 when off).
   const twist = state.special === 'blackout' ? BLACKOUT_SPEED : state.special === 'rush' ? RUSH_SPEED : 1; // #35
-  updateEnemies(state.enemies, state.players, solids, dt * zs, flow, enemySpeedScale(state.wave.index) * twist, activeLures(state));
+  const lures = activeLures(state);
+  const tx = questLure(state);
+  if (tx) lures.push(tx); // #35 the transmitter draws the horde while it's being held
+  updateEnemies(state.enemies, state.players, solids, dt * zs, flow, enemySpeedScale(state.wave.index) * twist, lures);
   updateRangedEnemies(state, dt * zs); // spitters lob acid
   updateTraps(state, dt); // A7: electric-floor traps zap enemies in range (before combat clears the dead → trap kills pay out)
+  updateTurrets(state, dt); // #35 sentry turrets
   updateBarricadeAttacks(state, dt); // A7: enemies chew barricades they're blocked by; destroyed ones are removed
   updateBosses(state, dt * zs, rng);
   // B10: snapshot post-move enemy positions BEFORE combat resolves. Host-only

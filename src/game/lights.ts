@@ -115,6 +115,10 @@ export function worldLights(): WorldLight[] {
     L(128, 54, 320, EMERGENCY, 0.58, 'nopower', 'pulse'),
     L(121, 59, 470, AMBER, 0.6, 'power'),
     L(133, 59, 470, AMBER, 0.6, 'power'),
+    // #35 THE VAULT — red alarm lamps at both ends; a cold bank over the transmitter with power
+    L(58, 59, 380, EMERGENCY, 0.6, 'always', 'pulse'),
+    L(86, 59, 380, EMERGENCY, 0.6, 'always', 'pulse'),
+    L(72, 58, 420, LAB, 0.55, 'power'),
   ];
 }
 
