@@ -2,12 +2,15 @@ import { BARRICADE_SIZE, DOOR_OPEN_RADIUS, QUEST_LOCK_WAVE } from '../config';
 import type { QuestDef } from './quest';
 import { propSolids, type PropSpot } from './props';
 import { MACHINES } from './machines';
-import type { Door, GameState, Interactable, MachinePerk, SpawnZone, Wall } from './types';
+import type { Door, GameState, Interactable, MachinePerk, MapId, SpawnZone, Wall } from './types';
 
 /** What a solid cover block is (the render layer draws the matching prop over it). */
-export type ClutterKind = 'car' | 'crates' | 'bench' | 'gurney' | 'planter' | 'counter' | 'barrels' | 'generator' | 'firebarrel' | 'machine' | 'workbench';
+export type ClutterKind = 'car' | 'crates' | 'bench' | 'gurney' | 'planter' | 'counter' | 'barrels' | 'generator' | 'firebarrel' | 'machine' | 'workbench' | 'train' | 'turnstile' | 'booth' | 'seats';
 
 export interface MapDef {
+  id: MapId; // #35
+  name: string; // shown in the lobby
+  look: { floor: string; wall: string }; // #35 corridor floor + rock textures
   width: number;
   height: number;
   walls: Wall[];
@@ -95,7 +98,15 @@ const px = (c: number): number => c * CELL;
  * enemy is ever spawned in a room the player can't reach (which would stall the
  * wave).
  */
-export function buildMap(): MapDef {
+/** #35: the map for a run (the Facility unless the host picked another). */
+export function buildMap(id: MapId = 'facility'): MapDef {
+  return id === 'metro' ? buildMetro() : buildFacility();
+}
+
+export const MAP_IDS: MapId[] = ['facility', 'metro'];
+export const MAP_NAME: Record<MapId, string> = { facility: 'THE FACILITY', metro: 'BLACKWATER METRO' };
+
+function buildFacility(): MapDef {
   const c = new Carver();
   const doors: Door[] = [];
 
@@ -160,6 +171,9 @@ export function buildMap(): MapDef {
   for (const [a, b, d, e] of clutter) c.fill(a, b, d, e);
 
   return {
+    id: 'facility',
+    name: MAP_NAME.facility,
+    look: { floor: 'floor', wall: 'wall' },
     width: COLS * CELL,
     height: ROWS * CELL,
     walls: c.toWalls(),
@@ -306,3 +320,124 @@ export function updateDoors(state: GameState): void {
     if (near) d.open = true;
   }
 }
+
+// ── #35 BLACKWATER METRO ─────────────────────────────────────────────────────
+/**
+ * An abandoned subway station (same 144×64-cell footprint as the Facility):
+ * the TICKET HALL up top is the wave-1 space; two stairwells (pay doors) drop to
+ * the NORTH PLATFORM; the TRACK BED (two lines, parked train cars as cover) runs the
+ * whole width into tunnel mouths at both ends; the SOUTH PLATFORM leads to the
+ * FLOODED LINE (SW), the SERVICE ROOM (power) and the DEPOT (Pack-a-Punch, the exit).
+ * Staff OFFICES hang off both ends of the north platform.
+ */
+function buildMetro(): MapDef {
+  const c = new Carver();
+  const doors: Door[] = [];
+  const hneck = (xL: number, xR: number, y0: number, y1: number, minWave: number, cost = 0): void => {
+    c.rect(xL, y0, xR, y1);
+    doors.push({ x: px((xL + xR) / 2) - 12, y: px(y0), w: 24, h: px(y1 - y0), open: false, minWave, cost });
+  };
+  const vneck = (x0: number, x1: number, yT: number, yB: number, minWave: number, cost = 0): void => {
+    c.rect(x0, yT, x1, yB);
+    doors.push({ x: px(x0), y: px((yT + yB) / 2) - 12, w: px(x1 - x0), h: 24, open: false, minWave, cost });
+  };
+  void hneck;
+  // ── chambers ──
+  c.octagon(54, 5, 90, 20, 5); // TICKET HALL (start)
+  c.rect(6, 5, 26, 18); // NW OFFICES
+  c.rect(118, 5, 138, 18); // NE OFFICES
+  c.rect(4, 26, 140, 32); // NORTH PLATFORM
+  c.rect(2, 32, 142, 40); // TRACK BED — out into the tunnels at both ends
+  c.rect(4, 40, 140, 46); // SOUTH PLATFORM
+  c.rect(6, 50, 50, 61); // FLOODED LINE (SW)
+  c.rect(60, 50, 84, 58); // SERVICE ROOM
+  c.rect(92, 50, 140, 61); // DEPOT (SE)
+  // platform pillars (rock): a colonnade down both platforms
+  for (let x = 12; x < 136; x += 12) {
+    c.fill(x, 28, x + 1, 30);
+    c.fill(x, 42, x + 1, 44);
+  }
+  // ── stairs + doors ──
+  vneck(62, 66, 20, 26, 0, 750); // ticket hall ↔ north platform (west stairs)
+  vneck(78, 82, 20, 26, 0, 750); // ticket hall ↔ north platform (east stairs)
+  vneck(14, 18, 18, 26, 0, 750); // NW offices ↔ north platform
+  vneck(126, 130, 18, 26, 0, 750); // NE offices ↔ north platform
+  vneck(26, 30, 46, 50, 0, 1000); // south platform ↔ flooded line
+  vneck(70, 74, 46, 50, 0, 1000); // south platform ↔ service room
+  vneck(114, 118, 46, 50, 0, 1000); // south platform ↔ depot
+  // ── clutter: parked train cars on both lines, turnstiles, booths, platform seats, depot gear ──
+  const clutter: [number, number, number, number, ClutterKind][] = [
+    [10, 33, 24, 35, 'train'], [32, 33, 46, 35, 'train'], [72, 33, 86, 35, 'train'], [104, 33, 118, 35, 'train'],
+    [20, 37, 34, 39, 'train'], [52, 37, 66, 39, 'train'], [90, 37, 104, 39, 'train'], [122, 37, 136, 39, 'train'],
+    [59, 16, 62, 17, 'turnstile'], [82, 16, 85, 17, 'turnstile'],
+    [57, 8, 59, 10, 'booth'], [85, 8, 87, 10, 'booth'],
+    [30, 27, 33, 28, 'seats'], [100, 27, 103, 28, 'seats'], [44, 44, 47, 45, 'seats'], [94, 44, 97, 45, 'seats'],
+    [9, 9, 11, 11, 'bench'], [20, 13, 22, 15, 'bench'], [122, 9, 124, 11, 'bench'], [133, 13, 135, 15, 'bench'], // office desks
+    [97, 56, 99, 59, 'generator'], [135, 52, 137, 55, 'crates'], [106, 53, 108, 55, 'crates'], // depot
+    [36, 55, 38, 57, 'crates'], [14, 52, 16, 54, 'barrels'], // flooded line
+    [66, 9, 67, 10, 'firebarrel'], [44, 58, 45, 59, 'firebarrel'], // burn barrels (lit)
+  ];
+  for (const [, mx, my] of METRO_MACHINES) clutter.push([mx, my, mx + 1, my + 1, 'machine']);
+  for (const [a, b, d, e] of clutter) c.fill(a, b, d, e);
+  const P = (cx: number, cy: number) => ({ x: px(cx) + 30, y: px(cy) + 30 });
+  const boxHomes = [P(68, 12), P(40, 29), P(100, 42), P(104, 57)];
+  const B = (cx: number, cy: number): PropSpot => ({ kind: 'barrel', x: px(cx) + 30, y: px(cy) + 30 });
+  const K = (cx: number, cy: number): PropSpot => ({ kind: 'crate', x: px(cx) + 30, y: px(cy) + 30 });
+  return {
+    id: 'metro',
+    name: MAP_NAME.metro,
+    look: { floor: 'floor_platform', wall: 'wall_metro' },
+    width: COLS * CELL,
+    height: ROWS * CELL,
+    walls: c.toWalls(),
+    clutter: clutter.map(([a, b, d, e, kind]) => ({ x: px(a), y: px(b), w: px(d - a), h: px(e - b), kind })),
+    doors,
+    spawnZones: [
+      { ...P(60, 8), minWave: 1 }, // ticket hall
+      { ...P(84, 17), minWave: 1 },
+      { ...P(8, 28), minWave: 2 }, // platform ends
+      { ...P(136, 30), minWave: 2 },
+      { ...P(3, 36), minWave: 2 }, // tunnel mouths
+      { ...P(140, 35), minWave: 2 },
+      { ...P(8, 44), minWave: 2 },
+      { ...P(136, 43), minWave: 2 },
+      { ...P(8, 7), minWave: 2 }, // offices
+      { ...P(136, 7), minWave: 2 },
+      { ...P(20, 59), minWave: 3 }, // flooded line
+      { ...P(80, 56), minWave: 3 }, // service room
+      { ...P(138, 59), minWave: 3 }, // depot
+    ],
+    playerStart: P(72, 13),
+    extractionPoint: P(128, 58), // the depot's loading dock
+    generatorPoint: P(80, 11),
+    interactables: [
+      { kind: 'mysterybox', ...boxHomes[0], cost: 950, label: 'Mystery Box', boxUses: 0, homes: boxHomes },
+      { kind: 'wallbuy', ...P(56, 13), cost: 900, label: 'Shotgun', weapon: 'shotgun' },
+      { kind: 'wallbuy', ...P(8, 15), cost: 650, label: 'SMG', weapon: 'smg' },
+      { kind: 'wallbuy', ...P(60, 44), cost: 1600, label: 'Machine Gun', weapon: 'machinegun' },
+      { kind: 'power', ...P(72, 51), cost: 0, label: 'Power' },
+      { kind: 'packapunch', ...P(124, 55), cost: 5000, label: 'Pack-a-Punch', needsPower: true },
+      ...METRO_MACHINES.map(([perk, mx, my]): Interactable => ({ kind: 'perkmachine', ...P(mx, my), cost: MACHINES[perk].cost, label: MACHINES[perk].name, perk, needsPower: MACHINES[perk].needsPower })),
+    ],
+    props: [
+      B(66, 18), K(76, 7), K(88, 14),
+      B(26, 28), K(50, 30), B(70, 27), B(71, 28), K(118, 30), B(132, 27),
+      B(40, 36), K(60, 36), B(96, 36), K(114, 36), B(140, 37),
+      K(16, 41), B(38, 43), K(80, 41), B(82, 42), K(126, 44),
+      K(12, 8), B(16, 6), K(120, 15), B(136, 10),
+      B(22, 52), K(30, 59), B(46, 54),
+      K(64, 56), B(82, 52),
+      B(96, 52), B(97, 52), K(110, 59), K(132, 51), B(120, 52),
+    ],
+  };
+}
+
+/** #35 the metro's perk machines (cell coords). */
+const METRO_MACHINES: [MachinePerk, number, number][] = [
+  ['lifeline', 84, 12], // ticket hall
+  ['ironhide', 23, 8], // NW offices
+  ['quickhands', 121, 7], // NE offices
+  ['hairtrigger', 90, 27], // north platform
+  ['stride', 20, 41], // south platform
+  ['deadeye', 40, 52], // flooded line
+];

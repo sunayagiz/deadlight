@@ -121,8 +121,9 @@ if (coop) {
         launched = true;
         // give the guest's data channel a beat to open (a human clicks START later in the lobby)
         setTimeout(() => {
-          hostNet.start(2);
-          setSession({ role: 'host', net: hostNet, players: 2 });
+          const dmap = qs.get('map') === 'metro' ? 'metro' : 'facility';
+          hostNet.start(2, dmap);
+          setSession({ role: 'host', net: hostNet, players: 2, map: dmap });
           void fontsReady.then(() => expose(launch()));
         }, 1500);
       },
@@ -132,9 +133,9 @@ if (coop) {
     });
   } else {
     void createGuest(code, {
-      onStart: () => {
-        console.log('COOP guest: match started ' + code);
-        setSession({ role: 'guest', net: guestNet, you: guestNet.you });
+      onStart: (_n, map) => {
+        console.log('COOP guest: match started ' + code + ' on ' + (map ?? 'facility'));
+        setSession({ role: 'guest', net: guestNet, you: guestNet.you, map });
         void fontsReady.then(() => expose(launch()));
       },
     }).then((n) => {

@@ -55,8 +55,9 @@ const L = (cx: number, cy: number, r: number, color: number, power: number, when
   flicker,
 });
 
-/** Every lamp in "The Facility" (cell coords match src/sim/map.ts). */
-export function worldLights(): WorldLight[] {
+/** Every lamp on a map (cell coords match src/sim/map.ts). */
+export function worldLights(map: 'facility' | 'metro' = 'facility'): WorldLight[] {
+  if (map === 'metro') return metroLights();
   return [
     // LOBBY (start) — a dying emergency lamp; fluorescent banks with power
     L(62, 27, 300, EMERGENCY, 0.55, 'nopower', 'pulse'),
@@ -208,3 +209,51 @@ function project(px: number, py: number, lx: number, ly: number, far: number): [
 export const BLINK_SLOW = 2 * Math.PI * 1.5;
 export const BLINK_FAST = 2 * Math.PI * 2.8;
 export const TELL_PULSE = 2 * Math.PI * 2.5;
+
+/** #35 BLACKWATER METRO: dead station lighting; the power brings the platforms back. */
+function metroLights(): WorldLight[] {
+  const out: WorldLight[] = [
+    // TICKET HALL (start) — a red alarm, a stuttering tube; with power, warm hall lamps
+    L(60, 7, 300, EMERGENCY, 0.55, 'nopower', 'pulse'),
+    L(84, 18, 300, EMERGENCY, 0.55, 'nopower', 'pulse'),
+    L(72, 12, 280, WARD, 0.5, 'nopower', 'tube'),
+    L(62, 10, 460, WARM, 0.6, 'power'),
+    L(82, 10, 460, WARM, 0.6, 'power'),
+    L(72, 17, 460, WARM, 0.6, 'power'),
+    L(66, 9, 320, FIRE, 0.62, 'always', 'fire'), // a burn barrel by the booths
+    // OFFICES
+    L(16, 10, 280, WARD, 0.5, 'nopower', 'tube'),
+    L(128, 10, 280, EMERGENCY, 0.52, 'nopower', 'pulse'),
+    L(12, 12, 400, WARD, 0.55, 'power'),
+    L(22, 12, 400, WARD, 0.55, 'power'),
+    L(124, 12, 400, WARD, 0.55, 'power'),
+    L(134, 12, 400, WARD, 0.55, 'power'),
+    // FLOODED LINE — a camp fire on the dry corner; SERVICE ROOM — the power switch's work lamp
+    L(44, 58, 360, FIRE, 0.66, 'always', 'fire'),
+    L(12, 54, 420, SODIUM, 0.5, 'power'),
+    L(26, 57, 420, SODIUM, 0.5, 'power'),
+    L(38, 53, 420, SODIUM, 0.5, 'power'),
+    L(72, 51, 260, AMBER, 0.55, 'always'),
+    L(72, 55, 420, LAB, 0.5, 'power'),
+    // DEPOT — red alarm; amber floods with power
+    L(116, 52, 300, EMERGENCY, 0.56, 'nopower', 'pulse'),
+    L(104, 56, 480, AMBER, 0.6, 'power'),
+    L(124, 56, 480, AMBER, 0.6, 'power'),
+    L(134, 56, 480, AMBER, 0.6, 'power'),
+  ];
+  // the platforms: a red emergency bulb every so often; with power a row of sodium lamps
+  // down each platform and work lamps strung over the track bed. The colonnade's pillars
+  // stand on every 12th cell, so every lamp hangs between two of them (x ≡ 6 mod 12).
+  for (let x = 18; x < 136; x += 24) {
+    out.push(L(x, 29, 300, EMERGENCY, 0.45, 'nopower', 'pulse'));
+    out.push(L(x + 12, 43, 300, EMERGENCY, 0.45, 'nopower', 'pulse'));
+  }
+  for (let x = 6; x <= 138; x += 12) {
+    out.push(L(x, 29, 420, SODIUM, 0.5, 'power'));
+    out.push(L(x, 43, 420, SODIUM, 0.5, 'power'));
+  }
+  for (let x = 6; x <= 138; x += 12) out.push(L(x, 36, 460, WARD, 0.36, 'power'));
+  // signal lamps glowing red down the tunnels
+  out.push(L(4, 36, 260, EMERGENCY, 0.4, 'always', 'pulse'), L(140, 36, 260, EMERGENCY, 0.4, 'always', 'pulse'));
+  return out;
+}

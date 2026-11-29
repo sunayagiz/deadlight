@@ -84,6 +84,16 @@ export const ROOM_REVERB: Record<string, ReverbKind> = {
   cave: 'cave',
   generator: 'metal',
   vault: 'metal', // #35 the sealed vault rings like a tank
+  // #35 BLACKWATER METRO
+  ticket: 'hall',
+  platform_n: 'tunnel',
+  platform_s: 'tunnel',
+  tracks: 'tunnel',
+  offices_w: 'small',
+  offices_e: 'small',
+  flooded: 'cave',
+  service: 'metal',
+  depot: 'garage',
 };
 
 /**
@@ -144,6 +154,15 @@ export const ROOM_SURFACE: Record<string, Surface> = {
   cave: 'grav',
   generator: 'metal',
   vault: 'metal',
+  ticket: 'tile',
+  platform_n: 'tile',
+  platform_s: 'tile',
+  tracks: 'grav',
+  offices_w: 'wood',
+  offices_e: 'wood',
+  flooded: 'water',
+  service: 'metal',
+  depot: 'con',
 };
 
 /** How many recorded variants each surface has (tools/art/pack_sfx.py FX). */

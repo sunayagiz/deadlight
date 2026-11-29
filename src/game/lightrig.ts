@@ -65,11 +65,12 @@ export class LightRig {
     private depth: number,
     /** screen-space objects that must draw on the (zoomed, shaking) world camera */
     private onWorldCam: (o: Phaser.GameObjects.GameObject) => void,
+    lights: WorldLight[] = worldLights(), // #35 the current map's lamps
   ) {
     this.shadowG = scene.make.graphics({}, false);
     this.glow = scene.make.image({ key: 'light_glow', add: false });
     this.cone = scene.make.image({ key: 'light_cone', add: false }).setOrigin(0.028, 0.5);
-    worldLights().forEach((l, i) => this.lamps.push({ l, rt: null, color: null, baked: '', seed: (i * 2.399) % 6.283, stress: 0 }));
+    lights.forEach((l, i) => this.lamps.push({ l, rt: null, color: null, baked: '', seed: (i * 2.399) % 6.283, stress: 0 }));
   }
 
   /** Make (and bake) a lamp's textures on demand. */

@@ -39,6 +39,11 @@ SPRITES = {
     "q_bench": 192, "q_valve": 128, "q_transmitter": 192, "q_turret": 160,
 }
 TILES["fx_fog"] = 512  # the fog-round overlay (#35) — seamless like the floors
+# #35 BLACKWATER METRO floors + wall
+TILES.update({k: 512 for k in ("floor_ticket", "floor_platform", "floor_tracks", "floor_flooded", "floor_depot", "floor_office", "wall_metro")})
+SPRITES.update({"prop_train": 480, "prop_turnstile": 220, "prop_booth": 220, "prop_seats": 220})
+# already drawn to repeat (rails must line up): resize only, no half-offset cross-fade
+AS_IS = {"floor_tracks"}
 
 
 def squeeze(path: str) -> None:
@@ -77,7 +82,8 @@ def main():
             continue
         im = Image.open(p).convert("RGBA")
         if n in TILES:
-            out = seamless(im.convert("RGB")).resize((TILES[n], TILES[n]), Image.LANCZOS)
+            base = im.convert("RGB") if n in globals().get("AS_IS", set()) else seamless(im.convert("RGB"))
+            out = base.resize((TILES[n], TILES[n]), Image.LANCZOS)
         else:
             out = trim(im)
             s = SPRITES[n] / max(out.size)

@@ -8,7 +8,7 @@
 import type { EnemyType } from '../sim/types';
 import { ROOM_REVERB, ROOM_SURFACE, SURFACE_VARIANTS, nextVariant, type ReverbKind, type Surface } from './audiomix';
 import type { LoopHandle, SoundEngine } from './audio';
-import { ROOMS, type Room } from './decor';
+import { HUM_ROOMS, ROOMS, WET_ROOMS, type Room } from './decor';
 
 interface Voice {
   idle: string[];
@@ -81,8 +81,8 @@ export class Soundscape {
   private hum: LoopHandle | null = null;
   private stepsThisFrame = 0;
   private deathCd = 0;
-  private sewer = ROOMS.find((r) => r.name === 'sewer')!;
-  private genRoom = ROOMS.find((r) => r.name === 'generator')!;
+  private sewer = ROOMS.find((r) => WET_ROOMS.includes(r.name)); // #35: whichever map is on
+  private genRoom = ROOMS.find((r) => HUM_ROOMS.includes(r.name));
 
   constructor(private readonly eng: SoundEngine) {}
 
@@ -185,12 +185,12 @@ export class Soundscape {
       return null;
     }
     // sewer drips: loud in the tunnel, a faint trickle through the floor nearby
-    const ds = rectDist(lx, ly, this.sewer);
+    const ds = this.sewer ? rectDist(lx, ly, this.sewer) : 1e9;
     const inSewer = ds === 0;
     this.drips?.set(0.38 * Math.max(0, 1 - ds / 520), 0, inSewer ? 16000 : 1400);
     // the generator room hums once the power's on
-    const dg = rectDist(lx, ly, this.genRoom);
-    const gx = this.genRoom.x + this.genRoom.w / 2;
+    const dg = this.genRoom ? rectDist(lx, ly, this.genRoom) : 1e9;
+    const gx = this.genRoom ? this.genRoom.x + this.genRoom.w / 2 : lx;
     this.hum?.set(powerOn ? 0.2 * Math.max(0, 1 - dg / 700) : 0, Math.max(-0.6, Math.min(0.6, (gx - lx) / 900)), dg === 0 ? 9000 : 900);
     // far away, something breaks
     this.farCd -= dt;

@@ -228,6 +228,6 @@ export type NetMsg =
   | { t: 'hello'; id: string; title?: string } // #35 guest → host: who I am (a rejoin gets its old slot back)
   | { t: 'hb' } // #35 guest heartbeat (once a second) — silence means the guest is gone
   | { t: 'welcome'; you: number } // host tells a guest its player slot
-  | { t: 'start'; players: number } // host started the match (sent again to anyone joining mid-match)
+  | { t: 'start'; players: number; map?: import('../sim/types').MapId } // host started the match (sent again to anyone joining mid-match); #35 + the map
   | { t: 'snap'; s: Snapshot } // host→guest per-tick state
   | { t: 'input'; i: import('../sim/types').PlayerInput }; // guest→host per-tick intent

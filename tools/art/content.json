@@ -4,7 +4,8 @@
     "machine": "Single game prop sprite: a large vending machine seen from high above at a steep top-down angle (about 20 degrees from vertical), so the roof fills most of the sprite and the lit front panel shows as a strip along the BOTTOM edge. Centered, fully inside the frame with margin, transparent background, no drop shadow, no readable text, no letters, no numbers, no brand logos, gritty worn retro 1960s look, rust and grime, realistic PBR render, crisp silhouette.",
     "badge": "Single small game HUD icon: a round metal bottle-cap badge with a bold simple embossed symbol in the middle, flat front view, centered, transparent background, no text, no letters, no numbers, clean crisp edges, readable at 32 pixels, slightly worn enamel paint.",
     "fx": "Single game visual-effect sprite on a transparent background, centered, no text, no frame, soft glowing edges, high detail.",
-    "tile": "Seamless tileable game texture, perfectly flat orthographic top-down view looking straight down, edge to edge, no perspective, no vignette, no objects, no characters, no text, even diffuse lighting with no cast shadows, high detail."
+    "tile": "Seamless tileable game texture, perfectly flat orthographic top-down view looking straight down, edge to edge, no perspective, no vignette, no objects, no characters, no text, even diffuse lighting with no cast shadows, high detail.",
+    "tile2": "Seamless tileable game texture, perfectly flat orthographic top-down view looking straight down, edge to edge, no perspective, no vignette, no objects, no characters, no text, even diffuse lighting with no cast shadows, gritty realistic survival-horror art direction, high detail. Mid-dark value overall (the game lights it only with flashlights and a few lamps), muted desaturated colours."
   },
   "items": [
     {
@@ -187,6 +188,76 @@
       "transparent": true,
       "out": "art-src/props/q_turret.png",
       "prompt": "SUBJECT: one improvised automatic sentry gun: a machine gun on a tripod with a small ammo box and a camera sensor, olive drab, the barrel pointing to the RIGHT, seen from directly above."
+    },
+    {
+      "name": "floor_ticket",
+      "style": "tile2",
+      "out": "art-src/props/floor_ticket.png",
+      "prompt": "SUBJECT: the floor of an abandoned underground metro ticket hall: large worn beige-grey granite tiles in a grid with dark grout, scuffed, cracked, grime and dried mud, a few scattered old tickets ground into the dirt."
+    },
+    {
+      "name": "floor_platform",
+      "style": "tile2",
+      "out": "art-src/props/floor_platform.png",
+      "prompt": "SUBJECT: the floor of an abandoned subway platform: small square anti-slip grey ceramic tiles, chipped, stained, puddles of grime, worn paths."
+    },
+    {
+      "name": "floor_tracks",
+      "style": "tile2",
+      "out": "art-src/props/floor_tracks.png",
+      "prompt": "SUBJECT: a subway railway track bed seen straight down: dark grey crushed-stone ballast, two parallel rusty steel rails running perfectly HORIZONTALLY across the whole tile, dark wooden sleepers running vertically between them at even spacing, oil stains. The rails must line up at the left and right edges so the tile repeats seamlessly."
+    },
+    {
+      "name": "floor_flooded",
+      "style": "tile2",
+      "out": "art-src/props/floor_flooded.png",
+      "prompt": "SUBJECT: a flooded subway tunnel floor: shallow murky dark green-brown water over sunken tiles and debris, oily sheen, floating scum, small ripples."
+    },
+    {
+      "name": "floor_depot",
+      "style": "tile2",
+      "out": "art-src/props/floor_depot.png",
+      "prompt": "SUBJECT: the concrete floor of a train maintenance depot: oil-stained grey concrete with faded yellow safety paint lines, metal drain grates, tyre and boot marks."
+    },
+    {
+      "name": "floor_office",
+      "style": "tile2",
+      "out": "art-src/props/floor_office.png",
+      "prompt": "SUBJECT: the floor of an abandoned staff office: worn dark blue-grey commercial carpet tiles, stains, scattered papers trodden in."
+    },
+    {
+      "name": "wall_metro",
+      "style": "tile2",
+      "out": "art-src/props/wall_metro.png",
+      "prompt": "SUBJECT: the top of a thick subway wall seen straight down: grimy cracked concrete with broken white subway tiles, exposed rebar, black mould and soot."
+    },
+    {
+      "name": "prop_train",
+      "style": "top",
+      "transparent": true,
+      "out": "art-src/props/prop_train.png",
+      "prompt": "SUBJECT: one long abandoned subway train car seen from directly above (the roof), very long and narrow, pointing LEFT-RIGHT horizontally, dented grey-blue metal roof panels, roof vents and air-conditioning boxes, rust streaks, graffiti on the edges, one broken window section."
+    },
+    {
+      "name": "prop_turnstile",
+      "style": "top",
+      "transparent": true,
+      "out": "art-src/props/prop_turnstile.png",
+      "prompt": "SUBJECT: one row of three metro ticket turnstile gates seen from directly above, stainless steel cabinets with rotating tripod arms, some arms bent, grime."
+    },
+    {
+      "name": "prop_booth",
+      "style": "top",
+      "transparent": true,
+      "out": "art-src/props/prop_booth.png",
+      "prompt": "SUBJECT: one small metro ticket booth kiosk seen from directly above, a flat grimy roof with a vent, shattered glass on one side, posters peeling."
+    },
+    {
+      "name": "prop_seats",
+      "style": "top",
+      "transparent": true,
+      "out": "art-src/props/prop_seats.png",
+      "prompt": "SUBJECT: one long metro platform bench of four joined moulded plastic seats on a steel frame, faded orange seats, one seat broken, seen from directly above, horizontal."
     }
   ]
 }

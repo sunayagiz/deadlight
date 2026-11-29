@@ -1,7 +1,7 @@
 # Content & Progression Pack — spec
 
 **Issue:** #35 (umbrella) · one branch + PR per part (`feat/cp-<part>`)
-**Status:** In progress (2026-11-29)
+**Status:** Done (2026-11-29) — all seven parts merged (PRs #36–#41 + the metro PR)
 **Why:** the feel pack (#33) made the game feel good, but research (genre reviews,
 retention write-ups, COD Zombies / Helldivers / Vampire Survivors analyses) says
 players leave wave shooters when (a) there is no reason to come back, (b) late waves
@@ -52,8 +52,8 @@ bring nothing new, (c) co-op has no tools to play *together*. Patron: "hepsini y
   achievements / challenge completion.
 - PROGRESS screen in the lobby (Profile · Challenges · Achievements · Armory · Style).
 - Save transfer code (copy / paste) so progress moves between devices and the web.
-- Game Center bridge is prepared but stays dormant until an App Store Connect record
-  exists (needs Patron + Sunay: App Store decision).
+- Game Center bridge: not built yet — it needs an App Store Connect record first
+  (needs Patron + Sunay: App Store decision). Progress is local until then.
 
 ## Part 4 — Co-op
 - **Quick chat**: 8 phrases (`input.chat`, `state.chats` rolling log) — speech bubble,
@@ -90,3 +90,19 @@ the map; the id travels in the start message.
   screenshots I checked myself; iOS WebKit check via the simulator for the iOS-only
   bits; perf ≤ +1 ms/frame per part (A/B profile).
 - Installed on Patron's iPhone after each part (install only, never launched).
+
+## Outcome (2026-11-29)
+| Part | PR | What landed |
+|---|---|---|
+| 1 Arsenal & machines | #36 | frag / molotov / lure, six perk machines, element rounds (Pack-a-Punch) |
+| 2 Late-game variety | #37 | fog / blackout / rush rounds, three new bosses with telegraphed attacks, difficulty tiers |
+| 3 Progression | #38 | levels 1–60, cosmetic unlocks, loadout unlocks, weapon mastery, 38 achievements, daily + weekly challenges, save transfer code |
+| 4 Co-op | #39 | quick-chat wheel + voice lines, invites / app links, rejoin into the same slot, late join, host / guest watchdogs |
+| 5 Device | #40 | master / music / sfx / voice volume, full gamepad play + menu navigation |
+| 6 THE SIGNAL | #41 | the Facility main quest (parts → bench → valves → vault → defend → boss → evac) + sentry turret |
+| 7 BLACKWATER METRO | this PR | second map: ticket hall, platforms, track bed with train cars, flooded line, service room, depot; map picker in the lobby, the host's map reaches every guest |
+
+Still waiting on Patron: Game Center leaderboard / achievements and iCloud save need an
+App Store Connect record for `com.ogg.deadlight` (a joint App Store decision with Sunay).
+Until then achievements and the leaderboard stay local, and the save transfer code
+moves progress between devices.

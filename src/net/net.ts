@@ -1,7 +1,7 @@
 import { Peer, type DataConnection } from 'peerjs';
 import { MAX_PLAYERS } from '../config';
 import { emptyInput } from '../sim/state';
-import type { PlayerInput } from '../sim/types';
+import type { MapId, PlayerInput } from '../sim/types';
 import type { NetMsg, Snapshot } from './protocol';
 import { mergeEdges } from '../sim/inputEdges';
 
@@ -63,7 +63,7 @@ export interface HostNet {
   names: string[]; // #35: each survivor's title (slot 0 = the host's, set by the scene)
   started: boolean; // #35: the match is on — newcomers / rejoiners get the start message at once
   broadcast(snap: Snapshot): void;
-  start(players: number): void;
+  start(players: number, map?: MapId): void;
   destroy(): void;
 }
 
@@ -125,8 +125,8 @@ export function createHost(
         const msg: NetMsg = { t: 'snap', s: snap };
         for (const c of slots) if (c && c.open) c.send(msg);
       },
-      start(players) {
-        startMsg = { t: 'start', players };
+      start(players, map) {
+        startMsg = { t: 'start', players, map };
         net.started = true;
         for (const c of slots) if (c && c.open) c.send(startMsg);
       },
@@ -192,7 +192,7 @@ export function createHost(
 /** Join a room by code. Resolves once connected + assigned a slot. */
 export function createGuest(
   code: string,
-  opts: { onStart?: (players: number) => void; title?: string } = {},
+  opts: { onStart?: (players: number, map?: MapId) => void; title?: string } = {},
 ): Promise<GuestNet> {
   return new Promise((resolve, reject) => {
     const peer = new Peer(PEER_OPTS);
@@ -249,7 +249,7 @@ export function createGuest(
       conn.on('data', (d) => {
         const m = d as NetMsg;
         if (m.t === 'welcome') guest.you = m.you;
-        else if (m.t === 'start') opts.onStart?.(m.players);
+        else if (m.t === 'start') opts.onStart?.(m.players, m.map);
         else if (m.t === 'snap') {
           guest.latest = m.s;
           lastSnap = Date.now();
