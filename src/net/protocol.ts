@@ -1,4 +1,5 @@
 import type {
+  ChatEvent,
   Difficulty,
   ShockRing,
   SpecialRound,
@@ -85,6 +86,9 @@ export interface Snapshot {
   df?: Difficulty;
   sk?: ShockRing[]; // Warden shockwaves
   nsk?: number;
+  ch?: ChatEvent[]; // quick-chat log
+  nch?: number;
+  nm?: string[]; // survivors' titles by slot (co-op name tags)
 }
 
 export function snapshot(s: GameState): Snapshot {
@@ -143,6 +147,8 @@ export function snapshot(s: GameState): Snapshot {
     df: s.difficulty,
     sk: s.shocks,
     nsk: s.nextShockId,
+    ch: s.chats,
+    nch: s.nextChatId,
   };
 }
 
@@ -203,6 +209,8 @@ export function applySnapshot(s: GameState, snap: Snapshot): void {
   s.difficulty = snap.df ?? s.difficulty;
   s.shocks = snap.sk ?? [];
   s.nextShockId = snap.nsk ?? s.nextShockId;
+  s.chats = snap.ch ?? [];
+  s.nextChatId = snap.nch ?? s.nextChatId;
   snap.pr?.forEach((hp, i) => {
     if (s.props[i]) {
       s.props[i].hp = hp;
@@ -213,7 +221,9 @@ export function applySnapshot(s: GameState, snap: Snapshot): void {
 
 // Wire messages
 export type NetMsg =
+  | { t: 'hello'; id: string; title?: string } // #35 guest → host: who I am (a rejoin gets its old slot back)
+  | { t: 'hb' } // #35 guest heartbeat (once a second) — silence means the guest is gone
   | { t: 'welcome'; you: number } // host tells a guest its player slot
-  | { t: 'start'; players: number } // host started the match
+  | { t: 'start'; players: number } // host started the match (sent again to anyone joining mid-match)
   | { t: 'snap'; s: Snapshot } // host→guest per-tick state
   | { t: 'input'; i: import('../sim/types').PlayerInput }; // guest→host per-tick intent

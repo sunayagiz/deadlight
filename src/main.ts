@@ -8,6 +8,7 @@ import { setSession } from './net/session';
 import { RES, SAFE_MODE } from './game/res';
 import { bootMark, releaseGpu } from './game/boot';
 import { createGuest, createHost, type GuestNet, type HostNet } from './net/net';
+import { appLaunchJoin, onAppJoin } from './platform/deeplink';
 
 let hostNet!: HostNet;
 let guestNet!: GuestNet;
@@ -30,6 +31,9 @@ document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: fals
     }
   }
 }
+
+// #35: a deadlight://join link opened while the app is up → the lobby's join screen (ignored mid-run)
+onAppJoin((code) => (window as unknown as { __deadlightJoin?: (c: string) => void }).__deadlightJoin?.(code));
 
 // Start fetching the HUD font immediately (the lobby shows meanwhile); launch() is
 // only ever reached after it resolves (see the awaits below), so canvas text never
@@ -109,9 +113,12 @@ if (coop) {
   const [role, code] = coop.split(':');
   const expose = (g: Phaser.Game): void => void ((window as unknown as { __deadlight?: Phaser.Game }).__deadlight = g);
   if (role === 'host') {
+    let launched = false; // #35: later joins (rejoin / late join) must not restart the match
     void createHost(code, {
-      onJoin: () => {
-        console.log('COOP host: guest joined ' + code);
+      onJoin: (slot) => {
+        console.log('COOP host: guest joined ' + code + ' slot ' + slot);
+        if (launched) return;
+        launched = true;
         // give the guest's data channel a beat to open (a human clicks START later in the lobby)
         setTimeout(() => {
           hostNet.start(2);
@@ -145,9 +152,14 @@ if (coop) {
   // Debug/playtest runs only: expose the game so automated playtests can read state.
   void fontsReady.then(() => ((window as unknown as { __deadlight?: Phaser.Game }).__deadlight = launch()));
 } else {
-  showLobby().then(async (cfg) => {
-    setSession(cfg);
-    await fontsReady;
-    launch();
-  });
+  // #35 invite links: ?join=CODE on the web, deadlight://join?code=CODE in the app
+  const joinParam = (qs.get('join') ?? '').toUpperCase().slice(0, 4);
+  const start = (join?: string): void => {
+    showLobby({ join }).then(async (cfg) => {
+      setSession(cfg);
+      await fontsReady;
+      launch();
+    });
+  };
+  void appLaunchJoin().then((fromApp) => start(joinParam || fromApp || undefined));
 }

@@ -15,9 +15,9 @@
  */
 import { REVERB, impulse, muffleCutoff, spatialMix, type ReverbKind } from './audiomix';
 
-export type VoiceGroup = 'gun' | 'step' | 'voice' | 'impact' | 'world' | 'ui';
+export type VoiceGroup = 'gun' | 'step' | 'voice' | 'impact' | 'world' | 'ui' | 'speech';
 
-const GROUP_CAP: Record<VoiceGroup, number> = { gun: 10, step: 6, voice: 6, impact: 8, world: 8, ui: 6 };
+const GROUP_CAP: Record<VoiceGroup, number> = { gun: 10, step: 6, voice: 6, impact: 8, world: 8, ui: 6, speech: 3 };
 const MAX_VOICES = 34;
 
 export interface PlayOpts {

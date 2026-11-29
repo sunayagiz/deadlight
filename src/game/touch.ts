@@ -68,6 +68,16 @@ export interface TouchContext {
 
 /** #35: how far a touch throw goes when there is no zombie to aim it at. */
 const THROW_DIST = 260;
+/** #35: hold PING this long (ms) and the quick-chat wheel opens. */
+const WHEEL_HOLD_MS = 300;
+
+/** The quick-chat wheel the scene owns (src/game/chatwheel.ts). */
+export interface WheelLike {
+  open: boolean;
+  show(cx: number, cy: number): void;
+  point(dx: number, dy: number): void;
+  close(): number;
+}
 
 type AimAssistFn = (dirX: number, dirY: number, mode: 'auto' | 'assist', stickyId: number | null) => AimCandidate | null;
 
@@ -116,6 +126,9 @@ export class TouchControls {
   private abilityPressed = false;
   private pingPressed = false;
   private throwPressed = false;
+  private pingHold: { id: number; x: number; y: number; t: number } | null = null; // #35 PING held → chat wheel
+  private wheel: WheelLike | null = null;
+  private chatPick = -1;
   // multi-touch bookkeeping: which pointer id owns each stick
   private leftId: number | null = null;
   private rightId: number | null = null;
@@ -292,6 +305,11 @@ export class TouchControls {
     }
   }
 
+  /** #35: the quick-chat wheel (opened by holding PING). */
+  setWheel(w: WheelLike): void {
+    this.wheel = w;
+  }
+
   /** The scene's targeting query (visible zombies only); see aimassist.ts. */
   setAimAssist(fn: AimAssistFn): void {
     this.assist = fn;
@@ -339,6 +357,9 @@ export class TouchControls {
     this.targetId = null;
     this.targetPos = null;
     this.dashPressed = this.usePressed = this.abilityPressed = this.pingPressed = this.throwPressed = false;
+    if (this.wheel?.open) this.wheel.close();
+    this.pingHold = null;
+    this.chatPick = -1;
     this.leftBase.setVisible(false);
     this.leftKnob.setVisible(false);
     this.rightBase.setVisible(false);
@@ -384,7 +405,9 @@ export class TouchControls {
     // Buttons win over the sticks (any finger), so a tap in the aim zone still fires them.
     const b = this.hitBtn(p.x, p.y);
     if (b) {
-      this.press(b);
+      // #35: PING decides on release — a tap pings, a hold opens the chat wheel
+      if (b.id === 'ping') this.pingHold = { id: p.id, x: p.x, y: p.y, t: this.scene.time.now };
+      else this.press(b);
       return;
     }
     if (p.x < this.splitX && this.leftId === null) {
@@ -406,6 +429,10 @@ export class TouchControls {
   }
 
   private onMove(p: Phaser.Input.Pointer): void {
+    if (this.pingHold && p.id === this.pingHold.id) {
+      if (this.wheel?.open) this.wheel.point(p.x - this.pingHold.x, p.y - this.pingHold.y);
+      return;
+    }
     if (p.id === this.leftId) {
       const v = stickVector(p.x - this.leftOrigin.x, p.y - this.leftOrigin.y, STICK_RADIUS);
       if (v.mag < MOVE_DEADZONE) {
@@ -430,6 +457,12 @@ export class TouchControls {
   }
 
   private onUp(p: Phaser.Input.Pointer): void {
+    if (this.pingHold && p.id === this.pingHold.id) {
+      if (this.wheel?.open) this.chatPick = this.wheel.close();
+      else this.press(this.btn('ping'));
+      this.pingHold = null;
+      return;
+    }
     if (p.id === this.leftId) {
       this.leftId = null;
       this.moveX = 0;
@@ -492,6 +525,13 @@ export class TouchControls {
    */
   private releaseLostTouches(): void {
     const pointers = this.scene.input.manager.pointers;
+    if (this.pingHold) {
+      const ptr = pointers.find((q) => q.id === this.pingHold!.id);
+      if (!ptr || !ptr.isDown) {
+        this.wheel?.close();
+        this.pingHold = null;
+      }
+    }
     for (const id of [this.rightId, this.leftId]) {
       if (id === null) continue;
       const ptr = pointers.find((q) => q.id === id);
@@ -512,6 +552,12 @@ export class TouchControls {
   apply(input: PlayerInput, playerPos: { x: number; y: number }): void {
     if (!this.enabled) return;
     this.releaseLostTouches();
+    // #35: a PING held long enough becomes the chat wheel (centred on screen)
+    if (this.pingHold && this.wheel && !this.wheel.open && this.scene.time.now - this.pingHold.t >= WHEEL_HOLD_MS) {
+      this.wheel.show(this.lay?.cx ?? HALF_W, this.lay?.cy ?? 270);
+    }
+    if (this.chatPick >= 0) input.chat = this.chatPick;
+    this.chatPick = -1;
     this.lastPlayer = { x: playerPos.x, y: playerPos.y };
     const building = this.input.buildKind() !== null;
     if (this.moveX !== 0 || this.moveY !== 0) {

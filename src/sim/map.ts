@@ -279,7 +279,7 @@ export function updateDoors(state: GameState): void {
     const reach = DOOR_OPEN_RADIUS + Math.max(d.w, d.h) / 2;
     // any standing player can open it
     const near = state.players.some((p) => {
-      if (!p.alive || p.downed) return false;
+      if (!p.alive || p.downed || p.away) return false;
       const dx = p.pos.x - cx;
       const dy = p.pos.y - cy;
       return dx * dx + dy * dy <= reach * reach;

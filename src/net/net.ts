@@ -29,6 +29,10 @@ function iceServers(): RTCIceServer[] {
 }
 
 const PEER_OPTS = { config: { iceServers: iceServers() } };
+/** #35: a guest that has sent nothing (not even a heartbeat) for this long is treated as gone. */
+const GUEST_TIMEOUT_MS = 5000;
+/** #35: a guest that has had no snapshot for this long treats the host as gone (and tries to rejoin). */
+const HOST_TIMEOUT_MS = 4000;
 
 export function makeRoomCode(): string {
   let s = '';
@@ -36,11 +40,28 @@ export function makeRoomCode(): string {
   return s;
 }
 
+/** #35: a stable id for this device, so a dropped guest gets its own survivor back. */
+export function clientId(): string {
+  const KEY = 'deadlight.clientId';
+  try {
+    let id = localStorage.getItem(KEY);
+    if (!id) {
+      id = Array.from({ length: 12 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
+      localStorage.setItem(KEY, id);
+    }
+    return id;
+  } catch {
+    return 'anon-' + Math.random().toString(36).slice(2, 10);
+  }
+}
+
 export interface HostNet {
   role: 'host';
   code: string;
   inputs: PlayerInput[]; // inputs[0] = host (scene sets it); inputs[1..] = guests' latest
   connected: boolean[]; // slot occupancy (index 0 = host, always true)
+  names: string[]; // #35: each survivor's title (slot 0 = the host's, set by the scene)
+  started: boolean; // #35: the match is on — newcomers / rejoiners get the start message at once
   broadcast(snap: Snapshot): void;
   start(players: number): void;
   destroy(): void;
@@ -48,13 +69,20 @@ export interface HostNet {
 
 export interface GuestNet {
   role: 'guest';
+  code: string;
   you: number; // assigned player slot (1..MAX_PLAYERS-1)
   latest: Snapshot | null;
+  closed: boolean; // #35: the link to the host dropped
   sendInput(i: PlayerInput): void;
   destroy(): void;
 }
 
-/** Host a room. Resolves once the broker has our id (room code is live). */
+/**
+ * Host a room. Resolves once the broker has our id (room code is live).
+ * #35: guests introduce themselves with a device id; a known id gets its old slot back
+ * (rejoin), a new one takes a free slot — also mid-match (late join). Slots that were
+ * used in the running match stay reserved for whoever held them.
+ */
 export function createHost(
   code: string,
   opts: { onJoin?: (slot: number) => void; onLeave?: (slot: number) => void } = {},
@@ -64,49 +92,99 @@ export function createHost(
     const inputs = Array.from({ length: MAX_PLAYERS }, () => emptyInput());
     const connected = Array.from({ length: MAX_PLAYERS }, (_, i) => i === 0);
     const slots: (DataConnection | null)[] = Array.from({ length: MAX_PLAYERS }, () => null);
+    const ids: (string | null)[] = Array.from({ length: MAX_PLAYERS }, () => null);
+    const names: string[] = Array.from({ length: MAX_PLAYERS }, () => '');
+    const lastSeen: number[] = Array.from({ length: MAX_PLAYERS }, () => 0);
+    let startMsg: NetMsg | null = null;
+    // #35: WebRTC can take ~30 s to notice a vanished peer — five quiet seconds is enough
+    const drop = (s: number): void => {
+      const c = slots[s];
+      if (!c) return;
+      slots[s] = null;
+      connected[s] = false;
+      inputs[s] = emptyInput();
+      opts.onLeave?.(s);
+      try {
+        c.close();
+      } catch {
+        /* already gone */
+      }
+    };
+    const watchdog = setInterval(() => {
+      const now = Date.now();
+      for (let s = 1; s < MAX_PLAYERS; s++) if (slots[s] && lastSeen[s] && now - lastSeen[s] > GUEST_TIMEOUT_MS) drop(s);
+    }, 1000);
+    const net: HostNet = {
+      role: 'host',
+      code,
+      inputs,
+      connected,
+      names,
+      started: false,
+      broadcast(snap) {
+        const msg: NetMsg = { t: 'snap', s: snap };
+        for (const c of slots) if (c && c.open) c.send(msg);
+      },
+      start(players) {
+        startMsg = { t: 'start', players };
+        net.started = true;
+        for (const c of slots) if (c && c.open) c.send(startMsg);
+      },
+      destroy() {
+        clearInterval(watchdog);
+        peer.destroy();
+      },
+    };
 
     peer.on('error', reject);
-    peer.on('open', () => {
-      resolve({
-        role: 'host',
-        code,
-        inputs,
-        connected,
-        broadcast(snap) {
-          const msg: NetMsg = { t: 'snap', s: snap };
-          for (const c of slots) if (c && c.open) c.send(msg);
-        },
-        start(players) {
-          const msg: NetMsg = { t: 'start', players };
-          for (const c of slots) if (c && c.open) c.send(msg);
-        },
-        destroy() {
-          peer.destroy();
-        },
-      });
-    });
+    peer.on('open', () => resolve(net));
 
     peer.on('connection', (conn) => {
-      const slot = slots.findIndex((s, i) => i > 0 && s === null);
-      if (slot < 0) {
-        conn.on('open', () => conn.close()); // room full
-        return;
-      }
-      slots[slot] = conn;
-      connected[slot] = true;
-      conn.on('open', () => conn.send({ t: 'welcome', you: slot } satisfies NetMsg));
+      let slot = -1;
+      const admit = (id: string, title?: string): void => {
+        if (slot >= 0) return;
+        // a rejoin takes its own slot back — even if its old link hasn't been noticed as dead yet;
+        // otherwise the first free one (held slots stay held mid-match)
+        let s = ids.findIndex((x, i) => i > 0 && x === id);
+        if (s > 0 && slots[s] && slots[s] !== conn) {
+          const old = slots[s]!;
+          slots[s] = null;
+          try {
+            old.close();
+          } catch {
+            /* already gone */
+          }
+        }
+        if (s < 0) s = slots.findIndex((c, i) => i > 0 && c === null && (!net.started || ids[i] === null));
+        if (s < 0) {
+          conn.close(); // room full
+          return;
+        }
+        slot = s;
+        slots[s] = conn;
+        ids[s] = id;
+        names[s] = (title ?? '').slice(0, 24);
+        connected[s] = true;
+        lastSeen[s] = Date.now();
+        inputs[s] = emptyInput();
+        conn.send({ t: 'welcome', you: s } satisfies NetMsg);
+        if (startMsg) conn.send(startMsg);
+        opts.onJoin?.(s);
+      };
       conn.on('data', (d) => {
         const m = d as NetMsg;
+        if (slot >= 0 && slots[slot] === conn) lastSeen[slot] = Date.now();
+        if (m.t === 'hello') admit(m.id, m.title);
         // keep any one-shot (buy / use / dash…) the sim hasn't consumed yet — a newer
         // packet must never overwrite it (see sim/inputEdges.ts)
-        if (m.t === 'input') inputs[slot] = mergeEdges(m.i, inputs[slot]);
+        else if (m.t === 'input' && slot >= 0) inputs[slot] = mergeEdges(m.i, inputs[slot]);
       });
+      // an old build that never says hello still gets in
+      conn.on('open', () => setTimeout(() => conn.open && admit('legacy-' + conn.peer), 2500));
       conn.on('close', () => {
-        slots[slot] = null;
-        connected[slot] = false;
-        opts.onLeave?.(slot);
+        if (slot < 0 || slots[slot] !== conn) return;
+        drop(slot);
       });
-      opts.onJoin?.(slot);
     });
   });
 }
@@ -114,28 +192,55 @@ export function createHost(
 /** Join a room by code. Resolves once connected + assigned a slot. */
 export function createGuest(
   code: string,
-  opts: { onStart?: (players: number) => void } = {},
+  opts: { onStart?: (players: number) => void; title?: string } = {},
 ): Promise<GuestNet> {
   return new Promise((resolve, reject) => {
     const peer = new Peer(PEER_OPTS);
     let resolved = false;
-    peer.on('error', reject);
+    peer.on('error', (e) => {
+      if (!resolved) reject(e);
+      else guest.closed = true;
+    });
+    const guest: GuestNet = {
+      role: 'guest',
+      code,
+      you: 1,
+      latest: null,
+      closed: false,
+      sendInput() {},
+      destroy() {
+        peer.destroy();
+      },
+    };
     peer.on('open', () => {
       // JSON serialization: the default BinaryPack silently drops the large
       // per-tick snapshots; JSON handles the plain nested state reliably.
       const conn = peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
-      const guest: GuestNet = {
-        role: 'guest',
-        you: 1,
-        latest: null,
-        sendInput(i) {
-          if (conn.open) conn.send({ t: 'input', i } satisfies NetMsg);
-        },
-        destroy() {
-          peer.destroy();
-        },
+      guest.sendInput = (i) => {
+        if (conn.open) conn.send({ t: 'input', i } satisfies NetMsg);
+      };
+      // #35 heartbeat: lets the host notice within seconds when we vanish (closed tab, lost signal);
+      // and the other way round — once snapshots have been flowing, 4 quiet seconds = the host is gone
+      let lastSnap = 0;
+      const hb = setInterval(() => {
+        if (conn.open) conn.send({ t: 'hb' } satisfies NetMsg);
+        if (lastSnap && Date.now() - lastSnap > HOST_TIMEOUT_MS && !guest.closed) {
+          guest.closed = true;
+          try {
+            conn.close();
+          } catch {
+            /* already gone */
+          }
+        }
+        if (guest.closed) clearInterval(hb);
+      }, 1000);
+      const kill = guest.destroy;
+      guest.destroy = () => {
+        clearInterval(hb);
+        kill();
       };
       conn.on('open', () => {
+        conn.send({ t: 'hello', id: clientId(), title: opts.title } satisfies NetMsg);
         if (!resolved) {
           resolved = true;
           resolve(guest);
@@ -145,9 +250,19 @@ export function createGuest(
         const m = d as NetMsg;
         if (m.t === 'welcome') guest.you = m.you;
         else if (m.t === 'start') opts.onStart?.(m.players);
-        else if (m.t === 'snap') guest.latest = m.s;
+        else if (m.t === 'snap') {
+          guest.latest = m.s;
+          lastSnap = Date.now();
+        }
       });
-      conn.on('error', reject);
+      conn.on('close', () => (guest.closed = true));
+      conn.on('error', (e) => {
+        if (!resolved) reject(e);
+        else guest.closed = true;
+      });
+    });
+    peer.on('disconnected', () => {
+      if (resolved) guest.closed = true;
     });
   });
 }

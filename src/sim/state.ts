@@ -126,6 +126,8 @@ export function createGameState(
     difficulty,
     shocks: [],
     nextShockId: 1,
+    chats: [],
+    nextChatId: 1,
     lagHistory: { frames: [] }, // B10: host-only rolling enemy-position buffer (never serialized)
   };
 }
@@ -151,6 +153,7 @@ export function emptyInput(): PlayerInput {
     place: null,
     reload: false,
     throwAt: null,
+    chat: -1,
     viewTick: 0, // B10: no view stamp → host/solo/live → no lag compensation
   };
 }

@@ -184,7 +184,7 @@ export function zoneValid(state: GameState, z: SpawnZone, flow?: FlowField): boo
   const solids = mapSolids(state);
   // rejected if it's too close to, or inside the lit view of, ANY standing player
   for (const p of state.players) {
-    if (!p.alive || p.downed) continue;
+    if (!p.alive || p.downed || p.away) continue;
     const dx = z.x - p.pos.x;
     const dy = z.y - p.pos.y;
     const dist = Math.hypot(dx, dy);

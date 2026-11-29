@@ -33,14 +33,17 @@ export function updatePings(state: GameState, inputs: PlayerInput[], dt: number)
     if (!pl.alive) return; // fully-dead spectators can't ping
     const req = inputs[i]?.ping;
     if (!req) return;
-    const kind = classifyPing(state, req.x, req.y);
-    // per-player cap: if at the limit, retire this player's OLDEST ping first
-    let count = 0;
-    for (const p of state.pings) if (p.owner === i) count++;
-    if (count >= PING_MAX_PER_PLAYER) {
-      const idx = state.pings.findIndex((p) => p.owner === i);
-      if (idx >= 0) state.pings.splice(idx, 1);
-    }
-    state.pings.push({ id: state.nextPingId++, x: req.x, y: req.y, kind, owner: i, ttl: PING_TTL });
+    addPing(state, i, req.x, req.y, classifyPing(state, req.x, req.y));
   });
+}
+
+/** Place a ping for player `i` (per-player cap: the oldest one retires first). */
+export function addPing(state: GameState, i: number, x: number, y: number, kind: PingKind): void {
+  let count = 0;
+  for (const p of state.pings) if (p.owner === i) count++;
+  if (count >= PING_MAX_PER_PLAYER) {
+    const idx = state.pings.findIndex((p) => p.owner === i);
+    if (idx >= 0) state.pings.splice(idx, 1);
+  }
+  state.pings.push({ id: state.nextPingId++, x, y, kind, owner: i, ttl: PING_TTL });
 }
