@@ -166,6 +166,13 @@ export const AUTO_RELOAD_FRAC = 0.4; // ... but only when the mag is at or below
 export const CRIT_CHANCE = 0.12; // chance a bullet that hits is a headshot
 export const CRIT_MULT = 2; // headshot damage multiplier
 export const CRIT_LOG = 12; // rolling headshot events kept in state (render/audio cues)
+// --- #55 gunplay ---
+export const FIRST_SHOT_SPREAD = 0.3; // a cold first shot uses this share of the weapon's spread (held fire blooms to all of it)
+export const HEAT_HOLD = 0.15; // s off the trigger before the bloom starts to settle
+export const HEAT_COOL = 3; // bloom shed per second once settling (full → cold in ≈ 0.5 s)
+export const STEADY_HEAT = 0.2; // at or below this heat a shot counts as steady ...
+export const STEADY_CRIT = 1.5; // ... and its headshot chance is multiplied by this
+export const PIERCE_FALLOFF = 0.65; // a round keeps this share of its damage per body it goes through
 
 export const PAP_DMG_MULT = 2.0; // Pack-a-Punch damage multiplier (tier I — kept for A6 comparisons)
 export const PAP_AMMO_MULT = 2.0; // Pack-a-Punch reserve-ammo multiplier (tier I)

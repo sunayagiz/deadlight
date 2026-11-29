@@ -32,7 +32,7 @@ import {
 import { AFFIXES, affixExplodesOnDeath } from '../sim/affix';
 import { ELEMENT_NAME, evolutionReady, interactCost, interactReady, nearestBuyable } from '../sim/cod';
 import { canPlaceDeployable, deployCost, deployCount, deployMax } from '../sim/deployables';
-import { pickTarget, type AimCandidate } from './aimassist';
+import { leadPoint, pickTarget, type AimCandidate } from './aimassist';
 import { ZOMBIES, spawnEnemy } from '../sim/enemies';
 import { buildMap, mapSolids, MAP_NAME } from '../sim/map';
 import { PERKS, effectiveMaxHp, rerollCost, type PerkId } from '../sim/perks';
@@ -115,7 +115,7 @@ import { nextWatch, watchTarget } from './spectate';
 import { shareImage } from '../platform/share';
 import { causeLabel, roomLabel } from './progress/runlog';
 import { MACHINES, hasDrink } from '../sim/machines';
-import { DIFFICULTY, MAX_DRINKS } from '../config';
+import { DIFFICULTY, FIRST_SHOT_SPREAD, MAX_DRINKS } from '../config';
 import type { Rect as LightRect } from './lights';
 
 /** Per-slot accent so teammates are distinguishable. */
@@ -215,6 +215,10 @@ const charHeight = (type: string, radius: number): number => radius * (CHAR_HEIG
 const SHOT_H = 0.74;
 /** #53 a round eases from the muzzle onto that line over its first … px */
 const SHOT_BLEND = 140;
+/** #55 the 3D gun's recoil envelope for a gun's heft (WeaponDef.recoil: SMG 0.55 … RPG 3.4) → 0..1 */
+const gunKickOf = (recoil: number): number => Math.min(1, 0.3 + 0.22 * recoil);
+const GUN_KICK_EASE = 16; // /s: the gun settles back in ≈ 0.15 s
+const LOW_MAG_FRAC = 0.2; // the last fifth of a box mag ticks
 /** #53 a round strikes a body at gun height, but no higher than this share of it (a hound is short) */
 const HIT_TOP = 0.85;
 const CORPSES_3D = 14;
@@ -391,6 +395,8 @@ export class GameScene extends Phaser.Scene {
   private critPopT = 0; // throttle HEADSHOT popups (a shotgun can crit several pellets at once)
   private prevReload = { w: '', mag: -1, weapon: '' }; // local reload state last frame (drives reload sounds)
   private dryFireT = 0;
+  private xhGap = 0; // #55 the crosshair's eased spread ticks (screen px)
+  private gunKick = new Map<number, number>(); // #55 slot → the held 3D gun's recoil envelope (1 = the shot, eases to 0)
   private rocketSprites = new Map<number, Phaser.GameObjects.Image>();
   private enemySprites = new Map<number, Phaser.GameObjects.Image>();
   /** Walk-cycle phase per enemy id / player slot (render-only). */
@@ -1688,7 +1694,17 @@ export class GameScene extends Phaser.Scene {
       if (!segmentClear(lp.pos, e.pos, solids)) continue;
       cands.push({ id: e.id, x: e.pos.x, y: e.pos.y });
     }
-    return pickTarget(lp.pos, { x: dirX, y: dirY }, mode, cands, { range, cone: 0.26, stickyId: sticky });
+    const t = pickTarget(lp.pos, { x: dirX, y: dirY }, mode, cands, { range, cone: 0.26, stickyId: sticky });
+    // #55 a gun leads a moving target: aim where its round will meet it
+    if (t && def.kind !== 'melee' && def.bulletSpeed) {
+      const e = this.state.enemies.find((z) => z.id === t.id);
+      if (e) {
+        const p = leadPoint(lp.pos, e.pos, e.vel, def.bulletSpeed);
+        t.ax = p.x;
+        t.ay = p.y;
+      }
+    }
+    return t;
   }
 
   /**
@@ -1735,10 +1751,41 @@ export class GameScene extends Phaser.Scene {
     g.lineStyle(1.5, col, 0.95);
     g.strokeCircle(0, 0, 9);
     g.fillStyle(col, 1).fillCircle(0, 0, 1.6);
+    // #55 four ticks sit at the edge of where the next round can go: tight on a cold first shot, opening with held fire
+    const gap = this.spreadGap(p.x, p.y);
+    if (gap > 0) {
+      for (const [ux, uy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        g.lineStyle(3, 0x000000, 0.4).lineBetween(ux * gap, uy * gap, ux * (gap + 6), uy * (gap + 6));
+        g.lineStyle(1.5, col, 0.9).lineBetween(ux * gap, uy * gap, ux * (gap + 6), uy * (gap + 6));
+      }
+    }
     if (hit) {
       g.lineStyle(2.5, 0xffffff, 1);
       for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) g.lineBetween(a * 6, b * 6, a * 13, b * 13);
     }
+  }
+
+  /**
+   * #55 the crosshair's spread ticks: how far (screen px) from the cursor the next round
+   * can land, at the cursor's range — the sim's own bloom (heat) over the weapon's spread.
+   * Eased so it breathes instead of jumping. 0 = a gun with no spread (pistol) / melee.
+   */
+  private spreadGap(cx: number, cy: number): number {
+    const lp = this.local();
+    const def = WEAPONS[lp.weapon];
+    const spread = def.kind === 'melee' ? 0 : def.spread ?? 0;
+    let want = 0;
+    if (spread > 0 && isUp(lp)) {
+      const half = (spread / 2) * ((def.pellets ?? 1) > 1 ? 1 : FIRST_SHOT_SPREAD + (1 - FIRST_SHOT_SPREAD) * Math.min(1, lp.heat ?? 0));
+      const cam = this.cameras.main;
+      const k = cam.zoom / RES;
+      const dist = Math.hypot(cx - (lp.pos.x - cam.worldView.x) * k, cy - (lp.pos.y - cam.worldView.y) * k);
+      // pellets: the true cone; a single round's bloom is small in degrees, so it reads at 2× (a cue, not a ruler)
+      want = Math.min(64, Math.max(11, 9 + Math.tan(half) * dist * ((def.pellets ?? 1) > 1 ? 1 : 2)));
+    }
+    if (!want) return (this.xhGap = 0);
+    this.xhGap = this.xhGap ? this.xhGap + (want - this.xhGap) * 0.35 : want;
+    return this.xhGap;
   }
 
   /** Brass: a casing kicks out sideways from the gun, spins, drops and fades (pooled). */
@@ -1996,7 +2043,7 @@ export class GameScene extends Phaser.Scene {
         tint: i !== this.localIndex ? TEAM_TINT[i % 4] : (this.myStyle.outfit ?? 0xffffff), // teammates in their team colour, as on the sprites
         size: size('player', PLAYER_RADIUS),
         alpha: pl.away ? 0.4 : 1,
-        weapon: { key: wskin.key, len: WEAPON_LEN[wskin.key] ?? 28, tint: wskin.tint ?? (camo || 0xffffff), melee: WEAPONS[src.weapon].kind === 'melee' },
+        weapon: { key: wskin.key, len: WEAPON_LEN[wskin.key] ?? 28, tint: wskin.tint ?? (camo || 0xffffff), melee: WEAPONS[src.weapon].kind === 'melee', kick: this.gunKick.get(i) ?? 0 },
       });
       if (body) this.hide3d(body);
       const wpn = this.playerWeapons.get(i);
@@ -2995,6 +3042,8 @@ export class GameScene extends Phaser.Scene {
       this.setSpriteHeight(flash, 16 + 11 * dmgFeel); // bigger guns flash bigger
       this.time.delayedCall(45, () => flash.destroy());
       this.recoil = 5 * kick; // sprite shoved back along aim, decays fast in renderState
+      this.gunKick.set(this.localIndex, gunKickOf(kick)); // #55 the 3D gun kicks too
+      this.lowMagTick(now);
       this.lightPulses.push({ x: fx, y: fy, life: 0.09, max: 0.09, size: 110 + 60 * dmgFeel, tint: mtint, fx: mx, fy: my });
       this.playGun(now.weapon);
       this.muzzleSmoke(mx, my, now.aimAngle, kick);
@@ -3863,8 +3912,8 @@ export class GameScene extends Phaser.Scene {
       this.padAimT = 2;
       const t = this.touchAimTarget(this.padAim.x, this.padAim.y, 'auto', null); // R2 alone = shoot the nearest one you can see
       if (t) {
-        const dx = t.x - lp.pos.x;
-        const dy = t.y - lp.pos.y;
+        const dx = (t.ax ?? t.x) - lp.pos.x; // #55 with the lead on a moving target
+        const dy = (t.ay ?? t.y) - lp.pos.y;
         const m = Math.hypot(dx, dy) || 1;
         this.padAim = { x: dx / m, y: dy / m };
       }
@@ -4407,6 +4456,7 @@ export class GameScene extends Phaser.Scene {
     // guests render their own player from the local prediction (no round-trip lag)
     const renderLocal = this.role === 'guest' && this.predicted ? this.predicted : lp;
     this.recoil = Math.max(0, this.recoil - dt * 60);
+    for (const [k, v] of this.gunKick) this.gunKick.set(k, v < 0.01 ? 0 : v * Math.exp(-dt * GUN_KICK_EASE));
     const lx = this.role === 'guest' ? renderLocal.pos.x : lerp(this.prevPlayerPos.x, lp.pos.x, alpha);
     const ly = this.role === 'guest' ? renderLocal.pos.y : lerp(this.prevPlayerPos.y, lp.pos.y, alpha);
     // #45 fully dead in co-op: the camera, the sight line and the ears ride a living teammate
@@ -4505,6 +4555,7 @@ export class GameScene extends Phaser.Scene {
           const tip = this.muzzleOf(i); // #53
           this.lightPulses.push({ x: fx, y: fy, life: 0.08, max: 0.08, size: 120, tint: MUZZLE_TINT[pl.weapon], fx: tip?.x, fy: tip?.y });
           this.muzzleSmoke(tip?.x ?? fx, tip?.y ?? fy, pl.aimAngle, WEAPONS[pl.weapon].recoil ?? 1);
+          this.gunKick.set(i, gunKickOf(WEAPONS[pl.weapon].recoil ?? 1)); // #55
         }
         this.remoteFireCd.set(i, pl.fireCooldown);
       }
@@ -5569,6 +5620,21 @@ export class GameScene extends Phaser.Scene {
       this.dryFireT = 0.35;
     }
     this.prevReload = { w: lp.reloadW, mag: loaded, weapon: lp.weapon };
+  }
+
+  /**
+   * #55 the last rounds of a magazine tick: a light click rides each shot, rising in
+   * pitch as the mag runs dry, so you hear a reload coming without looking at the HUD.
+   * Box mags only (not tube-fed shotguns, not a 1-3 round launcher).
+   */
+  private lowMagTick(p: PlayerState): void {
+    const def = WEAPONS[p.weapon];
+    const size = magSize(this.state, def);
+    if (size < 6 || def.reloadPerRound) return;
+    const left = loadedRounds(this.state, p, def); // after this shot (the sim already took it)
+    const warn = Math.max(2, Math.round(size * LOW_MAG_FRAC));
+    if (left > warn || left <= 0) return;
+    this.sfx('dryfire', 0.16, 1.35 + 0.45 * (1 - left / warn));
   }
 
   /** Reload ring around the local player + the weapon panel's reload bar / ammo readout. */

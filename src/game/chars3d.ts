@@ -35,7 +35,7 @@ export interface Actor3D {
   size: number; // how tall it stands (world px)
   alpha: number;
   /** what it holds (survivors): the weapon art in its right hand, barrel along its facing */
-  weapon?: { key: string; len: number; tint: number; melee: boolean };
+  weapon?: { key: string; len: number; tint: number; melee: boolean; kick?: number }; // kick: #55 recoil 0..1 (1 = the instant it fired)
 }
 
 export interface Light3D {
@@ -84,6 +84,8 @@ interface Instance {
 /** A weapon card: grip (the sprite's 0.16 / 0.5 point) at the origin, barrel along +Z, top side to +X (the holder's left). */
 const GUN_GEO = new THREE.PlaneGeometry(1, 1).translate(0.34, 0, 0).rotateX(-Math.PI / 2).rotateY(-Math.PI / 2);
 const GUN_TIP = 0.84; // the card's far end (its muzzle), in card lengths from the grip
+const GUN_KICK_BACK = 0.2; // #55 at full recoil the gun slides back this share of its length ...
+const GUN_KICK_FLIP = 0.3; // ... and its muzzle flips up this many radians
 const GUN_SCALE = 1.3; // the sprites' lengths were set against the old top-down bodies; held by a standing figure they read short
 const tmpV = new THREE.Vector3();
 const tmpG = new THREE.Vector3();
@@ -408,6 +410,10 @@ export class Chars3D {
     inst.yaw.worldToLocal(tmpV);
     inst.gun.position.copy(tmpV);
     if (w.melee) inst.gun.position.z -= len * 0.1; // a blade's grip sits a little back in the fist
+    // #55 recoil: the gun slams back into the hand and its muzzle flips up, then settles
+    const kick = w.melee ? 0 : Math.min(1, Math.max(0, w.kick ?? 0));
+    inst.gun.position.z -= kick * len * GUN_KICK_BACK;
+    inst.gun.rotation.x = -kick * GUN_KICK_FLIP;
     inst.gun.visible = true;
     // where its rounds leave, as the camera sees it (straight down: world x / z → screen x / y)
     inst.gun.updateMatrixWorld();

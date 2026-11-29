@@ -1,4 +1,4 @@
-import { BARREL_BLAST_DMG, BARREL_BLAST_RADIUS, BARREL_PLAYER_DMG, BOOMER_BLAST_DMG, BOOMER_BLAST_RADIUS, BULLET_KNOCKBACK, BURN_DPS_MAX, BURN_FRAC, BURN_TIME, CASH_BOSS, CHILL_TIME, CRATE_CASH, CRATE_LOOT_MULT, EXPLOSION_PUSH, CASH_PER_HIT, CASH_PER_KILL, CRIT_LOG, CRIT_MULT, GENERATOR_RADIUS, PLAYER_RADIUS, POWERUP_DROP_CHANCE, SHOCK_FRAC, SHOCK_JUMPS, SHOCK_RANGE, ZAP_LOG, ZED_CHARGE_PER_KILL } from '../config';
+import { BARREL_BLAST_DMG, BARREL_BLAST_RADIUS, BARREL_PLAYER_DMG, BOOMER_BLAST_DMG, BOOMER_BLAST_RADIUS, BULLET_KNOCKBACK, BURN_DPS_MAX, BURN_FRAC, BURN_TIME, CASH_BOSS, CHILL_TIME, CRATE_CASH, CRATE_LOOT_MULT, EXPLOSION_PUSH, CASH_PER_HIT, CASH_PER_KILL, CRIT_LOG, CRIT_MULT, GENERATOR_RADIUS, PIERCE_FALLOFF, STEADY_CRIT, PLAYER_RADIUS, POWERUP_DROP_CHANCE, SHOCK_FRAC, SHOCK_JUMPS, SHOCK_RANGE, ZAP_LOG, ZED_CHARGE_PER_KILL } from '../config';
 import { critChance } from './machines';
 import { ACID_DPS, ACID_RADIUS, ACID_TIME, DIFFICULTY } from '../config';
 import { affixBulletResist, affixExplodesOnDeath } from './affix';
@@ -112,24 +112,94 @@ function insideWall(pos: Vec2, walls: Wall[]): boolean {
   return walls.some((w) => pos.x > w.x && pos.x < w.x + w.w && pos.y > w.y && pos.y < w.y + w.h);
 }
 
-function firstEnemyHit(state: GameState, b: BulletState) {
-  // B10: a guest bullet (lag > 0) tests against each enemy's position AS OF the
-  // tick the shooter saw (favor-the-shooter). lag === 0 (host/solo/live) uses the
-  // enemy's CURRENT pos — byte-for-byte the pre-B10 path. Only the overlap
-  // POSITION is rewound; the hit enemy, damage, knockback and payout are the
-  // live enemy resolved by the caller. Rewind is bounded (clampLag) so a stale
-  // shot can't reach across the map, and walls are checked at the bullet's real
-  // position elsewhere, so it can't hit through them.
+/**
+ * #55 the enemies a player round meets on the stretch it flew this tick, nearest first.
+ *
+ * The round moved `vel · dt` this tick (every round is spawned before updateBullets, so
+ * the start is exact). Testing only the end point let a fast round step clean over a
+ * small body (4–12 % of shots through a runner never registered); this tests the whole
+ * segment against each body's circle. Bodies past the first wall on the way are out,
+ * and bodies a piercing round already went through are skipped.
+ *
+ * B10: a guest bullet (lag > 0) tests against each enemy's position AS OF the tick the
+ * shooter saw (favor-the-shooter). lag === 0 (host/solo/live) uses the CURRENT pos. Only
+ * the overlap POSITION is rewound; damage, knockback and payout land on the live enemy.
+ */
+function enemyHitsAlong(state: GameState, b: BulletState, dt: number, solids: Wall[]): EnemyState[] {
   const lag = b.lag ?? 0;
+  const ex = b.pos.x;
+  const ey = b.pos.y;
+  const dx = b.vel.x * dt;
+  const dy = b.vel.y * dt;
+  const sx = ex - dx;
+  const sy = ey - dy;
+  const dd = dx * dx + dy * dy;
+  const found: { t: number; e: EnemyState }[] = [];
   for (const e of state.enemies) {
-    if (e.hp <= 0) continue;
+    if (e.hp <= 0 || b.hit?.includes(e.id)) continue;
     const r = ZOMBIES[e.type].radius;
     const ep = lag > 0 ? rewoundEnemyPos(state, e, lag) : e.pos;
-    const dx = b.pos.x - ep.x;
-    const dy = b.pos.y - ep.y;
-    if (dx * dx + dy * dy <= r * r) return e;
+    const t = segCircle(sx, sy, dx, dy, dd, ep.x, ep.y, r);
+    if (t !== null) found.push({ t, e });
   }
-  return undefined;
+  if (found.length === 0) return [];
+  if (dd > 0) {
+    const wall = wallEntry(sx, sy, dx, dy, solids);
+    if (wall < 1) {
+      const kept = found.filter((f) => f.t <= wall);
+      if (kept.length === 0) return [];
+      found.length = 0;
+      found.push(...kept);
+    }
+  }
+  if (found.length > 1) found.sort((a, c) => a.t - c.t || a.e.id - c.e.id);
+  return found.map((f) => f.e);
+}
+
+/** First touch (0..1 along start + t·d) of a segment with a circle, or null. Starting inside = 0. */
+export function segCircle(sx: number, sy: number, dx: number, dy: number, dd: number, cx: number, cy: number, r: number): number | null {
+  const fx = sx - cx;
+  const fy = sy - cy;
+  const c = fx * fx + fy * fy - r * r;
+  if (c <= 0) return 0;
+  if (dd <= 0) return null;
+  const bq = fx * dx + fy * dy;
+  if (bq >= 0) return null; // moving away
+  const disc = bq * bq - dd * c;
+  if (disc < 0) return null;
+  const t = (-bq - Math.sqrt(disc)) / dd;
+  return t <= 1 ? t : null;
+}
+
+/** Where (0..1) a segment first enters any solid box (1 = it doesn't). Starting inside one = 0. */
+function wallEntry(sx: number, sy: number, dx: number, dy: number, solids: Wall[]): number {
+  let best = 1;
+  for (const w of solids) {
+    let t0 = 0;
+    let t1 = best;
+    if (dx === 0) {
+      if (sx <= w.x || sx >= w.x + w.w) continue;
+    } else {
+      let a = (w.x - sx) / dx;
+      let c = (w.x + w.w - sx) / dx;
+      if (a > c) [a, c] = [c, a];
+      t0 = Math.max(t0, a);
+      t1 = Math.min(t1, c);
+      if (t0 > t1) continue;
+    }
+    if (dy === 0) {
+      if (sy <= w.y || sy >= w.y + w.h) continue;
+    } else {
+      let a = (w.y - sy) / dy;
+      let c = (w.y + w.h - sy) / dy;
+      if (a > c) [a, c] = [c, a];
+      t0 = Math.max(t0, a);
+      t1 = Math.min(t1, c);
+      if (t0 > t1) continue;
+    }
+    best = Math.min(best, t0);
+  }
+  return best;
 }
 
 /** Record a headshot for the render/audio layer (rolling log, newest last). */
@@ -225,10 +295,10 @@ export function updateCombat(state: GameState, dt: number, rng: () => number = M
         }
       }
     } else {
-      const hit = firstEnemyHit(state, b);
-      if (hit) {
-        // headshot: a random share of hits are crits (deterministic — the sim's own rng)
-        const crit = rng() < critChance(state.players[b.owner]);
+      // #55 every body on the stretch this round flew this tick, nearest first (no tunnelling)
+      for (const hit of enemyHitsAlong(state, b, dt, solids)) {
+        // headshot: a random share of hits are crits (deterministic — the sim's own rng); a steady shot is likelier
+        const crit = rng() < critChance(state.players[b.owner]) * (b.aim ? STEADY_CRIT : 1);
         // armored bodies shrug off bullets — melee is the answer; shielded elites resist further
         const dealt = b.damage * (crit ? CRIT_MULT : 1) * (1 - (ZOMBIES[hit.type].bulletResist ?? 0)) * (1 - affixBulletResist(hit));
         if (state.instaKillT > 0 && !hit.boss) hit.hp = 0; // Insta-Kill power-up ignores armor
@@ -250,7 +320,15 @@ export function updateCombat(state: GameState, dt: number, rng: () => number = M
           hit.pos.x += (b.vel.x / vlen) * k;
           hit.pos.y += (b.vel.y / vlen) * k;
         }
+        // #55 a piercing round goes on through (lighter) unless armour or a boss stops it
+        if ((b.pierce ?? 0) > 0 && !hit.boss && !ZOMBIES[hit.type].bulletResist && !affixBulletResist(hit)) {
+          b.pierce! -= 1;
+          (b.hit ??= []).push(hit.id);
+          b.damage *= PIERCE_FALLOFF;
+          continue;
+        }
         struck = true;
+        break;
       }
     }
 

@@ -1,4 +1,4 @@
-import { AUTO_RELOAD_FRAC, AUTO_RELOAD_IDLE, PAP_MAG_PER_TIER, PAP_TIER_DMG } from '../config';
+import { AUTO_RELOAD_FRAC, AUTO_RELOAD_IDLE, FIRST_SHOT_SPREAD, HEAT_COOL, HEAT_HOLD, PAP_MAG_PER_TIER, PAP_TIER_DMG, STEADY_HEAT } from '../config';
 import { bulletLagFor } from './lagcomp';
 import { damageMult, fireRateMult } from './perks';
 import { drinkFireRate, reloadMult } from './machines';
@@ -14,7 +14,9 @@ export interface WeaponDef {
   bulletSpeed?: number; // px/s
   bulletTtl?: number; // seconds
   pellets?: number; // projectiles per trigger pull (shotgun)
-  spread?: number; // radians of random spread
+  spread?: number; // radians of spread (full width): a cold first shot uses FIRST_SHOT_SPREAD of it, held fire blooms to all of it; pellets fan evenly across it
+  heat?: number; // #55 bloom added per shot (0..1 scale; full heat = the whole spread)
+  pierce?: number; // #55 extra bodies a round goes through (armour / bosses stop it); each one costs PIERCE_FALLOFF of its damage
   recoil?: number; // RENDER-ONLY feel multiplier (1 = pistol baseline): scales the
   //                 weapon-sprite kick + camera shake. Pure data, no sim effect.
   spinUpTime?: number; // minigun: seconds of held fire to reach full rate
@@ -36,29 +38,29 @@ export interface WeaponDef {
  * other knob is data. New weapon = new row, not a new class.
  */
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
-  pistol: { id: 'pistol', name: 'Pistol', kind: 'gun', damage: 25, fireRate: 4, bulletSpeed: 900, bulletTtl: 0.8, pellets: 1, spread: 0, mag: 15, reloadTime: 1.0, recoil: 1 },
-  smg: { id: 'smg', name: 'SMG', kind: 'gun', damage: 12, fireRate: 12, bulletSpeed: 950, bulletTtl: 0.7, spread: 0.05, mag: 40, reloadTime: 1.5, recoil: 0.55 },
+  pistol: { id: 'pistol', name: 'Pistol', kind: 'gun', damage: 25, fireRate: 4, bulletSpeed: 900, bulletTtl: 0.8, pellets: 1, spread: 0, heat: 0.25, mag: 15, reloadTime: 1.0, recoil: 1 },
+  smg: { id: 'smg', name: 'SMG', kind: 'gun', damage: 12, fireRate: 12, bulletSpeed: 950, bulletTtl: 0.7, spread: 0.05, heat: 0.14, mag: 40, reloadTime: 1.5, recoil: 0.55 },
   shotgun: { id: 'shotgun', name: 'Shotgun', kind: 'gun', damage: 14, fireRate: 1.3, bulletSpeed: 850, bulletTtl: 0.35, pellets: 8, spread: 0.35, mag: 6, reloadTime: 0.42, reloadPerRound: true, recoil: 2.8 },
-  machinegun: { id: 'machinegun', name: 'Machine Gun', kind: 'gun', damage: 20, fireRate: 9, bulletSpeed: 1000, bulletTtl: 0.9, spread: 0.06, mag: 120, reloadTime: 3.0, recoil: 1.2 },
-  minigun: { id: 'minigun', name: 'Minigun', kind: 'gun', damage: 18, fireRate: 20, bulletSpeed: 1050, bulletTtl: 0.9, spread: 0.1, spinUpTime: 1, startAmmo: 400, mag: 200, reloadTime: 3.5, recoil: 1.7 },
+  machinegun: { id: 'machinegun', name: 'Machine Gun', kind: 'gun', damage: 20, fireRate: 9, bulletSpeed: 1000, bulletTtl: 0.9, spread: 0.06, heat: 0.12, pierce: 1, mag: 120, reloadTime: 3.0, recoil: 1.2 },
+  minigun: { id: 'minigun', name: 'Minigun', kind: 'gun', damage: 18, fireRate: 20, bulletSpeed: 1050, bulletTtl: 0.9, spread: 0.1, heat: 0.05, pierce: 1, spinUpTime: 1, startAmmo: 400, mag: 200, reloadTime: 3.5, recoil: 1.7 },
   rpg: { id: 'rpg', name: 'RPG', kind: 'rpg', damage: 80, fireRate: 0.7, bulletSpeed: 620, bulletTtl: 2.5, splashRadius: 110, splashDamage: 120, startAmmo: 8, mag: 1, reloadTime: 1.5, recoil: 3.4 },
   katana: { id: 'katana', name: 'Katana', kind: 'melee', damage: 70, fireRate: 2.2, range: 64, arc: 0.9 },
   bat: { id: 'bat', name: 'Baseball Bat', kind: 'melee', damage: 50, fireRate: 2.6, range: 58, arc: 1.0 },
   chainsaw: { id: 'chainsaw', name: 'Chainsaw', kind: 'melee', damage: 60, fireRate: 1, range: 52, arc: 0.6, hold: true, startAmmo: 300 },
   // Wonder weapon — energy pistol with a nasty splash; Mystery Box only.
-  raygun: { id: 'raygun', name: 'Ray Gun', kind: 'gun', damage: 110, fireRate: 4, bulletSpeed: 820, bulletTtl: 1.2, pellets: 1, spread: 0.02, splashRadius: 55, splashDamage: 70, startAmmo: 160, mag: 20, reloadTime: 1.9, recoil: 2 },
+  raygun: { id: 'raygun', name: 'Ray Gun', kind: 'gun', damage: 110, fireRate: 4, bulletSpeed: 820, bulletTtl: 1.2, pellets: 1, spread: 0.02, heat: 0.25, splashRadius: 55, splashDamage: 70, startAmmo: 160, mag: 20, reloadTime: 1.9, recoil: 2 },
   // ── Evolved super-weapons (A6) — reachable only via EVOLUTIONS at Pack-a-Punch.
   // Each is a qualitatively different super-version of its base, not just bigger
   // numbers, and stays gated by limited ammo so it never fully replaces the arsenal.
   // Wunderwaffe: the Ray Gun taken to its logical extreme — a huge energy blast that
   // detonates in a wide chain-splash, clearing whole packs, but on a scarcer reserve.
-  wunderwaffe: { id: 'wunderwaffe', name: 'Wunderwaffe', kind: 'gun', damage: 220, fireRate: 3, bulletSpeed: 900, bulletTtl: 1.3, pellets: 1, spread: 0.01, splashRadius: 150, splashDamage: 180, startAmmo: 120, mag: 3, reloadTime: 2.4, recoil: 2.8 },
+  wunderwaffe: { id: 'wunderwaffe', name: 'Wunderwaffe', kind: 'gun', damage: 220, fireRate: 3, bulletSpeed: 900, bulletTtl: 1.3, pellets: 1, spread: 0.01, heat: 0.3, splashRadius: 150, splashDamage: 180, startAmmo: 120, mag: 3, reloadTime: 2.4, recoil: 2.8 },
   // Dragon's Breath: incendiary flak — twelve searing pellets that each leave a small
   // burning splash, so a single blast melts a crowd instead of a lone zombie.
   dragonsbreath: { id: 'dragonsbreath', name: "Dragon's Breath", kind: 'gun', damage: 30, fireRate: 1.7, bulletSpeed: 880, bulletTtl: 0.45, pellets: 12, spread: 0.42, splashRadius: 45, splashDamage: 26, startAmmo: 96, mag: 8, reloadTime: 0.4, reloadPerRound: true, recoil: 3.2 },
   // Death Machine: the Minigun with the brakes cut — near-instant spin-up, a firehose
   // rate, and a cavernous reserve. Pure suppression.
-  deathmachine: { id: 'deathmachine', name: 'Death Machine', kind: 'gun', damage: 30, fireRate: 28, bulletSpeed: 1150, bulletTtl: 0.95, spread: 0.09, spinUpTime: 0.35, startAmmo: 900, mag: 300, reloadTime: 3.0, recoil: 2.1 },
+  deathmachine: { id: 'deathmachine', name: 'Death Machine', kind: 'gun', damage: 30, fireRate: 28, bulletSpeed: 1150, bulletTtl: 0.95, spread: 0.09, heat: 0.04, pierce: 2, spinUpTime: 0.35, startAmmo: 900, mag: 300, reloadTime: 3.0, recoil: 2.1 },
 };
 
 /**
@@ -180,6 +182,25 @@ function stepMagazine(state: GameState, p: PlayerState, input: PlayerInput, def:
   return loaded > 0;
 }
 
+/**
+ * #55 where pellet `i` of a trigger pull goes, relative to the aim (radians).
+ * A single round: random within the CURRENT spread — a cold first shot uses only
+ * FIRST_SHOT_SPREAD of the weapon's spread, held fire blooms (heat) to all of it,
+ * so it is never looser than the weapon's spread. Pellets: a fixed pattern — pellet 0
+ * dead on the aim, the rest fanned evenly across the spread with a little jitter
+ * inside their slot, so a blast always covers its cone the same way.
+ */
+export function shotOffset(def: WeaponDef, i: number, heat: number, rng: () => number): number {
+  const spread = def.spread ?? 0;
+  if (!spread) return 0;
+  const n = def.pellets ?? 1;
+  if (n <= 1) return (rng() - 0.5) * spread * (FIRST_SHOT_SPREAD + (1 - FIRST_SHOT_SPREAD) * Math.min(1, heat));
+  if (i === 0) return 0;
+  const slots = n - 1;
+  const slot = (i - 1 + 0.5 + (rng() - 0.5) * 0.7) / slots; // 0..1 across the fan
+  return (slot - 0.5) * spread;
+}
+
 /** Guns and the RPG spawn bullets here. Melee is resolved separately in melee.ts. */
 export function updateFiring(
   state: GameState,
@@ -199,6 +220,8 @@ export function updateFiring(
     : Math.max(0, p.spin - dt / (spinUp * 0.5));
 
   p.sinceFire += dt;
+  // #55 the bloom settles a beat after the trigger is let go (any weapon: it's the shooter's, not the gun's)
+  if (p.heat && p.sinceFire > HEAT_HOLD) p.heat = Math.max(0, p.heat - HEAT_COOL * dt);
   if (def.kind === 'melee') return; // handled by updateMelee
   const ready = stepMagazine(state, p, input, def, dt);
   if (!input.fire || !ready || p.fireCooldown > 0 || !hasAmmo(p, def)) return;
@@ -212,10 +235,10 @@ export function updateFiring(
   // guest firing off a stale snapshot gets a bounded positive rewind.
   const lag = bulletLagFor(state, input.viewTick);
   const pellets = def.pellets ?? 1;
-  const spread = def.spread ?? 0;
+  const heat = p.heat ?? 0;
+  const steady = pellets === 1 && heat <= STEADY_HEAT;
   for (let i = 0; i < pellets; i++) {
-    const jitter = spread ? (rng() - 0.5) * spread : 0;
-    const a = p.aimAngle + jitter;
+    const a = p.aimAngle + shotOffset(def, i, heat, rng);
     state.bullets.push({
       id: state.nextBulletId++,
       pos: { x: p.pos.x, y: p.pos.y },
@@ -228,9 +251,12 @@ export function updateFiring(
       owner,
       wpn: def.id,
       elem: state.papElem[def.id], // #35 Pack-a-Punch element round (undefined until packed)
+      ...(def.pierce ? { pierce: def.pierce } : {}),
+      ...(steady ? { aim: 1 as const } : {}),
       lag,
     });
   }
+  if (def.heat) p.heat = Math.min(1, heat + def.heat);
   const loadedBefore = def.mag ? loadedRounds(state, p, def) : 0;
   if (def.startAmmo !== undefined) p.ammo[def.id] = (p.ammo[def.id] ?? 0) - 1;
   if (def.mag) p.mag[def.id] = loadedBefore - 1;
