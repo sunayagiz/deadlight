@@ -29,6 +29,8 @@ import {
   STALKER_WINDUP,
   CHILL_SPEED,
   LURE_PULL,
+  CHARGE_SPEED,
+  DIFFICULTY,
 } from '../config';
 import { affixHpMult, affixRegenPerSec, affixSpeedMult } from './affix';
 import { sampleFlow, type FlowField } from './flowfield';
@@ -95,7 +97,21 @@ export const ZOMBIES: Record<EnemyType, EnemyDef> = {
   stalker: { type: 'stalker', name: 'Stalker', hp: 55, speed: 98, radius: 11, contactDamage: 20, cost: 3 },
   // Armored — riot-plated: bullets ping off (75% resisted), melee cuts it down.
   armored: { type: 'armored', name: 'Armored', hp: 110, speed: 62, radius: 15, contactDamage: 22, cost: 4, bulletResist: 0.75 },
+  // #35 bosses — each with its own attack set (bosses.ts)
+  butcher: { type: 'butcher', name: 'Butcher', hp: 1400, speed: 58, radius: 28, contactDamage: 45, cost: 0, boss: true },
+  broodmother: { type: 'broodmother', name: 'Broodmother', hp: 1150, speed: 48, radius: 27, contactDamage: 30, cost: 0, boss: true },
+  warden: { type: 'warden', name: 'Warden', hp: 2000, speed: 40, radius: 33, contactDamage: 50, cost: 0, boss: true, bulletResist: 0.3 },
 };
+
+/** #35: how hard the horde hits on this difficulty (contact, projectiles, blasts, boss attacks). */
+export function enemyDmgMult(state: GameState): number {
+  return DIFFICULTY[state.difficulty ?? 'normal'].dmg;
+}
+
+/** #35: bosses get a bit beefier with every extra survivor (a 4-stack melted them). */
+function bossSquadHp(state: GameState): number {
+  return 1 + 0.35 * Math.max(0, state.players.filter((p) => p.alive).length - 1);
+}
 
 export function isBoss(type: EnemyType): boolean {
   return ZOMBIES[type].boss === true;
@@ -105,7 +121,7 @@ export function spawnEnemy(state: GameState, type: EnemyType, zone: SpawnZone, a
   const def = ZOMBIES[type];
   // per-wave HP ramp; bosses (already huge) take a softer fraction of it
   const ramp = enemyHpScale(state.wave.index);
-  const scale = def.boss ? 1 + (ramp - 1) * BOSS_HP_SCALE_FRAC : ramp;
+  const scale = (def.boss ? 1 + (ramp - 1) * BOSS_HP_SCALE_FRAC : ramp) * DIFFICULTY[state.difficulty ?? 'normal'].hp * (def.boss ? bossSquadHp(state) : 1);
   const e: EnemyState = {
     id: state.nextEnemyId++,
     type,
@@ -179,6 +195,12 @@ export function updateEnemies(
     // #35 frost: chilled zombies crawl (bosses shrug off half of it)
     const chill = (e.chill ?? 0) > 0 ? (e.boss ? (1 + CHILL_SPEED) / 2 : CHILL_SPEED) : 1;
     const spd = def.speed * speedScale * affixSpeedMult(e) * chill; // per-wave ramp + elite speed (swift/tank)
+    // #35 Butcher charge: a committed straight rush (no steering, no separation)
+    if (e.boss && (e.boss.dashT ?? 0) > 0) {
+      e.vel = { x: (e.boss.dashX ?? 0) * CHARGE_SPEED, y: (e.boss.dashY ?? 0) * CHARGE_SPEED };
+      moveEnemy(e, def.radius, walls, dt);
+      continue;
+    }
     // #35 lure: a non-boss that can see a beeping lure close by goes for it instead of the squad
     const lure = !e.boss && lures.length > 0 ? lureFor(e, lures, walls) : null;
     if (lure) {
@@ -334,7 +356,7 @@ export function updateRangedEnemies(state: GameState, dt: number): void {
       pos: { x: e.pos.x, y: e.pos.y },
       vel: { x: Math.cos(a) * SPITTER_ACID_SPEED, y: Math.sin(a) * SPITTER_ACID_SPEED },
       ttl: SPITTER_ACID_TTL,
-      damage: SPITTER_ACID_DMG,
+      damage: SPITTER_ACID_DMG * enemyDmgMult(state),
       splashRadius: 0,
       splashDamage: 0,
       hostile: true,

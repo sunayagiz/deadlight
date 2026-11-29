@@ -218,6 +218,8 @@ export interface BulletState {
   splashRadius: number; // 0 = non-explosive
   splashDamage: number;
   hostile: boolean; // true = enemy projectile that damages the player
+  acid?: boolean; // #35: a Broodmother glob — leaves an acid pool where it lands
+  big?: boolean; // #35: hurled debris (render: a chunk of rubble, not a glob)
   owner: number; // firing player's slot (-1 = enemy/hostile); used for life-steal credit
   wpn?: WeaponId; // render-only: which weapon fired it (energy bolts vs rockets vs incendiary pellets)
   elem?: Element; // #35: Pack-a-Punch element carried by the round
@@ -242,7 +244,11 @@ export type EnemyType =
   | 'spitter' // ranged: keeps its distance and lobs acid
   | 'boomer' // fast rusher that explodes on death
   | 'stalker' // lean lurker that periodically lunges
-  | 'armored'; // riot-plated: shrugs off bullets, cut down only by melee
+  | 'armored' // riot-plated: shrugs off bullets, cut down only by melee
+  // #35 bosses
+  | 'butcher' // telegraphed charge + cleave
+  | 'broodmother' // summons + acid pools
+  | 'warden'; // armoured: shockwave ring + hurled debris
 
 /**
  * Elite modifier (Risk of Rain 2 style): a fraction of spawned enemies carry one,
@@ -277,13 +283,38 @@ export interface PowerUp {
   ttl: number;
 }
 
-export type BossAttack = 'spew' | 'spit' | 'summon';
+export type BossAttack = 'spew' | 'spit' | 'summon' | 'charge' | 'cleave' | 'brood' | 'acid' | 'slam' | 'hurl';
 
 export interface BossBrain {
   attackCd: number; // seconds until the next attack is chosen
   telegraph: number; // >0 = winding up (visual warning); attack fires when it hits 0
   pending: BossAttack | null;
+  // #35 — where the attack is aimed (set when the wind-up starts, so the render can warn there)
+  tx?: number;
+  ty?: number;
+  dashT?: number; // charge: seconds of the rush left
+  dashX?: number; // charge direction (unit)
+  dashY?: number;
+  hit?: number; // charge: bitmask of player slots already struck this rush
 }
+
+/** #35 — an expanding shockwave ring (the Warden's slam). Dash through it. */
+export interface ShockRing {
+  id: number;
+  x: number;
+  y: number;
+  r: number; // current radius
+  max: number;
+  speed: number; // px/s
+  dmg: number;
+  hit: number; // bitmask of player slots it already hit
+}
+
+/** #35 — the round's twist (dogs predate it; `dogRound` stays for the old readers). */
+export type SpecialRound = 'dogs' | 'blackout' | 'fog' | 'rush';
+
+/** #35 — difficulty, chosen by the host / solo player at run start. */
+export type Difficulty = 'easy' | 'normal' | 'hard' | 'hardcore';
 
 export interface EnemyState {
   id: number;
@@ -470,6 +501,10 @@ export interface GameState {
   papElem: Record<string, Element>; // weapon id → element rolled at its first Pack-a-Punch
   zaps: ZapEvent[]; // last few shock arcs (rolling, newest last)
   nextZapId: number;
+  special: SpecialRound | null; // the current wave's twist (null = a normal wave)
+  difficulty: Difficulty;
+  shocks: ShockRing[]; // live shockwave rings
+  nextShockId: number;
   // ── B10: host-side lag compensation ──
   lagHistory?: LagHistory; // rolling enemy-position history (host-only; NOT serialized — snapshot() skips it). Absent on guests (they never run the sim / hit test).
 }

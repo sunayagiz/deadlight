@@ -3,6 +3,7 @@ import {
   BOX_TEDDY_MIN_USES,
   CASH_PER_HIT,
   COST_MYSTERY_BOX,
+  DIFFICULTY,
   COST_MYSTERY_BOX_FIRESALE,
   INTERACT_RADIUS,
   NOTICE_TIME,
@@ -40,7 +41,7 @@ function papAmmoMult(state: GameState, weapon: WeaponId): number {
 
 /** Double Points doubles every cash gain while active. */
 export function cashMult(state: GameState): number {
-  return state.doublePtsT > 0 ? 2 : 1;
+  return (state.doublePtsT > 0 ? 2 : 1) * DIFFICULTY[state.difficulty ?? 'normal'].cash; // #35: harder pays a little more
 }
 
 /** Tick down all COD timers (power-up effects, notice, box-spin reveal). */

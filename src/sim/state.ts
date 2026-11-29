@@ -1,8 +1,8 @@
 import { makeProps, newStats, type PropSpot } from './props';
-import { FRAG_START, GENERATOR_HP, PLAYER_MAX_HP, SELF_REVIVE_CHARGES, WAVE_INTERMISSION } from '../config';
-import type { Door, GameMode, GameState, Interactable, PlayerInput, PlayerState, SpawnZone, Wall } from './types';
+import { DIFFICULTY, FRAG_START, GENERATOR_HP, PLAYER_MAX_HP, WAVE_INTERMISSION } from '../config';
+import type { Difficulty, Door, GameMode, GameState, Interactable, PlayerInput, PlayerState, SpawnZone, Wall } from './types';
 
-export function createPlayer(x: number, y: number): PlayerState {
+export function createPlayer(x: number, y: number, difficulty: Difficulty = 'normal'): PlayerState {
   return {
     pos: { x, y },
     vel: { x: 0, y: 0 },
@@ -19,7 +19,7 @@ export function createPlayer(x: number, y: number): PlayerState {
     downed: false,
     bleedout: 0,
     reviveProgress: 0,
-    selfReviveCharges: SELF_REVIVE_CHARGES,
+    selfReviveCharges: DIFFICULTY[difficulty].revives, // #35: EASY 3 … HARDCORE 0
     catalysts: 0,
     mag: {},
     reload: 0,
@@ -45,11 +45,12 @@ export function createGameState(
   mode: GameMode = 'endless', // A8: run objective; endless keeps every existing entry point unchanged
   generatorPoint: { x: number; y: number } = playerStart, // A8: defend-mode generator location
   props: PropSpot[] = [], // #33: breakable crates + explosive barrels
+  difficulty: Difficulty = 'normal', // #35
 ): GameState {
   // fan the co-op squad out slightly around the start so they don't stack
   const players = Array.from({ length: Math.max(1, numPlayers) }, (_, i) => {
     const a = (i / 4) * Math.PI * 2;
-    return createPlayer(playerStart.x + Math.cos(a) * 26 * (i > 0 ? 1 : 0), playerStart.y + Math.sin(a) * 26 * (i > 0 ? 1 : 0));
+    return createPlayer(playerStart.x + Math.cos(a) * 26 * (i > 0 ? 1 : 0), playerStart.y + Math.sin(a) * 26 * (i > 0 ? 1 : 0), difficulty);
   });
   return {
     time: 0,
@@ -121,6 +122,10 @@ export function createGameState(
     papElem: {},
     zaps: [],
     nextZapId: 1,
+    special: null,
+    difficulty,
+    shocks: [],
+    nextShockId: 1,
     lagHistory: { frames: [] }, // B10: host-only rolling enemy-position buffer (never serialized)
   };
 }

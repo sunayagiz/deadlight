@@ -118,3 +118,10 @@ describe('horde flicker (#33)', () => {
     }
   });
 });
+
+describe('content-pack blinks (#35)', () => {
+  it('lure / fuse / boss-tell pulses stay under 3 Hz', async () => {
+    const { BLINK_SLOW, BLINK_FAST, TELL_PULSE } = await import('../../src/game/lights');
+    for (const w of [BLINK_SLOW, BLINK_FAST, TELL_PULSE]) expect(w / (2 * Math.PI)).toBeLessThan(3);
+  });
+});

@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const ALL = ['player', 'shambler', 'runner', 'brute', 'bloater', 'screamer', 'hound', 'spitter', 'boomer', 'stalker', 'armored'];
+const ALL = ['player', 'shambler', 'runner', 'brute', 'bloater', 'screamer', 'hound', 'spitter', 'boomer', 'stalker', 'armored', 'butcher', 'broodmother', 'warden'];
 const names = process.argv.slice(2).length ? process.argv.slice(2) : ALL;
 const FRAMES = 16;
 /** How the facing is measured: the player aims along the hands, the hound along its spine. */
@@ -46,7 +46,7 @@ const port = server.address().port;
 const browser = await puppeteer.launch({
   executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   headless: true,
-  args: ['--use-angle=metal', '--enable-webgl', '--ignore-gpu-blocklist', '--no-first-run'],
+  args: ['--use-angle=metal', '--enable-webgl', '--ignore-gpu-blocklist', '--no-first-run', '--mute-audio'],
 });
 try {
   const page = await browser.newPage();

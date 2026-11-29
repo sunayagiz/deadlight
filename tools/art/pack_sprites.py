@@ -13,8 +13,8 @@ import json, os, sys
 from PIL import Image, ImageFilter, ImageEnhance
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-ALL = ["player", "shambler", "runner", "brute", "bloater", "screamer", "hound", "spitter", "boomer", "stalker", "armored"]
-FRAME = {"bloater": 256, "screamer": 256, "brute": 256}  # output px per frame (default 128); sheets stay power-of-two for mipmaps
+ALL = ["player", "shambler", "runner", "brute", "bloater", "screamer", "hound", "spitter", "boomer", "stalker", "armored", "butcher", "broodmother", "warden"]
+FRAME = {"bloater": 256, "screamer": 256, "brute": 256, "butcher": 256, "broodmother": 256, "warden": 256}  # output px per frame (default 128); sheets stay power-of-two for mipmaps
 COLS = 4
 ALPHA_T = 24
 

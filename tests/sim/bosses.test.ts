@@ -77,11 +77,11 @@ describe('hostile projectiles', () => {
 });
 
 describe('boss waves', () => {
-  it('marks every Nth wave as a boss wave and alternates the two bosses', () => {
+  it('marks every Nth wave as a boss wave and rotates the five bosses (#35)', () => {
     expect(isBossWave(BOSS_WAVE_INTERVAL)).toBe(true);
     expect(isBossWave(BOSS_WAVE_INTERVAL + 1)).toBe(false);
-    expect(bossForWave(BOSS_WAVE_INTERVAL)).toBe('bloater');
-    expect(bossForWave(BOSS_WAVE_INTERVAL * 2)).toBe('screamer');
+    const seq = [1, 2, 3, 4, 5, 6].map((k) => bossForWave(BOSS_WAVE_INTERVAL * k));
+    expect(seq).toEqual(['bloater', 'butcher', 'screamer', 'broodmother', 'warden', 'bloater']);
   });
 
   it('spawns a boss when a boss wave starts', () => {

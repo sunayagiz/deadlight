@@ -20,7 +20,7 @@ import { activeLures, updateHazards, updateThrowing, updateThrown } from './thro
 import { updateWaves, type Rng } from './waves';
 import { cycleWeapon, equipWeapon, updateAim, updateBullets, updateFiring } from './weapons';
 import { emptyInput } from './state';
-import { DEFEND_WAVES, ZED_DRAIN_PER_SEC, ZED_DURATION, ZED_TIMESCALE } from '../config';
+import { BLACKOUT_SPEED, DEFEND_WAVES, RUSH_SPEED, ZED_DRAIN_PER_SEC, ZED_DURATION, ZED_TIMESCALE } from '../config';
 import { isUp, type GameState, type PlayerInput } from './types';
 
 /**
@@ -103,7 +103,8 @@ export function stepSim(
   // A9: enemies + their projectiles + boss attack timers run at `dt * zs` (slowed
   // in Zed-Time); traps/barricades/waves stay on real dt (squad-side space control
   // and pacing shouldn't slow with the horde — see zs above; zs === 1 when off).
-  updateEnemies(state.enemies, state.players, solids, dt * zs, flow, enemySpeedScale(state.wave.index), activeLures(state));
+  const twist = state.special === 'blackout' ? BLACKOUT_SPEED : state.special === 'rush' ? RUSH_SPEED : 1; // #35
+  updateEnemies(state.enemies, state.players, solids, dt * zs, flow, enemySpeedScale(state.wave.index) * twist, activeLures(state));
   updateRangedEnemies(state, dt * zs); // spitters lob acid
   updateTraps(state, dt); // A7: electric-floor traps zap enemies in range (before combat clears the dead → trap kills pay out)
   updateBarricadeAttacks(state, dt); // A7: enemies chew barricades they're blocked by; destroyed ones are removed

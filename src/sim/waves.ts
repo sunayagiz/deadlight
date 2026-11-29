@@ -20,6 +20,10 @@ import {
   WAVE_BUDGET_GROWTH,
   WAVE_INTERMISSION,
   WAVE_SPAWN_INTERVAL,
+  DIFFICULTY,
+  FOG_SIGHT,
+  SPECIAL_CYCLE,
+  SPECIAL_WAVES,
 } from '../config';
 import { rollAffix } from './affix';
 import { setNotice } from './cod';
@@ -30,7 +34,7 @@ import { mapSolids } from './map';
 import { rollDraft } from './perks';
 import { segmentClear } from './vision';
 import { refillFrags } from './throwables';
-import type { EnemyType, GameMode, GameState, SpawnZone } from './types';
+import type { EnemyType, GameMode, GameState, SpawnZone, SpecialRound } from './types';
 
 /** Hellhound special round: from DOG_ROUND_FIRST, every DOG_ROUND_EVERY-th wave (never on a boss/final wave). */
 export function isDogRound(index: number, mode: GameMode = 'endless'): boolean {
@@ -62,9 +66,33 @@ export function isBossWave(index: number): boolean {
   return index % BOSS_WAVE_INTERVAL === 0;
 }
 
-/** Alternate the two bosses: 1st boss wave = bloater, 2nd = screamer, ... */
+/** #35: five bosses in rotation — bloater, butcher, screamer, broodmother, warden, then again. */
+export const BOSS_ROTATION: EnemyType[] = ['bloater', 'butcher', 'screamer', 'broodmother', 'warden'];
 export function bossForWave(index: number): EnemyType {
-  return (index / BOSS_WAVE_INTERVAL) % 2 === 1 ? 'bloater' : 'screamer';
+  const n = Math.max(1, Math.round(index / BOSS_WAVE_INTERVAL));
+  return BOSS_ROTATION[(n - 1) % BOSS_ROTATION.length];
+}
+
+/**
+ * #35 — this wave's twist: hellhounds keep their old rule; BLACKOUT / FOG / RUSH
+ * follow a fixed table that repeats every SPECIAL_CYCLE waves (never on a boss or
+ * the final wave). Deterministic from the index alone, so every client agrees.
+ */
+export function specialFor(index: number, mode: GameMode = 'endless'): SpecialRound | null {
+  if (isDogRound(index, mode)) return 'dogs';
+  if (isBossWave(index) || isFinalWave(index, mode)) return null;
+  return SPECIAL_WAVES[((index - 1) % SPECIAL_CYCLE) + 1] ?? null;
+}
+
+/** #35 — reshape a normal queue for the twist: stalkers in the dark, runners in the fog, a sprint in the rush. */
+export function specialQueue(kind: SpecialRound, base: EnemyType[], rng: Rng): EnemyType[] {
+  if (kind === 'blackout') return base.map((t) => (t === 'shambler' && rng() < 0.4 ? 'stalker' : t));
+  if (kind === 'fog') return base.map((t) => (t === 'shambler' && rng() < 0.45 ? 'runner' : t));
+  if (kind === 'rush') {
+    const n = Math.round(base.length * 1.25);
+    return Array.from({ length: n }, () => (rng() < 0.72 ? 'runner' : 'stalker') as EnemyType);
+  }
+  return base;
 }
 
 /** Deterministic when a seeded rng is passed; defaults to Math.random for the live game. */
@@ -111,8 +139,8 @@ function weightFor(type: EnemyType, index: number): number {
 }
 
 /** Spend the wave's budget on weighted affordable enemy rows to build a spawn queue. */
-export function buildWaveQueue(index: number, rng: Rng, squad = 1): EnemyType[] {
-  let budget = Math.round(waveBudget(index) * (0.6 + 0.4 * squad)); // +40% per extra player
+export function buildWaveQueue(index: number, rng: Rng, squad = 1, countMult = 1): EnemyType[] {
+  let budget = Math.round(waveBudget(index) * (0.6 + 0.4 * squad) * countMult); // +40% per extra player; #35 × difficulty
   const queue: EnemyType[] = [];
   for (;;) {
     const opts = affordable(index, budget);
@@ -162,7 +190,7 @@ export function zoneValid(state: GameState, z: SpawnZone, flow?: FlowField): boo
     const dist = Math.hypot(dx, dy);
     if (dist < SPAWN_MIN_DIST) return false;
     const inCone =
-      dist < FLASHLIGHT_RANGE * SPAWN_SIGHT_DIST &&
+      dist < FLASHLIGHT_RANGE * SPAWN_SIGHT_DIST * (state.special === 'fog' ? FOG_SIGHT : 1) &&
       Math.abs(angleDiff(Math.atan2(dy, dx), p.aimAngle)) < FLASHLIGHT_HALF_ANGLE * 1.25;
     if (inCone && segmentClear(p.pos, { x: z.x, y: z.y }, solids)) return false;
   }
@@ -215,12 +243,17 @@ function startWave(state: GameState, rng: Rng, flow?: FlowField): void {
   if (wave.index > 1) refillFrags(state); // #35: fresh frags every wave (run start already hands out FRAG_START)
   // budget scales with how many players are still in the fight
   const squad = Math.max(1, state.players.filter((p) => p.alive).length);
-  state.dogRound = isDogRound(wave.index, state.mode);
+  const countMult = DIFFICULTY[state.difficulty ?? 'normal'].count;
+  state.special = specialFor(wave.index, state.mode);
+  state.dogRound = state.special === 'dogs';
   if (state.dogRound) {
     wave.spawnQueue = buildDogPack(wave.index, squad); // a fast glowing hound pack
     setNotice(state, 'HELLHOUNDS');
+  } else if (state.special) {
+    wave.spawnQueue = specialQueue(state.special, buildWaveQueue(wave.index, rng, squad, countMult), rng);
+    setNotice(state, state.special === 'blackout' ? 'BLACKOUT' : state.special === 'fog' ? 'THE FOG' : 'RUSH');
   } else {
-    wave.spawnQueue = buildWaveQueue(wave.index, rng, squad);
+    wave.spawnQueue = buildWaveQueue(wave.index, rng, squad, countMult);
     if (isBossWave(wave.index)) {
       spawnEnemy(state, bossForWave(wave.index), pickBossZone(state, flow)); // boss enters alongside the wave
     }
@@ -277,7 +310,7 @@ export function updateWaves(state: GameState, dt: number, rng: Rng = Math.random
   if (isFinalWave(wave.index, state.mode)) {
     if (wave.spawnQueue.length === 0) {
       const squad = Math.max(1, state.players.filter((p) => p.alive).length);
-      wave.spawnQueue = buildWaveQueue(wave.index, rng, squad);
+      wave.spawnQueue = buildWaveQueue(wave.index, rng, squad, DIFFICULTY[state.difficulty ?? 'normal'].count);
     }
     return;
   }
@@ -286,12 +319,13 @@ export function updateWaves(state: GameState, dt: number, rng: Rng = Math.random
   if (wave.spawnQueue.length === 0 && state.enemies.length === 0) {
     // Max Ammo guarantee: every hellhound round, plus every Nth wave otherwise
     // (endless ammo sustain so a long run never dies to an empty reserve).
-    const dropAmmo = state.dogRound || wave.index % GUARANTEED_AMMO_EVERY === 0;
+    const dropAmmo = state.dogRound || !!state.special || wave.index % GUARANTEED_AMMO_EVERY === 0; // #35: every twist pays out
     if (dropAmmo) {
       const at = state.players.find((p) => p.alive) ?? state.players[0];
       state.powerups.push({ id: state.nextPowerUpId++, kind: 'maxammo', x: at.pos.x, y: at.pos.y, ttl: POWERUP_TTL });
     }
     state.dogRound = false;
+    state.special = null;
     wave.index += 1;
     wave.phase = 'intermission';
     wave.timer = WAVE_INTERMISSION;

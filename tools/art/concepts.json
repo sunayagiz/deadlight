@@ -80,6 +80,27 @@
       "size": "1024x1536",
       "out": "art-src/concepts/armored.png",
       "prompt": "SUBJECT: armored riot-police zombie. Zombie wearing full dark STEEL-BLUE riot armor: round riot helmet with a cracked visor, heavy shoulder pads, armored chest vest, forearm and shin guards, black tactical trousers, rotten grey face visible behind the cracked visor, blood smears on the armor. Signature accent: steel-blue helmet and shoulder armor."
+    },
+    {
+      "name": "butcher",
+      "style": "char",
+      "size": "1024x1536",
+      "out": "art-src/concepts/butcher.png",
+      "prompt": "SUBJECT: colossal butcher boss zombie. Enormous fat-and-muscle torso and gut, huge thick arms with rusty meat hooks grafted into both forearms (no held items), a heavy stained BLOOD-RED leather butcher apron over a bare grey-green chest, a rusted iron cage mask strapped over the face, crude stitched scars across the belly, chains around the waist, heavy work boots. Signature accent: blood-red apron and red-rusted iron cage mask, clearly visible from above on the head and shoulders."
+    },
+    {
+      "name": "broodmother",
+      "style": "char",
+      "size": "1024x1536",
+      "out": "art-src/concepts/broodmother.png",
+      "prompt": "SUBJECT: grotesque broodmother boss zombie. Tall swollen female mutant with a hugely distended translucent belly, sickly jaundiced yellow-grey skin, long matted black hair, a row of bony spines along the back, and clusters of glowing ACID-GREEN egg sacs bulging out of the shoulders, upper back and arms, dripping green slime, tattered remains of a hospital gown. Signature accent: glowing acid-green egg sacs on the shoulders and back."
+    },
+    {
+      "name": "warden",
+      "style": "char",
+      "size": "1024x1536",
+      "out": "art-src/concepts/warden.png",
+      "prompt": "SUBJECT: colossal armoured warden boss zombie, a hulking giant much wider than a man. Heavy riot-police armour plates bolted straight into grey dead flesh, a full riot helmet with a cracked dark visor, huge shoulder pauldrons cut from steel prison doors with HAZARD-ORANGE paint stripes, thick chains wrapped around the chest, enormous forearms with armoured gauntlets, heavy armoured boots. Signature accent: hazard-orange striped steel shoulder plates and helmet."
     }
   ]
 }

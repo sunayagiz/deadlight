@@ -10,12 +10,12 @@ import { loseNewestDrink, reviveMult } from './machines';
 import { isUp, type GameState, type PlayerInput, type PlayerState } from './types';
 
 /** Put a player into the downed state (lethal hit) instead of killing outright. */
-export function downPlayer(p: PlayerState): void {
+export function downPlayer(p: PlayerState, bleedMult = 1): void {
   if (p.downed || !p.alive) return;
   p.downed = true;
   p.hp = 0;
+  p.bleedout = BLEEDOUT_TIME * bleedMult; // #35 difficulty: harder modes bleed out faster
   loseNewestDrink(p); // #35: going down costs the newest machine perk
-  p.bleedout = BLEEDOUT_TIME;
   p.reviveProgress = 0;
   p.vel = { x: 0, y: 0 };
   p.dash.timeLeft = 0; // no dash i-frames while crawling — stay defenseless
