@@ -17,13 +17,16 @@ const STARTING = ['preload', 'create', 'frame 1', 'frame 61'];
  * killed the web view — the page reloads back to the lobby), every later launch renders
  * at 1× so the game can always start. Sticky (localStorage `deadlight.safe`).
  */
+// #51 a fresh key: the old flag dates from the double-page bug (fixed since) and would
+// otherwise pin a phone at 1× forever
+const SAFE_KEY = 'deadlight.safe.v2';
 export const SAFE_MODE: boolean = (() => {
   if (typeof window === 'undefined') return false;
   try {
-    if (localStorage.getItem('deadlight.safe') === '1') return true;
+    if (localStorage.getItem(SAFE_KEY) === '1') return true;
     const boot = JSON.parse(localStorage.getItem('deadlight.boot') ?? '{}') as { stage?: string };
     if (boot.stage && STARTING.includes(boot.stage)) {
-      localStorage.setItem('deadlight.safe', '1');
+      localStorage.setItem(SAFE_KEY, '1');
       return true;
     }
   } catch {
@@ -38,11 +41,34 @@ export const RES: number = (() => {
   const q = Number(new URLSearchParams(window.location.search).get('res'));
   if (q >= 1 && q <= 2) return q;
   if (SAFE_MODE) return 1;
-  // Phones / tablets render at 1×: on the iPhone 18 Pro Max the 2× canvas got the web
-  // view killed the moment a run started (boot breadcrumbs: 'create' → page reload at
-  // 2×, clean start at 1×). Desktop browsers keep the sharp 2×.
+  const dpr = Math.min(2, Math.max(1, Math.round((window.devicePixelRatio || 1) * 2) / 2));
+  // #51 phones / tablets render sharp again (2×). The kill that once forced 1× came from
+  // the old page's GPU memory lingering (fixed: releaseGpu); safe mode still drops to 1×
+  // after a crash while starting, and a device that can't hold 48 fps steps itself down
+  // (2 → 1.5 → 1) for its next launch (resCap, written by the scene's frame-time log).
   const ua = navigator.userAgent;
   const mobile = /iPhone|iPad|iPod|Android/i.test(ua) || (navigator.maxTouchPoints > 1 && /Mac/i.test(navigator.platform));
-  if (mobile) return 1;
-  return Math.min(2, Math.max(1, Math.round((window.devicePixelRatio || 1) * 2) / 2));
+  if (mobile) return Math.min(dpr, resCap());
+  return dpr;
 })();
+
+/** #51 the self-tuned resolution ceiling for this device (2 until it proves too slow). */
+export const RES_CAP_KEY = 'deadlight.resCap';
+function resCap(): number {
+  try {
+    const v = Number(localStorage.getItem(RES_CAP_KEY));
+    return v >= 1 && v <= 2 ? v : 2;
+  } catch {
+    return 2;
+  }
+}
+
+/** #51 this device couldn't keep 48 fps at RES: render one step softer from its next launch. */
+export function lowerResCap(current: number): void {
+  if (current <= 1) return;
+  try {
+    localStorage.setItem(RES_CAP_KEY, String(Math.max(1, current - 0.5)));
+  } catch {
+    /* storage unavailable */
+  }
+}

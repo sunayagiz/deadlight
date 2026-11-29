@@ -10,9 +10,10 @@ Deadlight brings Hades-like combat mechanics into a dark, indoor zombie survival
 * **True Line of Sight:** Raycast-based vision polygons and dynamic lighting. Threats behind closed doors remain strictly hidden.
 * **Host-Authoritative Co-op:** WebRTC (PeerJS) integration supporting up to 4 players. 
 * **Data-Driven Arsenal:** Weapons, stats, and wave budgets are table-driven for rapid iteration.
+* **Real-Time 3D Characters:** Survivors and every zombie type are rigged, animated 3D models (three.js on Phaser's WebGL context) seen in a 3/4 view and lit by the same flashlights, lamps and fire as the world; the sprites stay as the automatic fallback. See `docs/specs/chars3d.md`.
 
 ## Architecture & Tech Stack
-* **Engine:** Phaser 3 (Arcade Physics)
+* **Engine:** Phaser 3 (Arcade Physics) + three.js r162 for the 3D cast
 * **Language/Build:** TypeScript, Vite
 * **Netcode:** PeerJS (WebRTC), deployed via Cloudflare Pages
 * **Map Tooling:** Tiled Editor (JSON tilemaps)
@@ -25,7 +26,7 @@ To support seamless P2P multiplayer, the game state simulation is strictly decou
 * `src/` – Core game logic, state management, netcode, and rendering.
 * `public/` – Static game assets (sprites, tilemaps, audio).
 * `tests/` – Vitest unit and simulation tests.
-* `tools/` – Development utilities and map parsers.
+* `tools/` – Development utilities and map parsers. `node tools/art/build_chars3d.mjs` rebuilds the game-ready character GLBs (`public/assets/chars3d/`) from the Meshy sources.
 
 ## Getting Started
 

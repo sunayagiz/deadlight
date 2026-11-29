@@ -36,6 +36,8 @@ export interface Settings {
   cinematic: boolean;
   /** #43 2.5D: walls and props stand up in perspective (off = the flat top-down look). */
   depth3d: boolean;
+  /** #51 real-time 3D characters (off = the sprites). */
+  chars3d: boolean;
   /** #35 survivor voice lines (frag out, I'm down, quick chat …). */
   voice: boolean;
   /** #35 volume sliders, 0..1 */
@@ -58,7 +60,7 @@ export const COLORBLIND_LABEL: Record<ColorblindMode, string> = {
 
 /** Defaults preserve the current look/feel: everything on, full intensity. */
 function fresh(): Settings {
-  return { colorblind: 'off', captions: false, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false, cinematic: true, depth3d: true, voice: true, volMaster: 1, volMusic: 0.8, volSfx: 1, volVoice: 1 };
+  return { colorblind: 'off', captions: false, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false, cinematic: true, depth3d: true, chars3d: true, voice: true, volMaster: 1, volMusic: 0.8, volSfx: 1, volVoice: 1 };
 }
 
 /** Clamp any input to 0..1 (bad/NaN → 0). Pure — exported for unit tests + reuse. */
@@ -84,6 +86,7 @@ function load(): Settings {
       showFps: typeof p.showFps === 'boolean' ? p.showFps : d.showFps,
       cinematic: typeof p.cinematic === 'boolean' ? p.cinematic : d.cinematic,
       depth3d: typeof p.depth3d === 'boolean' ? p.depth3d : d.depth3d,
+      chars3d: typeof p.chars3d === 'boolean' ? p.chars3d : d.chars3d,
       voice: typeof p.voice === 'boolean' ? p.voice : d.voice,
       volMaster: p.volMaster === undefined ? d.volMaster : clamp01(p.volMaster),
       volMusic: p.volMusic === undefined ? d.volMusic : clamp01(p.volMusic),
@@ -122,6 +125,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
     showFps: !!next.showFps,
     cinematic: next.cinematic === undefined ? true : !!next.cinematic,
     depth3d: next.depth3d === undefined ? true : !!next.depth3d,
+    chars3d: next.chars3d === undefined ? true : !!next.chars3d,
     voice: next.voice === undefined ? true : !!next.voice,
     volMaster: next.volMaster === undefined ? 1 : clamp01(next.volMaster),
     volMusic: next.volMusic === undefined ? 0.8 : clamp01(next.volMusic),
