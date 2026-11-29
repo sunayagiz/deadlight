@@ -20,6 +20,10 @@ const base = (over: Partial<Settings> = {}): Settings => ({
   showFps: false,
   cinematic: true,
   voice: true,
+  volMaster: 1,
+  volMusic: 0.8,
+  volSfx: 1,
+  volVoice: 1,
   ...over,
 });
 

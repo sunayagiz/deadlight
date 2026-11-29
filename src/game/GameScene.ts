@@ -87,6 +87,7 @@ import { FOLLOW_TAU, LEAD_TAU, ZOOM_MIN_FACTOR, ZOOM_TAU, baseZoom, cursorLead, 
 import { PROP_KEY, ROOMS, propFit, scatterDecals } from './decor';
 import { ContentFx } from './contentfx';
 import { VOICE_KEYS, VoiceDirector } from './voices';
+import { DPAD_CHAT, GamepadPoller, type PadState } from './gamepad';
 import { ChatWheel } from './chatwheel';
 import { createGuest } from '../net/net';
 import { createPlayer } from '../sim/state';
@@ -380,7 +381,7 @@ export class GameScene extends Phaser.Scene {
   private perfZeds = 0;
   // Accessibility settings (render-layer, localStorage). Loaded once in create()
   // — they change only in the lobby, never mid-run, so no netcode/determinism risk.
-  private settings: Settings = { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false, cinematic: true, voice: true };
+  private settings: Settings = { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false, cinematic: true, voice: true, volMaster: 1, volMusic: 0.8, volSfx: 1, volVoice: 1 };
   // Captions: a small pooled stack of fading lines under the HUD for key audio cues.
   private captionRoot!: Phaser.GameObjects.Container;
   private captionLines: { t: Phaser.GameObjects.Text; life: number; max: number }[] = [];
@@ -458,6 +459,11 @@ export class GameScene extends Phaser.Scene {
   private runStartMs = 0;
   private questDone = false; // #35 part 6 sets it
   private voices!: VoiceDirector; // #35 survivor voices + quick-chat bubbles
+  private pad = new GamepadPoller(); // #35 gamepad
+  private padAim = { x: 1, y: 0 };
+  private padAimT = 0; // seconds the pad keeps owning the aim after it last aimed / fired
+  private padFocus = 0; // focused shop cell / draft card / button while a pad drives a menu
+  private padFocusG?: Phaser.GameObjects.Graphics;
   private wheel!: ChatWheel;
   private reconnect: { since: number; next: number; busy: boolean; fails: number; ended: boolean } | null = null;
   private reconnectText?: Phaser.GameObjects.Text;
@@ -745,6 +751,7 @@ export class GameScene extends Phaser.Scene {
     }
     if (qs.has('power')) this.state.powerOn = true; // ?power — lights on from the start
     if (qs.has('mute')) this.sound.mute = true; // ?mute — automated checks run the whole audio graph silently
+    this.sound.volume = this.settings.volMaster; // #35 master volume
     if (qs.has('diag')) {
       // ?diag — print any runtime error on screen (WebKit / simulator checks have no console)
       const box = this.add.text(8, 120, '', { fontFamily: 'monospace', fontSize: '11px', color: '#ff5050', backgroundColor: '#000000c0', wordWrap: { width: 900 } }).setScrollFactor(0).setDepth(DEPTH_HUD + 5);
@@ -1182,6 +1189,8 @@ export class GameScene extends Phaser.Scene {
         return typeof AudioBuffer !== 'undefined' && b instanceof AudioBuffer ? b : null;
       });
       this.scape = new Soundscape(this.eng);
+      this.eng.sfxLevel = this.settings.volSfx; // #35 volume sliders
+      this.eng.voiceLevel = this.settings.volVoice;
       const clutter = new Set(map.clutter.map((c) => `${c.x},${c.y},${c.w},${c.h}`));
       this.tallWalls = map.walls.filter((w) => !clutter.has(`${w.x},${w.y},${w.w},${w.h}`));
       this.eng.setOcclusion((x, y) => !segmentClear(this.earPos, { x, y }, this.audioSolids));
@@ -2345,6 +2354,8 @@ export class GameScene extends Phaser.Scene {
       throwKey: `thr_${me.throwKind ?? 'frag'}`,
     });
     this.touch.apply(input, this.local().pos);
+    const pad = this.pad.poll();
+    this.applyPad(pad, input, dt);
     const tgt = this.touch.target;
     this.hitMarkT = Math.max(0, this.hitMarkT - dt);
     const hit = this.hitMarkT > 0;
@@ -2510,6 +2521,8 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     tickTipQueue(this.tipQueue, dt);
+    // the perk draft fills the top half: its tip moves to the bottom edge instead of over the title
+    this.tipText.setY(place(this.lay, s.perkDraft ? 'bc' : 'tc', 480, s.perkDraft ? 506 : 122).y);
     const cur = this.tipQueue.current;
     if (cur) {
       // fade out over the last 0.6 s so dismissal reads as intentional, not a pop
@@ -2551,9 +2564,10 @@ export class GameScene extends Phaser.Scene {
     this.tensionVol = lerpTo(this.tensionVol, tensionTarget, dt, 0.7);
     this.bedVol = lerpTo(this.bedVol, bedTarget, dt, 0.7);
     const tension = this.tensionMusic as (Phaser.Sound.BaseSound & { setVolume?: (v: number) => void }) | undefined;
-    if (tension && tension.isPlaying && tension.setVolume) tension.setVolume(this.tensionVol);
+    const mus = this.settings.volMusic; // #35 music slider
+    if (tension && tension.isPlaying && tension.setVolume) tension.setVolume(this.tensionVol * mus);
     const bed = this.sound.get('music') as (Phaser.Sound.BaseSound & { setVolume?: (v: number) => void }) | null;
-    if (bed && bed.isPlaying && bed.setVolume) bed.setVolume(this.bedVol);
+    if (bed && bed.isPlaying && bed.setVolume) bed.setVolume(this.bedVol * mus);
   }
 
   /**
@@ -3157,6 +3171,105 @@ reconnecting… ${left}s`).setVisible(true);
           r.next = this.time.now + 2500;
         });
     }
+  }
+
+  /**
+   * #35 gamepad → the same PlayerInput keyboard and touch produce. Menus (shop, perk
+   * draft, pause / game-over buttons) take the D-pad + A; play takes the sticks.
+   */
+  private applyPad(pad: PadState | null, input: PlayerInput, dt: number): void {
+    this.padFocusG?.clear();
+    if (!pad) return;
+    const lp = this.local();
+    const d = pad.down;
+    if (d.has('start') && !this.state.gameOver) this.setPaused(!this.paused);
+    // modal button screens (pause, game over, host left): D-pad walks the buttons, A presses
+    const modalBtns = this.tapTargets.filter((t) => this.tapLive(t) && (t.modal || this.state.gameOver || this.paused || !!this.reconnect));
+    if ((this.paused || this.state.gameOver || this.reconnect?.ended) && modalBtns.length) {
+      this.padFocus = Math.max(0, Math.min(modalBtns.length - 1, this.padFocus + (d.has('right') || d.has('down') ? 1 : 0) - (d.has('left') || d.has('up') ? 1 : 0)));
+      const t = modalBtns[this.padFocus];
+      this.drawPadFocus(GameScene.boundsRect(t.obj));
+      if (d.has('a')) t.onTap();
+      input.fire = false;
+      return;
+    }
+    // movement + aim
+    if (pad.moveX || pad.moveY) {
+      input.moveX = pad.moveX;
+      input.moveY = pad.moveY;
+      if (pad.sprint) input.sprint = true;
+    }
+    this.padAimT = Math.max(0, this.padAimT - dt);
+    if (pad.aimX || pad.aimY) {
+      const m = Math.hypot(pad.aimX, pad.aimY);
+      this.padAim = { x: pad.aimX / m, y: pad.aimY / m };
+      this.padAimT = 2;
+    } else if (pad.fire) {
+      this.padAimT = 2;
+      const t = this.touchAimTarget(this.padAim.x, this.padAim.y, 'auto', null); // R2 alone = shoot the nearest one you can see
+      if (t) {
+        const dx = t.x - lp.pos.x;
+        const dy = t.y - lp.pos.y;
+        const m = Math.hypot(dx, dy) || 1;
+        this.padAim = { x: dx / m, y: dy / m };
+      }
+    } else if ((pad.moveX || pad.moveY) && this.padAimT > 0) {
+      const m = Math.hypot(pad.moveX, pad.moveY);
+      this.padAim = { x: this.padAim.x + (pad.moveX / m - this.padAim.x) * 0.2, y: this.padAim.y + (pad.moveY / m - this.padAim.y) * 0.2 };
+    }
+    if (this.padAimT > 0) {
+      input.aimWorldX = lp.pos.x + this.padAim.x * 300;
+      input.aimWorldY = lp.pos.y + this.padAim.y * 300;
+      input.fire = pad.fire;
+    }
+    // perk draft: left / right picks a card, A takes it, X rerolls
+    if (this.state.perkDraft) {
+      const n = this.state.perkDraft.length;
+      this.padFocus = (this.padFocus + n + (d.has('right') ? 1 : 0) - (d.has('left') ? 1 : 0)) % Math.max(1, n);
+      const c = this.draftHit[this.padFocus];
+      if (c) this.drawPadFocus(this.fromBase(c));
+      if (d.has('a')) this.inputCollector.requestPerk(this.padFocus);
+      if (d.has('x') && this.state.cash >= rerollCost(this.state)) this.inputCollector.requestReroll();
+      input.fire = false;
+      return;
+    }
+    // between waves: the D-pad walks the shop (two columns), A buys
+    if (this.shopRoot.visible) {
+      const n = this.shopHit.length;
+      const step = (d.has('right') ? 1 : 0) - (d.has('left') ? 1 : 0) + (d.has('down') ? 2 : 0) - (d.has('up') ? 2 : 0);
+      this.padFocus = Math.max(0, Math.min(n - 1, this.padFocus + step));
+      const c = this.shopHit[this.padFocus];
+      if (c) this.drawPadFocus(this.fromBase(c));
+      if (d.has('a') && c) {
+        if (c.def) this.placeDefense(c.def);
+        else this.inputCollector.requestBuy(c.i);
+        haptic('light');
+      }
+    } else {
+      if (d.has('a')) input.dash = true;
+      if (this.role !== 'solo') for (const [b, m] of Object.entries(DPAD_CHAT)) if (d.has(b as keyof typeof DPAD_CHAT)) input.chat = m;
+    }
+    if (d.has('b')) input.reload = true;
+    if (d.has('x')) input.use = true;
+    if (d.has('y')) input.weaponCycle = 1;
+    if (d.has('lb')) input.weaponCycle = -1;
+    if (d.has('rb')) input.ability = true;
+    if (d.has('select') && this.role !== 'solo') input.ping = { x: lp.pos.x + this.padAim.x * 260, y: lp.pos.y + this.padAim.y * 260 };
+    if (d.has('lt')) {
+      const t = this.touchAimTarget(this.padAim.x, this.padAim.y, 'auto', null);
+      input.throwAt = t ? { x: t.x, y: t.y } : { x: lp.pos.x + this.padAim.x * 260, y: lp.pos.y + this.padAim.y * 260 };
+    }
+  }
+
+  /** A shop / draft hit rect (base 960×540 coords in an 'mc'-pinned container) → screen design coords. */
+  private fromBase(r: { x0: number; y0: number; x1: number; y1: number }): Rect {
+    const o = anchorOffset(this.lay, 'mc');
+    return { x0: r.x0 + o.dx, y0: r.y0 + o.dy, x1: r.x1 + o.dx, y1: r.y1 + o.dy };
+  }
+
+  private drawPadFocus(r: Rect): void {
+    if (!this.padFocusG) this.padFocusG = this.add.graphics().setScrollFactor(0).setDepth(DEPTH_HUD + 8);
+    this.padFocusG.clear().lineStyle(3, 0xffc46a, 0.95).strokeRoundedRect(r.x0 - 3, r.y0 - 3, r.x1 - r.x0 + 6, r.y1 - r.y0 + 6, 10);
   }
 
   /** #35 weapon mastery: the camo tint of this weapon (saved kills + this run's), 0 = none yet. */

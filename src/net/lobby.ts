@@ -5,6 +5,7 @@ import { getProfile, getSelectedLoadout, isUnlocked, mergeProfile, rawProfile, s
 import { PROGRESS_CSS, levelStrip, progressFlow, transferHtml, wireTransfer } from './lobbyProgress';
 import { LOADOUT_LEVEL, levelFromXp, styleItem } from '../game/progress/levels';
 import { loadProgress } from '../game/progress/store';
+import { GamepadPoller } from '../game/gamepad';
 import { COLORBLIND_LABEL, cycleColorblind, getSettings, setSettings } from '../game/settings';
 import { resetTips } from '../game/tips';
 import type { Difficulty, GameMode } from '../sim/types';
@@ -55,6 +56,7 @@ const CSS = `
 #lobby button.primary:hover{background:linear-gradient(180deg,#ffc872,#ee9a36)}
 #lobby button.ghost{background:rgba(10,14,20,.45);color:#aab3bf;border-color:rgba(255,255,255,.08)}
 #lobby button:disabled{opacity:.45}
+#lobby .padfocus{outline:2px solid #ffc46a;outline-offset:2px}
 #lobby input{width:100%;box-sizing:border-box;padding:12px;margin:8px 0;background:rgba(4,6,9,.8);border:1px solid rgba(255,255,255,.14);border-radius:12px;color:#f3eee6;font-family:Rajdhani,Menlo,sans-serif;font-weight:700;font-size:30px;letter-spacing:14px;text-align:center;text-transform:uppercase}
 #lobby .code{font-size:52px;font-weight:700;letter-spacing:16px;padding-left:16px;color:#ffc46a;margin:12px 0;text-shadow:0 0 22px rgba(255,170,80,.35)}
 #lobby .msg{color:#9aa4b2;font-size:14px;margin:10px 0;min-height:18px;letter-spacing:1px}
@@ -129,6 +131,78 @@ async function shareInvite(code: string): Promise<string> {
 
 const myTitle = (): string => styleItem('title', loadProgress().style.title).name;
 
+/**
+ * #35: drive the lobby with a gamepad — D-pad / left stick jumps to the nearest button in
+ * that direction, A presses it, B goes back. Returns a stop function.
+ */
+function padNav(root: HTMLElement): () => void {
+  const poller = new GamepadPoller();
+  let focused: HTMLElement | null = null;
+  let stickCd = 0;
+  let raf = 0;
+  const candidates = (): HTMLElement[] =>
+    Array.from(root.querySelectorAll<HTMLElement>('button:not([disabled]), input[type=range]')).filter((b) => b.offsetParent !== null);
+  const center = (e: HTMLElement) => {
+    const r = e.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  };
+  const focus = (e: HTMLElement | null) => {
+    focused?.classList.remove('padfocus');
+    focused = e;
+    if (e) {
+      e.classList.add('padfocus');
+      e.scrollIntoView({ block: 'nearest' });
+    }
+  };
+  const move = (dx: number, dy: number) => {
+    const all = candidates();
+    if (!focused || !all.includes(focused)) return focus(all[0] ?? null);
+    const c = center(focused);
+    let best: HTMLElement | null = null;
+    let bs = Infinity;
+    for (const e of all) {
+      if (e === focused) continue;
+      const p = center(e);
+      const vx = p.x - c.x;
+      const vy = p.y - c.y;
+      const along = vx * dx + vy * dy;
+      if (along <= 4) continue;
+      const score = along + Math.abs(vx * dy - vy * dx) * 2.2; // prefer straight ahead
+      if (score < bs) {
+        bs = score;
+        best = e;
+      }
+    }
+    if (best) focus(best);
+  };
+  const tick = () => {
+    const s = poller.poll();
+    if (s) {
+      const d = s.down;
+      stickCd = Math.max(0, stickCd - 1);
+      let dx = (d.has('right') ? 1 : 0) - (d.has('left') ? 1 : 0);
+      let dy = (d.has('down') ? 1 : 0) - (d.has('up') ? 1 : 0);
+      if (!dx && !dy && stickCd === 0 && Math.hypot(s.moveX, s.moveY) > 0.6) {
+        if (Math.abs(s.moveX) > Math.abs(s.moveY)) dx = Math.sign(s.moveX);
+        else dy = Math.sign(s.moveY);
+        stickCd = 14;
+      }
+      if (dx || dy) {
+        if (focused instanceof HTMLInputElement && dx) {
+          focused.value = String(Math.max(0, Math.min(100, Number(focused.value) + dx * 5)));
+          focused.dispatchEvent(new Event('input'));
+        } else move(dx, dy);
+      }
+      if (d.has('a') && focused) focused.click();
+      if (d.has('b')) (root.querySelector('#back') as HTMLElement | null)?.click();
+      if (!focused || !root.contains(focused)) focus(candidates()[0] ?? null);
+    }
+    raf = requestAnimationFrame(tick);
+  };
+  raf = requestAnimationFrame(tick);
+  return () => cancelAnimationFrame(raf);
+}
+
 export function showLobby(opts: { join?: string } = {}): Promise<GameConfig> {
   return new Promise((resolve) => {
     const style = document.createElement('style');
@@ -148,7 +222,9 @@ export function showLobby(opts: { join?: string } = {}): Promise<GameConfig> {
     let mode: GameMode = 'endless';
     let difficulty: Difficulty = savedDifficulty();
 
+    const stopPad = padNav(root);
     const done = (cfg: GameConfig) => {
+      stopPad();
       (window as unknown as { __deadlightJoin?: unknown }).__deadlightJoin = undefined; // links no longer reach a closed lobby
       root.remove();
       style.remove();
@@ -242,6 +318,7 @@ export function showLobby(opts: { join?: string } = {}): Promise<GameConfig> {
         ['X', 'Zed-Time (slow enemies when the meter is full)'],
         ['R', 'reload · restart after death'],
         ['Esc / P', 'pause'],
+        ['Gamepad', 'sticks move + aim · R2 fire (auto-aim) · L2 throw · A dash · X use · B reload · Y/L1 weapons · R1 Zed · D-pad quick chat'],
       ];
       const controls = touch ? touchControls : keyControls;
       const rows = controls
@@ -276,7 +353,14 @@ export function showLobby(opts: { join?: string } = {}): Promise<GameConfig> {
         const s = getSettings();
         const pct = (n: number) => `${Math.round(n * 100)}%`;
         root.innerHTML = `<div class="box"><h1 style="font-size:24px">SETTINGS</h1>
-          <div class="sub" style="margin:-2px 0 14px">ACCESSIBILITY</div>
+          <div class="sub" style="margin:-2px 0 14px">SOUND · ACCESSIBILITY</div>
+          ${(['volMaster', 'volMusic', 'volSfx', 'volVoice'] as const)
+            .map(
+              (k) => `<div class="set col"><div class="srow"><span class="sname">${{ volMaster: 'Master volume', volMusic: 'Music', volSfx: 'Effects', volVoice: 'Voices' }[k]}</span>
+            <span class="sval" id="${k}V">${pct(s[k])}</span></div>
+            <input type="range" id="${k}" min="0" max="100" step="5" value="${Math.round(s[k] * 100)}"></div>`,
+            )
+            .join('')}
           <div class="set"><span class="sname">Colour-blind mode</span>
             <button id="cb">${COLORBLIND_LABEL[s.colorblind]}</button></div>
           <div class="set"><span class="sname">Captions</span>
@@ -334,6 +418,13 @@ export function showLobby(opts: { join?: string } = {}): Promise<GameConfig> {
           root.querySelector('#shakeV')!.textContent = `${shake.value}%`;
         });
         wireTransfer(root, rawProfile, mergeProfile); // #35 save transfer
+        for (const k of ['volMaster', 'volMusic', 'volSfx', 'volVoice'] as const) {
+          const el = root.querySelector(`#${k}`) as HTMLInputElement;
+          el.addEventListener('input', () => {
+            setSettings({ [k]: Number(el.value) / 100 });
+            root.querySelector(`#${k}V`)!.textContent = `${el.value}%`;
+          });
+        }
         const flash = root.querySelector('#flash') as HTMLInputElement;
         flash.addEventListener('input', () => {
           setSettings({ flash: Number(flash.value) / 100 });
