@@ -26,8 +26,10 @@ export interface QuestFxHost {
   sfx(key: string, vol: number, rate?: number, at?: { x: number; y: number }): void;
 }
 
-const PART_KEY: Record<QuestPartKind, string> = { fuse: 'q_fuse', antenna: 'q_antenna', circuit: 'q_circuit', tripod: 'q_tripod', barrel: 'q_barrel' };
-const PART_LEN: Record<QuestPartKind, number> = { fuse: 30, antenna: 34, circuit: 30, tripod: 34, barrel: 38 };
+const PART_KEY: Record<QuestPartKind, string> = { fuse: 'q_fuse', antenna: 'q_antenna', circuit: 'q_circuit', tripod: 'q_tripod', barrel: 'q_barrel', coupler: 'q_coupler', brakes: 'q_brakes', battery: 'q_battery' };
+const PART_LEN: Record<QuestPartKind, number> = { fuse: 30, antenna: 34, circuit: 30, tripod: 34, barrel: 38, coupler: 36, brakes: 32, battery: 34 };
+/** #45 each quest's set pieces: what you turn (valves / switch levers) and what you hold (transmitter / rescue car). */
+const SET_ART = { signal: { valve: 'q_valve', valveLen: 54, tx: 'q_transmitter', txLen: 70 }, lasttrain: { valve: 'q_lever', valveLen: 58, tx: 'q_railcar', txLen: 190 } } as const;
 
 const fit = (img: Phaser.GameObjects.Image, len: number) => img.setScale(len / Math.max(img.width, img.height));
 
@@ -65,8 +67,10 @@ export class QuestFx {
     sc.add.image(q.bench.x + 6, q.bench.y + 8, 'light_glow').setTint(0x000000).setAlpha(0.75).setDisplaySize(100, 100).setDepth(h.depthFloor + 0.3);
     this.bench = fit(sc.add.image(q.bench.x, q.bench.y, 'q_bench').setDepth(h.depthFloor + 0.42), 74);
     h.stack?.(this.bench, 0.3);
-    for (const v of q.valves) this.valves.push(fit(sc.add.image(v.x, v.y, 'q_valve').setDepth(h.depthFloor + 0.35), 54));
-    this.tx = fit(sc.add.image(q.tx.x, q.tx.y, 'q_transmitter').setDepth(h.depthFloor + 0.5).setVisible(false), 70);
+    const art = SET_ART[q.kind ?? 'signal'];
+    for (const v of q.valves) this.valves.push(fit(sc.add.image(v.x, v.y, art.valve).setDepth(h.depthFloor + 0.35), art.valveLen));
+    this.tx = fit(sc.add.image(q.tx.x, q.tx.y, art.tx).setDepth(h.depthFloor + 0.5).setVisible(false), art.txLen);
+    if (q.kind === 'lasttrain') h.stack?.(this.tx, 0.42); // #45 the rescue car stands on the siding
   }
 
   update(s: GameState, me: PlayerState): void {
@@ -102,7 +106,7 @@ export class QuestFx {
     // valves: spin with the turn, a ring shows how far
     q.valves.forEach((v, i) => {
       const img = this.valves[i];
-      img.setRotation(v.turn * Math.PI * 2.5);
+      img.setRotation(q.kind === 'lasttrain' ? v.turn * (Math.PI / 2) : v.turn * Math.PI * 2.5); // a lever is thrown, a valve spun
       if (q.step !== 'valves') return;
       const done = v.turn >= 1;
       this.h.steady(v.x, v.y, 120, done ? 0.7 : 0.45 + 0.2 * pulse, done ? 0x7dffa0 : 0xff6a4a);
@@ -116,7 +120,8 @@ export class QuestFx {
     if (vdone > this.prevValves) this.h.sfx('steam_1', 0.8, 0.8, q.valves[0]);
     this.prevValves = vdone;
     // the transmitter: in the vault from the moment you reach it
-    const txOn = ['defend', 'boss', 'evac', 'done'].includes(q.step);
+    // the transmitter appears when you reach it; the rescue car is on its siding all along
+    const txOn = q.kind === 'lasttrain' || ['defend', 'boss', 'evac', 'done'].includes(q.step);
     this.tx?.setVisible(txOn);
     if (txOn) {
       const blink = Math.sin(t * BLINK_SLOW) > 0;

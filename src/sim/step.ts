@@ -1,3 +1,4 @@
+import { updateTrain } from './train';
 import { updateBosses } from './bosses';
 import { updateCodTimers, updateInteractions, updatePowerups } from './cod';
 import { updateCombat } from './combat';
@@ -125,6 +126,7 @@ export function stepSim(
   updateBullets(state, dt, zs); // hostile projectiles slow; player bullets keep full dt
   updateThrown(state, solids, dt); // #35 grenades fly / bounce / go off (blasts resolve before combat clears the dead)
   updateHazards(state, dt * zs); // #35 fire + acid pools
+  updateTrain(state, dt); // #45 the metro's live line (its kills resolve in combat below)
   updateCombat(state, dt, rng, zs); // enemy contact DPS slows; bullet hits/kills/cash stay full-rate
   updatePowerups(state, dt); // pick up dropped power-ups
   updateLoot(state, dt);

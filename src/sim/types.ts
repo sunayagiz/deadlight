@@ -139,7 +139,7 @@ export interface PlayerState {
 
 /** #35 — the main quest "THE SIGNAL". */
 export type QuestStep = 'power' | 'parts' | 'build' | 'valves' | 'vault' | 'defend' | 'boss' | 'evac' | 'done';
-export type QuestPartKind = 'fuse' | 'antenna' | 'circuit' | 'tripod' | 'barrel';
+export type QuestPartKind = 'fuse' | 'antenna' | 'circuit' | 'tripod' | 'barrel' | 'coupler' | 'brakes' | 'battery'; // #45 + LAST TRAIN's coupling parts
 export interface QuestPart {
   kind: QuestPartKind;
   x: number;
@@ -147,6 +147,8 @@ export interface QuestPart {
   got: boolean;
 }
 export interface QuestState {
+  kind?: 'signal' | 'lasttrain'; // #45 which main quest (absent = THE SIGNAL)
+  evac?: { x: number; y: number } | null; // #45 where the escape is (absent = the map's extraction point)
   step: QuestStep;
   parts: QuestPart[];
   bench: { x: number; y: number };
@@ -159,6 +161,25 @@ export interface QuestState {
   bossId: number;
   turretKits: number; // sentry turrets built and not yet placed
   turretBuilt: boolean;
+}
+
+/** #45 the metro's live line (px): where the train runs, tunnel mouth to tunnel mouth. */
+export interface TrackDef {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+}
+
+/** #45 the train on the live line. `x` is its front; the cars trail behind it (against `dir`). */
+export interface TrainState {
+  phase: 'idle' | 'warn' | 'pass';
+  t: number; // seconds left in idle / warn
+  x: number;
+  dir: 1 | -1;
+  n: number; // passes so far (alternates the direction)
+  hit: number[]; // enemy ids this pass already struck
+  hitP: number[]; // player slots this pass already struck
 }
 
 /** #35 — a quick-chat line said this tick (rolling log; the render pops a bubble + voice). */
@@ -550,6 +571,10 @@ export interface GameState {
   chats: ChatEvent[]; // #35 rolling quick-chat log
   nextChatId: number;
   quest: QuestState | null; // #35 the main quest (endless mode on the Facility), null when off
+  /** #45 the metro's live line: the train's timer / warning / pass (null until wave 3; absent off the metro) */
+  train?: TrainState | null;
+  /** #45 the live line itself (static, from the map — never in snapshots) */
+  track?: TrackDef | null;
   // ── B10: host-side lag compensation ──
   lagHistory?: LagHistory; // rolling enemy-position history (host-only; NOT serialized — snapshot() skips it). Absent on guests (they never run the sim / hit test).
 }

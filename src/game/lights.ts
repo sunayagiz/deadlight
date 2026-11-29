@@ -240,6 +240,10 @@ function metroLights(): WorldLight[] {
     L(104, 56, 480, AMBER, 0.6, 'power'),
     L(124, 56, 480, AMBER, 0.6, 'power'),
     L(134, 56, 480, AMBER, 0.6, 'power'),
+    // #45 THE SIDING — red alarm lamps either end; a work lamp over the rescue car with power
+    L(58, 61, 300, EMERGENCY, 0.55, 'always', 'pulse'),
+    L(86, 61, 300, EMERGENCY, 0.55, 'always', 'pulse'),
+    L(72, 61, 420, AMBER, 0.55, 'power'),
   ];
   // the platforms: a red emergency bulb every so often; with power a row of sodium lamps
   // down each platform and work lamps strung over the track bed. The colonnade's pillars
