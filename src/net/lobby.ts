@@ -1,7 +1,10 @@
 import { dailySeedString } from '../sim/rng';
 import { todayYYYYMMDD } from '../game/scores';
 import { LOADOUTS, getLoadout } from '../game/loadouts';
-import { getProfile, getSelectedLoadout, isUnlocked, selectLoadout, spend, unlock } from '../game/profile';
+import { getProfile, getSelectedLoadout, isUnlocked, mergeProfile, rawProfile, selectLoadout, spend, unlock } from '../game/profile';
+import { PROGRESS_CSS, levelStrip, progressFlow, transferHtml, wireTransfer } from './lobbyProgress';
+import { LOADOUT_LEVEL, levelFromXp } from '../game/progress/levels';
+import { loadProgress } from '../game/progress/store';
 import { COLORBLIND_LABEL, cycleColorblind, getSettings, setSettings } from '../game/settings';
 import { resetTips } from '../game/tips';
 import type { Difficulty, GameMode } from '../sim/types';
@@ -99,7 +102,12 @@ const CSS = `
 export function showLobby(): Promise<GameConfig> {
   return new Promise((resolve) => {
     const style = document.createElement('style');
-    style.textContent = CSS;
+    style.textContent = CSS + PROGRESS_CSS;
+    // #35: loadouts a level has opened are yours (currency stays the early shortcut)
+    {
+      const lv = levelFromXp(loadProgress().xp).level;
+      for (const [id, need] of Object.entries(LOADOUT_LEVEL)) if (lv >= need && !isUnlocked(id)) unlock(id);
+    }
     document.head.appendChild(style);
     const root = document.createElement('div');
     root.id = 'lobby';
@@ -130,6 +138,7 @@ export function showLobby(): Promise<GameConfig> {
 
     const menu = () => {
       root.innerHTML = `<div class="box"><h1>DEADLIGHT</h1><div class="sub">CO-OP ZOMBIE SURVIVAL · UP TO 4</div>
+        ${levelStrip()}
         <div class="grid">
         <button id="mode">◎ MODE · ${MODE_LABEL[mode]}</button>
         <button id="diff">☠ ${DIFFICULTY[difficulty].label}</button>
@@ -138,9 +147,10 @@ export function showLobby(): Promise<GameConfig> {
         <button id="daily">☠ DAILY CHALLENGE</button>
         <button id="host">⌂ HOST GAME</button>
         <button id="join">⇲ JOIN GAME</button>
+        <button class="ghost" id="progress">▲ PROGRESS</button>
         <button class="ghost" id="loadouts">⚙ LOADOUTS · ${getLoadout(getSelectedLoadout()).name}</button>
         <button class="ghost" id="settings">⚙ SETTINGS</button>
-        <button class="ghost wide" id="howto">⚑ HOW TO PLAY</button>
+        <button class="ghost" id="howto">⚑ HOW TO PLAY</button>
         </div>
         <div class="sub" style="margin:10px 0 0">SEED · ${dailySeedString(todayYYYYMMDD())}</div></div>`;
       const loadout = getSelectedLoadout();
@@ -164,6 +174,7 @@ export function showLobby(): Promise<GameConfig> {
       root.querySelector('#host')!.addEventListener('click', hostFlow);
       root.querySelector('#join')!.addEventListener('click', joinFlow);
       root.querySelector('#loadouts')!.addEventListener('click', loadoutFlow);
+      root.querySelector('#progress')!.addEventListener('click', () => progressFlow(root, menu));
       root.querySelector('#settings')!.addEventListener('click', settingsFlow);
       root.querySelector('#howto')!.addEventListener('click', howToFlow);
     };
@@ -252,6 +263,7 @@ export function showLobby(): Promise<GameConfig> {
           <div class="set col"><div class="srow"><span class="sname">Flash · red damage</span>
             <span class="sval" id="flashV">${pct(s.flash)}</span></div>
             <input type="range" id="flash" min="0" max="100" step="5" value="${Math.round(s.flash * 100)}"></div>
+          ${transferHtml()}
           <button class="ghost" id="back" style="margin-top:14px">← back</button></div>`;
         root.querySelector('#back')!.addEventListener('click', menu);
         root.querySelector('#cb')!.addEventListener('click', () => {
@@ -283,6 +295,7 @@ export function showLobby(): Promise<GameConfig> {
           setSettings({ shake: Number(shake.value) / 100 });
           root.querySelector('#shakeV')!.textContent = `${shake.value}%`;
         });
+        wireTransfer(root, rawProfile, mergeProfile); // #35 save transfer
         const flash = root.querySelector('#flash') as HTMLInputElement;
         flash.addEventListener('input', () => {
           setSettings({ flash: Number(flash.value) / 100 });
@@ -303,7 +316,7 @@ export function showLobby(): Promise<GameConfig> {
           ? `<span class="tag on">✓ ACTIVE</span>`
           : owned
             ? `<button data-select="${l.id}">SELECT</button>`
-            : `<button data-unlock="${l.id}">☠ ${l.cost}</button>`;
+            : `<button data-unlock="${l.id}">☠ ${l.cost}</button>${LOADOUT_LEVEL[l.id] ? `<div class="tag lock" style="margin-top:4px;text-align:center">OR LV ${LOADOUT_LEVEL[l.id]}</div>` : ''}`;
         return `<div class="lo${active ? ' sel' : ''}">
           <div><div class="lname">${l.name}</div><div class="ldesc">${l.desc}</div></div>
           <div class="lact">${act}</div></div>`;

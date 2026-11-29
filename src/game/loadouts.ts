@@ -10,7 +10,7 @@
  */
 
 import { effectiveMaxHp, type PerkId } from '../sim/perks';
-import type { GameState, PlayerState, WeaponId } from '../sim/types';
+import type { GameState, MachinePerk, PlayerState, ThrowKind, WeaponId } from '../sim/types';
 import { WEAPONS } from '../sim/weapons';
 
 export interface Loadout {
@@ -22,6 +22,8 @@ export interface Loadout {
   startPerks?: Partial<Record<PerkId, number>>; // seeded into the shared perk levels
   maxHpBonus?: number; // flat max-HP added (applied via the vigor mechanism, 25/stack)
   selfReviveBonus?: number; // extra self-revive charges granted to the applied player
+  startThrows?: { kind: ThrowKind; n: number }; // #35: what the THROW slot starts with
+  startDrinks?: MachinePerk[]; // #35: machine perks you start the run with
 }
 
 /**
@@ -61,6 +63,23 @@ export const LOADOUTS: Loadout[] = [
     startWeapons: ['pistol', 'katana'],
     startPerks: { regen: 1 },
     selfReviveBonus: 1,
+  },
+  // #35 — opened by level (or bought early with currency)
+  {
+    id: 'demolition',
+    name: 'DEMOLITION',
+    desc: 'RPG + Pistol, 4 frags. Make room.',
+    cost: 400,
+    startWeapons: ['rpg', 'pistol'],
+    startThrows: { kind: 'frag', n: 4 },
+  },
+  {
+    id: 'marksman',
+    name: 'MARKSMAN',
+    desc: 'Machine Gun + Pistol, starts with DEADEYE (30% headshots).',
+    cost: 500,
+    startWeapons: ['machinegun', 'pistol'],
+    startDrinks: ['deadeye'],
   },
 ];
 
@@ -104,4 +123,9 @@ export function applyLoadout(state: GameState, p: PlayerState, id: string): void
   // start full at the (possibly raised) effective cap; grant any extra self-revives
   p.hp = effectiveMaxHp(state, p);
   if (l.selfReviveBonus) p.selfReviveCharges += l.selfReviveBonus;
+  if (l.startThrows) {
+    p.throwKind = l.startThrows.kind;
+    p.throws = l.startThrows.n;
+  }
+  if (l.startDrinks) p.drinks = [...l.startDrinks];
 }

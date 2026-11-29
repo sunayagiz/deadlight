@@ -83,6 +83,18 @@ export function spend(n: number): boolean {
   return true;
 }
 
+/** #35 save transfer: the raw profile, and a merge that never loses anything (max currency, union of unlocks). */
+export function rawProfile(): Profile {
+  return load();
+}
+export function mergeProfile(other: unknown): void {
+  const p = load();
+  const o = (other ?? {}) as Partial<Profile>;
+  if (Number.isFinite(o.currency)) p.currency = Math.max(p.currency, Math.floor(o.currency as number));
+  if (Array.isArray(o.unlocked)) for (const id of o.unlocked) if (typeof id === 'string' && !p.unlocked.includes(id)) p.unlocked.push(id);
+  save(p);
+}
+
 /** Set the active loadout (only if it is unlocked; falls back to no-op otherwise). */
 export function selectLoadout(id: string): void {
   const p = load();
