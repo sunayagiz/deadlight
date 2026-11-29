@@ -98,7 +98,7 @@ import { benchReady, initQuest } from '../sim/quest';
 import { VOICE_KEYS, VoiceDirector } from './voices';
 import { DPAD_CHAT, GamepadPoller, type PadState } from './gamepad';
 import { ChatWheel } from './chatwheel';
-import { createGuest } from '../net/net';
+import { createGuest, createHost, successor } from '../net/net';
 import { createPlayer } from '../sim/state';
 import { setNotice } from '../sim/cod';
 import { MAX_PLAYERS } from '../config';
@@ -498,7 +498,8 @@ export class GameScene extends Phaser.Scene {
   private padFocus = 0; // focused shop cell / draft card / button while a pad drives a menu
   private padFocusG?: Phaser.GameObjects.Graphics;
   private wheel!: ChatWheel;
-  private reconnect: { since: number; next: number; busy: boolean; fails: number; ended: boolean } | null = null;
+  private reconnect: { since: number; next: number; busy: boolean; fails: number; ended: boolean; plan: 'host' | 'join' | 'old'; tried: boolean } | null = null;
+  private hiddenAt = 0; // #45 when the app went to the background (a host away too long rejoins as a guest)
   private reconnectText?: Phaser.GameObjects.Text;
   private myStyle = { tracer: [0xffb347, 0xffe8b0] as [number, number], light: 0xffcf8f, outfit: undefined as number | undefined };
   private prevSpecial: string | null = null;
@@ -1605,6 +1606,7 @@ export class GameScene extends Phaser.Scene {
    * input (still running/firing) until we come back. Host: iOS suspends us — nothing to do.
    */
   private onAppHidden(): void {
+    this.hiddenAt = Date.now(); // #45
     this.autosave(true); // #45 iOS may not let the app come back: save the run right now
     this.touch.reset();
     if (this.role === 'solo' && !this.state.gameOver) this.setPaused(true);
@@ -2719,7 +2721,7 @@ export class GameScene extends Phaser.Scene {
       }
       this.predictLocal(input, dt * GAME_SPEED);
     } else {
-      if (this.role === 'host') this.hostNet!.inputs[0] = input;
+      if (this.role === 'host') this.hostNet!.inputs[this.localIndex] = input;
       const inputs = this.role === 'host' ? this.hostNet!.inputs : [input];
       // Seeded run threads this.simRng; a normal run passes undefined so stepSim's
       // default (Math.random) kicks in — normal play is unchanged.
@@ -2739,6 +2741,9 @@ export class GameScene extends Phaser.Scene {
           this.bcastAccum = 0;
           const snap = snapshot(this.state);
           snap.nm = this.hostNet!.names; // #35 name tags
+          snap.cid = this.hostNet!.ids; // #45 the roster a new host would hand slots back by
+          snap.ep = this.hostNet!.epoch;
+          snap.hs = this.hostNet!.self;
           this.hostNet!.broadcast(snap);
         }
       }
@@ -2786,6 +2791,13 @@ export class GameScene extends Phaser.Scene {
     }
     if (!this.state.gameOver) this.progressUi.update(); // (the end screen lists them instead)
     this.voices.update(this.state, dt);
+    // #45 back from the background: a host gone longer than the guests' patience checks
+    // whether one of them took the room over, and if so joins it
+    if (this.hiddenAt && document.visibilityState === 'visible') {
+      const away = Date.now() - this.hiddenAt;
+      this.hiddenAt = 0;
+      if (this.role === 'host' && away > 4500) void this.rejoinAfterHandover();
+    }
     if (this.role === 'host') this.syncRoster();
     if (this.role === 'guest') this.guestLink();
     this.gameFeelEvents(dt);
@@ -3424,11 +3436,12 @@ export class GameScene extends Phaser.Scene {
   private syncRoster(): void {
     const net = this.hostNet!;
     const s = this.state;
-    for (let i = 1; i < MAX_PLAYERS; i++) {
+    for (let i = 0; i < MAX_PLAYERS; i++) {
+      if (i === this.localIndex) continue; // #45 the host may not be slot 0 after a hand-over
       const on = net.connected[i];
       const p = s.players[i];
       if (on && !p) {
-        const host = s.players[0];
+        const host = s.players[this.localIndex];
         while (s.players.length < i) {
           const gap = createPlayer(host.pos.x, host.pos.y, s.difficulty);
           gap.alive = false;
@@ -3442,7 +3455,7 @@ export class GameScene extends Phaser.Scene {
         p.away = false;
         if (!p.alive && p.hp <= 0) {
           // a gap slot filled by a late joiner: bring them in alive next to the host
-          Object.assign(p, createPlayer(s.players[0].pos.x + 24, s.players[0].pos.y + 18, s.difficulty));
+          Object.assign(p, createPlayer(s.players[this.localIndex].pos.x + 24, s.players[this.localIndex].pos.y + 18, s.difficulty));
         }
         setNotice(s, `P${i + 1} IS BACK`);
       } else if (p && !on && !p.away && p.alive) {
@@ -3468,7 +3481,11 @@ export class GameScene extends Phaser.Scene {
     }
     const now = this.time.now;
     if (!this.reconnect) {
-      this.reconnect = { since: now, next: now + 800, busy: false, fails: 0, ended: false };
+      // #45 the last snapshot says who takes over: the lowest connected slot that isn't the host's
+      const snap = net.latest;
+      const succ = snap ? successor(snap.players, snap.hs ?? 0, snap.cid) : -1;
+      const plan = !snap || succ < 0 ? 'old' : succ === this.localIndex ? 'host' : 'join';
+      this.reconnect = { since: now, next: now + 800, busy: false, fails: 0, ended: false, plan, tried: false };
       this.reconnectText ??= this.pin(
         this.add.text(480, 250, '', { fontFamily: DISPLAY, fontSize: '22px', color: '#ffd27a', fontStyle: 'bold', align: 'center', backgroundColor: '#05070ad8' }).setOrigin(0.5).setPadding(18, 12, 18, 12).setScrollFactor(0).setDepth(DEPTH_HUD + 6),
         'mc',
@@ -3485,11 +3502,24 @@ export class GameScene extends Phaser.Scene {
       this.relayout();
       return;
     }
-    this.reconnectText!.setText(`CONNECTION LOST
-reconnecting… ${left}s`).setVisible(true);
+    this.reconnectText!
+      .setText(r.plan === 'host' ? 'THE HOST DROPPED\ntaking over…' : r.plan === 'join' ? `THE HOST DROPPED\nfollowing the new host… ${left}s` : `CONNECTION LOST\nreconnecting… ${left}s`)
+      .setVisible(true);
+    if (r.plan === 'host' && !r.tried) {
+      // #45 we're next in line: re-open the room from our last snapshot and carry on
+      r.tried = true;
+      r.busy = true;
+      void this.becomeHost(net).then((ok) => {
+        r.busy = false;
+        if (!ok) r.plan = 'old';
+      });
+      return;
+    }
     if (!r.busy && now >= r.next) {
       r.busy = true;
-      createGuest(net.code, { title: styleItem('title', this.progress.style.title).name })
+      // following a hand-over: the new room first, then the old one (the host may just be back)
+      const ep = (net.latest?.ep ?? net.epoch) + (r.plan === 'join' && r.fails % 3 !== 2 ? 1 : 0);
+      createGuest(net.code, { title: styleItem('title', this.progress.style.title).name, epoch: ep })
         .then((n) => {
           net.destroy();
           this.guestNet = n;
@@ -3498,8 +3528,66 @@ reconnecting… ${left}s`).setVisible(true);
         .catch(() => {
           r.fails++;
           r.busy = false;
-          r.next = this.time.now + 2500;
+          r.next = this.time.now + (r.plan === 'join' ? 1500 : 2500);
         });
+    }
+  }
+
+  /**
+   * #45 host migration: the host is gone and we're next in line. Open `<CODE>-<epoch+1>`
+   * with our slot as the host's, hand every other slot back to its device id, and run the
+   * sim on from our last snapshot (a guest's state IS the host's state, a few ms old).
+   */
+  private async becomeHost(old: GuestNet): Promise<boolean> {
+    const snap = old.latest;
+    if (!snap) return false;
+    const s = this.state;
+    try {
+      const host = await createHost(old.code, {
+        self: this.localIndex,
+        ids: snap.cid,
+        epoch: (snap.ep ?? old.epoch) + 1,
+        resume: { players: s.players.length, map: this.mapId },
+      });
+      old.destroy();
+      this.guestNet = undefined;
+      this.hostNet = host;
+      this.role = 'host';
+      this.predicted = undefined;
+      (snap.nm ?? []).forEach((n, i) => (host.names[i] = n ?? ''));
+      host.names[this.localIndex] = styleItem('title', this.progress.style.title).name;
+      const gone = s.players[snap.hs ?? 0];
+      if (gone && gone !== s.players[this.localIndex]) gone.away = true; // the old host's survivor holds its spot
+      s.nextPowerUpId = Math.max(s.nextPowerUpId, ...s.powerups.map((p) => p.id + 1)); // (not in snapshots)
+      this.reconnect = null;
+      this.reconnectText?.setVisible(false);
+      setNotice(s, 'THE HOST DROPPED — YOU ARE THE HOST NOW');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * #45 the host's app was away (locked phone, a call) long enough for the guests to move
+   * on: if a guest took the room over, join it as a guest and get our survivor back.
+   */
+  private async rejoinAfterHandover(): Promise<void> {
+    const net = this.hostNet;
+    if (!net) return;
+    try {
+      const guest = await Promise.race([
+        createGuest(net.code, { title: styleItem('title', this.progress.style.title).name, epoch: net.epoch + 1 }),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), 6000)),
+      ]);
+      net.destroy();
+      this.hostNet = undefined;
+      this.guestNet = guest;
+      this.role = 'guest';
+      this.predicted = undefined;
+      this.reconnect = null;
+    } catch {
+      /* nobody took over — the guests are still ours (or will come back) */
     }
   }
 
