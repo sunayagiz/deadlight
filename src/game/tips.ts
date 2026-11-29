@@ -36,6 +36,8 @@ export const TIPS = {
   boss: 'BOSS INCOMING — a heavy hitter. Keep moving and focus fire',
   doground: "HELLHOUNDS — fast dogs incoming. Kite them, don't get cornered",
   zedtime: "Press [X] for Zed-Time — enemies slow, you don't",
+  throwable: '[G] throws a frag at the cursor — you get 2 more every wave',
+  machine: '[F] a perk machine — keep up to 4; going down costs the newest',
 } as const;
 
 export type TipId = keyof typeof TIPS;
@@ -51,6 +53,8 @@ export const TOUCH_TIPS: Partial<Record<TipId, string>> = {
   wallbuy: 'Stand at a wall gun and tap its button to buy it / refill ammo',
   power: 'Tap TURN ON POWER at the switch — unlocks Pack-a-Punch & the box',
   zedtime: "ZED is ready — tap it: enemies slow down, you don't",
+  throwable: 'Tap the grenade button to throw at the zombie you are shooting — 2 more every wave',
+  machine: 'Tap the perk machine button to drink — keep up to 4; going down costs the newest',
 };
 
 /** The tip copy for this device: touch wording where a key is named, else the default. */

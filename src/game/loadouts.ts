@@ -102,6 +102,6 @@ export function applyLoadout(state: GameState, p: PlayerState, id: string): void
     state.perks.vigor = Math.max(state.perks.vigor ?? 0, stacks);
   }
   // start full at the (possibly raised) effective cap; grant any extra self-revives
-  p.hp = effectiveMaxHp(state);
+  p.hp = effectiveMaxHp(state, p);
   if (l.selfReviveBonus) p.selfReviveCharges += l.selfReviveBonus;
 }

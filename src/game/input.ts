@@ -31,6 +31,7 @@ export class InputCollector {
   private pendingDash = false; // [Space]
   private pendingUse = false; // [F]
   private pendingAbility = false; // [X]
+  private pendingThrow = false; // [G] #35: lob the throwable at the cursor
   private buildIndex = -1; // A7 build mode: -1 = off, else index into BUILD_KINDS
   private pendingPlace: { x: number; y: number; kind: DeployableKind } | null = null; // build click since the last sample
 
@@ -46,6 +47,7 @@ export class InputCollector {
         else if (ev.code === 'KeyF') this.pendingUse = true;
         else if (ev.code === 'KeyX') this.pendingAbility = true;
         else if (ev.code === 'KeyR') this.pendingReload = true;
+        else if (ev.code === 'KeyG') this.pendingThrow = true;
       }
       if (ev.key >= '1' && ev.key <= '9') this.pendingSlot = Number(ev.key) - 1;
       else if (ev.key === 'q' || ev.key === 'Q') this.pendingCycle = -1;
@@ -134,7 +136,8 @@ export class InputCollector {
     const dash = this.pendingDash;
     const use = this.pendingUse;
     const ability = this.pendingAbility;
-    this.pendingReload = this.pendingDash = this.pendingUse = this.pendingAbility = false;
+    const throwAt = this.pendingThrow ? { x: world.x, y: world.y } : null;
+    this.pendingReload = this.pendingDash = this.pendingUse = this.pendingAbility = this.pendingThrow = false;
     return {
       moveX: (this.keys.D.isDown ? 1 : 0) - (this.keys.A.isDown ? 1 : 0),
       moveY: (this.keys.S.isDown ? 1 : 0) - (this.keys.W.isDown ? 1 : 0),
@@ -154,6 +157,7 @@ export class InputCollector {
       ping,
       place,
       reload,
+      throwAt,
       viewTick: 0, // B10: GameScene stamps this on the guest before sendInput; 0 = live/host/solo (no lag comp)
     };
   }

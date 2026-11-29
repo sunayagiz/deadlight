@@ -23,6 +23,7 @@ export interface PlayerInput {
   ping: { x: number; y: number } | null; // world point the player pinged this tick; null = no ping
   place: { x: number; y: number; kind: DeployableKind } | null; // A7: request to build a deployable at a world point; null = none
   reload: boolean; // start a reload of the equipped weapon this tick (R / tap the weapon panel); auto-reload also kicks in when empty or idle
+  throwAt?: { x: number; y: number } | null; // #35: lob the held throwable at this world point this tick (one-shot)
   viewTick: number; // B10: sim tick of the snapshot the sender was viewing when it built this input. A guest stamps its last-applied snapshot tick; the host derives per-bullet rewind (lag) from currentTick - viewTick. 0 = live/host/solo view → no rewind. Off-wire host-internal derivation; carried on the input only.
 }
 
@@ -122,6 +123,56 @@ export interface PlayerState {
   reloadW: string; // weapon id being reloaded ('' = none); a switch cancels it
   sinceFire: number; // seconds since this player last fired (drives the idle auto-reload)
   stats?: PlayerStats; // run tallies for the end-of-run awards + multi-kill callouts (created on first use)
+  // ── #35 content pack ──
+  throwKind?: ThrowKind; // the throwable in the THROW slot (frag unless a molotov / lure was bought)
+  throws?: number; // charges of it left
+  throwCd?: number; // seconds until the next throw is allowed
+  drinks?: MachinePerk[]; // machine perks this player drank (newest last; max MAX_DRINKS)
+}
+
+/** #35 — what the THROW slot holds. */
+export type ThrowKind = 'frag' | 'molotov' | 'lure';
+
+/** #35 — a thrown object in flight or at rest (host-authoritative, serialized). */
+export interface ThrownState {
+  id: number;
+  kind: ThrowKind;
+  owner: number; // thrower's slot
+  pos: Vec2;
+  vel: Vec2;
+  t: number; // seconds since it left the hand
+  flight: number; // airtime of the arc (render draws the height from t / flight)
+  landed: boolean;
+  lureT?: number; // lure: seconds of beeping left once it has landed
+}
+
+/** #35 — a ground hazard: a molotov fire pool (hurts the horde) or a boss acid pool (hurts players). */
+export type HazardKind = 'fire' | 'acid';
+export interface Hazard {
+  id: number;
+  kind: HazardKind;
+  x: number;
+  y: number;
+  r: number;
+  ttl: number; // seconds left
+  max: number; // starting ttl (render fades with ttl / max)
+  dps: number; // damage per second to whatever it hurts
+  owner: number; // player slot that lit it (kill credit), -1 = enemy
+}
+
+/** #35 — machine perks (one machine each on the map, per-player). */
+export type MachinePerk = 'ironhide' | 'quickhands' | 'lifeline' | 'hairtrigger' | 'stride' | 'deadeye';
+
+/** #35 — Pack-a-Punch element rounds. */
+export type Element = 'fire' | 'frost' | 'shock';
+
+/** #35 — a shock arc jumped between two points this tick (render log, rolling like crits). */
+export interface ZapEvent {
+  id: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
 }
 
 /** Per-player run tallies (serialized with the player; render reads them for callouts / awards). */
@@ -133,6 +184,9 @@ export interface PlayerStats {
   taken: number; // damage taken
   dealt: number; // damage dealt
   props: number; // crates smashed + barrels blown
+  wk?: Record<string, number>; // #35: kills per weapon id (or throwable kind) — mastery + challenges
+  thrown?: number; // #35: throwables used
+  drinks?: number; // #35: machine perks bought
 }
 
 /**
@@ -166,6 +220,7 @@ export interface BulletState {
   hostile: boolean; // true = enemy projectile that damages the player
   owner: number; // firing player's slot (-1 = enemy/hostile); used for life-steal credit
   wpn?: WeaponId; // render-only: which weapon fired it (energy bolts vs rockets vs incendiary pellets)
+  elem?: Element; // #35: Pack-a-Punch element carried by the round
   lag: number; // B10: ticks to rewind the enemy overlap test for this bullet (favor-the-shooter). 0 = host/solo/live-view — the unchanged current-position path. Only guest shots with a stale view get lag > 0 (clamped to LAGCOMP_HISTORY).
 }
 
@@ -196,7 +251,7 @@ export type EnemyType =
 export type AffixId = 'swift' | 'tank' | 'volatile' | 'shielded' | 'vampiric';
 
 /** A fixed buyable in the world (COD-style): doors, Mystery Box, Pack-a-Punch, wall guns, power. */
-export type InteractKind = 'mysterybox' | 'packapunch' | 'wallbuy' | 'power';
+export type InteractKind = 'mysterybox' | 'packapunch' | 'wallbuy' | 'power' | 'perkmachine';
 
 export interface Interactable {
   kind: InteractKind;
@@ -208,6 +263,7 @@ export interface Interactable {
   needsPower?: boolean; // Mystery Box / Pack-a-Punch stay dark until power is on
   boxUses?: number; // Mystery Box: spins so far (drives the teddy-bear relocate)
   homes?: { x: number; y: number }[]; // Mystery Box: the spots it can teleport between
+  perk?: MachinePerk; // #35 perk machine: the perk it sells
 }
 
 export type PowerUpKind = 'maxammo' | 'instakill' | 'nuke' | 'doublepoints' | 'firesale';
@@ -243,6 +299,10 @@ export interface EnemyState {
   affix?: AffixId; // elite modifier (stats + on-death effect); absent = a normal enemy
   maxHp?: number; // spawn HP (post-affix) — caps vampiric self-regen; present on affixed enemies
   lh?: number; // last player slot that damaged it — kill credit for the awards / multi-kill callouts
+  lw?: string; // #35: what landed that last hit (weapon id / throwable / 'fire') — mastery credit
+  burn?: number; // #35: seconds of burning left (fire element / molotov)
+  burnDps?: number;
+  chill?: number; // #35: seconds of frost slow left
 }
 
 /** Axis-aligned solid rectangle. */
@@ -402,6 +462,14 @@ export interface GameState {
   deployables: Deployable[]; // placed barricades + traps (host-authoritative, serialized)
   nextDeployableId: number;
   props: PropState[]; // breakable crates + explosive barrels (fixed set from the map; hp serialized)
+  // ── #35 content pack ──
+  thrown: ThrownState[]; // grenades / molotovs / lures in flight or on the floor
+  nextThrownId: number;
+  hazards: Hazard[]; // fire + acid pools
+  nextHazardId: number;
+  papElem: Record<string, Element>; // weapon id → element rolled at its first Pack-a-Punch
+  zaps: ZapEvent[]; // last few shock arcs (rolling, newest last)
+  nextZapId: number;
   // ── B10: host-side lag compensation ──
   lagHistory?: LagHistory; // rolling enemy-position history (host-only; NOT serialized — snapshot() skips it). Absent on guests (they never run the sim / hit test).
 }

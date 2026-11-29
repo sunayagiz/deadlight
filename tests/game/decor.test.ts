@@ -29,7 +29,13 @@ describe('room decor', () => {
 
   it('every cover block has a prop', () => {
     expect(map.clutter.length).toBeGreaterThan(20);
-    for (const c of map.clutter) expect(PROP_KEY[c.kind]).toBeTruthy();
+    for (const c of map.clutter) {
+      if (c.kind === 'machine') {
+        // #35: a perk machine block is drawn from the machine that stands on it
+        const m = map.interactables.find((it) => it.kind === 'perkmachine' && it.x === c.x + c.w / 2 && it.y === c.y + c.h / 2);
+        expect(m?.perk, `machine block at ${c.x},${c.y}`).toBeTruthy();
+      } else expect(PROP_KEY[c.kind]).toBeTruthy();
+    }
   });
 
   it('props cover their block without overhanging by more than 25%', () => {

@@ -24,6 +24,7 @@ export function mergeEdges(into: PlayerInput, older: PlayerInput | null | undefi
   if (into.banish < 0) into.banish = older.banish;
   into.ping = into.ping ?? older.ping;
   into.place = into.place ?? older.place;
+  into.throwAt = into.throwAt ?? older.throwAt ?? null;
   return into;
 }
 
@@ -41,6 +42,7 @@ export function clearEdges(i: PlayerInput): void {
   i.banish = -1;
   i.ping = null;
   i.place = null;
+  i.throwAt = null;
 }
 
 /** True when the input still carries an unconsumed one-shot. */
@@ -48,6 +50,6 @@ export function hasEdges(i: PlayerInput): boolean {
   return (
     i.dash || i.reroll || i.use || i.ability || i.reload ||
     i.weaponSlot >= 0 || i.weaponCycle !== 0 || i.buy >= 0 || i.perk >= 0 || i.banish >= 0 ||
-    i.ping !== null || i.place !== null
+    i.ping !== null || i.place !== null || !!i.throwAt
   );
 }

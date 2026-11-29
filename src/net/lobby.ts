@@ -148,6 +148,7 @@ export function showLobby(): Promise<GameConfig> {
         ['Left thumb', 'move (push far to sprint)'],
         ['Right thumb', 'hold = auto-aim the nearest zombie + fire · drag = aim yourself'],
         ['DASH', 'dodge (i-frames)'],
+        ['Grenade button', 'throw a frag / molotov / lure at what you are shooting (frags refill every wave)'],
         ['Pop-up button', 'appears next to doors / box / walls / Pack-a-Punch / power — tap it'],
         ['ZED', 'appears when the Zed-Time meter is full'],
         ['Weapon chips', 'tap to switch guns'],
@@ -161,6 +162,7 @@ export function showLobby(): Promise<GameConfig> {
         ['Mouse', 'aim · click to fire'],
         ['Shift', 'sprint'],
         ['Space', 'dash (dodge)'],
+        ['G', 'throw a frag / molotov / lure at the cursor'],
         ['1–9 / Q · E / wheel', 'switch weapons'],
         ['F', 'interact · buy (doors / box / Pack-a-Punch / walls / power)'],
         ['B', 'build (barricade / trap)'],
@@ -179,7 +181,8 @@ export function showLobby(): Promise<GameConfig> {
         <div class="howtxt">Survive endless waves of the dead. Every hit and kill earns
         shared <b>cash</b> — spend it to open <b>doors</b>, buy guns off the <b>wall</b>
         or the <b>Mystery Box</b>, flip the <b>power</b>, and <b>Pack-a-Punch</b> your
-        weapon. Every gun has a <b>magazine</b> — watch the count and reload in cover; a lucky
+        weapon (its first pack adds a <b>fire, frost or shock</b> round). Drink from the <b>perk machines</b> (up to 4;
+        going down costs the newest). Every gun has a <b>magazine</b> — watch the count and reload in cover; a lucky
         hit is a <b>headshot</b> for double damage. Between waves, <b>draft a perk</b> (rarer = more levels). Stay together:
         reviving a downed teammate beats going down alone.</div>
         <div class="msg" id="msg" style="min-height:0"></div>

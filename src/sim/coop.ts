@@ -6,6 +6,7 @@ import {
   SELF_REVIVE_TIME,
 } from '../config';
 import { statsOf } from './props';
+import { loseNewestDrink, reviveMult } from './machines';
 import { isUp, type GameState, type PlayerInput, type PlayerState } from './types';
 
 /** Put a player into the downed state (lethal hit) instead of killing outright. */
@@ -13,6 +14,7 @@ export function downPlayer(p: PlayerState): void {
   if (p.downed || !p.alive) return;
   p.downed = true;
   p.hp = 0;
+  loseNewestDrink(p); // #35: going down costs the newest machine perk
   p.bleedout = BLEEDOUT_TIME;
   p.reviveProgress = 0;
   p.vel = { x: 0, y: 0 };
@@ -50,14 +52,14 @@ export function updateRevives(state: GameState, inputs: PlayerInput[], dt: numbe
     });
 
     if (rj >= 0) {
-      p.reviveProgress += dt / REVIVE_TIME;
+      p.reviveProgress += (dt / REVIVE_TIME) * reviveMult(players[rj]);
       if (p.reviveProgress >= 1) {
         reviveUp(p);
         statsOf(players[rj]).revives += 1;
       }
     } else if (solo && p.selfReviveCharges > 0) {
       // Quick Revive: pick yourself up, slower than a teammate would, once per charge
-      p.reviveProgress += dt / SELF_REVIVE_TIME;
+      p.reviveProgress += (dt / SELF_REVIVE_TIME) * reviveMult(p);
       if (p.reviveProgress >= 1) {
         p.selfReviveCharges -= 1;
         reviveUp(p);

@@ -1,9 +1,10 @@
 import { BARRICADE_SIZE, DOOR_OPEN_RADIUS } from '../config';
 import { propSolids, type PropSpot } from './props';
-import type { Door, GameState, Interactable, SpawnZone, Wall } from './types';
+import { MACHINES } from './machines';
+import type { Door, GameState, Interactable, MachinePerk, SpawnZone, Wall } from './types';
 
 /** What a solid cover block is (the render layer draws the matching prop over it). */
-export type ClutterKind = 'car' | 'crates' | 'bench' | 'gurney' | 'planter' | 'counter' | 'barrels' | 'generator' | 'firebarrel';
+export type ClutterKind = 'car' | 'crates' | 'bench' | 'gurney' | 'planter' | 'counter' | 'barrels' | 'generator' | 'firebarrel' | 'machine';
 
 export interface MapDef {
   width: number;
@@ -148,6 +149,8 @@ export function buildMap(): MapDef {
     [122, 55, 124, 58, 'generator'], [134, 55, 136, 58, 'generator'], // generator
     [66, 17, 67, 18, 'firebarrel'], [19, 13, 20, 14, 'firebarrel'], [17, 58, 18, 59, 'firebarrel'], // burn barrels (lit)
   ];
+  // #35 perk machines: one solid cell each (cover too), drawn as the machine, used from any side
+  for (const [, mx, my] of MACHINE_SPOTS) clutter.push([mx, my, mx + 1, my + 1, 'machine']);
   for (const [a, b, d, e] of clutter) c.fill(a, b, d, e);
 
   return {
@@ -204,9 +207,27 @@ function buildProps(): PropSpot[] {
   ];
 }
 
+/** #35 — where each perk machine stands (cell coords): one per wing, LIFELINE in the lobby. */
+const MACHINE_SPOTS: [MachinePerk, number, number][] = [
+  ['lifeline', 62, 32], // lobby (no power needed)
+  ['ironhide', 8, 37], // west wing
+  ['quickhands', 136, 33], // east wing
+  ['hairtrigger', 54, 6], // grand hall
+  ['stride', 18, 8], // parking
+  ['deadeye', 60, 50], // sewer
+];
+
 /** COD buyables placed on open floor across the building. */
 function buildInteractables(): Interactable[] {
   const P = (cx: number, cy: number) => ({ x: px(cx) + 30, y: px(cy) + 30 });
+  const machines: Interactable[] = MACHINE_SPOTS.map(([perk, mx, my]) => ({
+    kind: 'perkmachine',
+    ...P(mx, my),
+    cost: MACHINES[perk].cost,
+    label: MACHINES[perk].name,
+    perk,
+    needsPower: MACHINES[perk].needsPower,
+  }));
   const boxHomes = [P(80, 28), P(20, 34), P(122, 34), P(72, 12)]; // lobby / wings / hall
   return [
     // Mystery Box — starts in the lobby, teleports between the homes on a teddy
@@ -219,6 +240,7 @@ function buildInteractables(): Interactable[] {
     { kind: 'power', ...P(70, 49), cost: 0, label: 'Power' },
     // Pack-a-Punch — deep in the generator room, needs power
     { kind: 'packapunch', ...P(124, 57), cost: 5000, label: 'Pack-a-Punch', needsPower: true },
+    ...machines,
   ];
 }
 

@@ -49,7 +49,7 @@ function resupply(p: PlayerState): void {
 
 function applyPickup(state: GameState, p: PlayerState, l: LootState): void {
   if (l.kind === 'health') {
-    p.hp = Math.min(effectiveMaxHp(state), p.hp + l.amount);
+    p.hp = Math.min(effectiveMaxHp(state, p), p.hp + l.amount);
   } else {
     resupply(p);
   }

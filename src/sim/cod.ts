@@ -17,7 +17,9 @@ import {
   POWERUP_TTL,
 } from '../config';
 import { evolutionFor, WEAPONS, type Evolution } from './weapons';
-import { isUp, type GameState, type Interactable, type PlayerInput, type PlayerState, type PowerUpKind, type WeaponId } from './types';
+import { MACHINES, canDrink, drink, machineCost } from './machines';
+import { statsOf } from './props';
+import { isUp, type Element, type GameState, type Interactable, type PlayerInput, type PlayerState, type PowerUpKind, type WeaponId } from './types';
 import type { Rng } from './waves';
 
 /** Flash an announcer line (Samantha-style callouts). */
@@ -174,9 +176,14 @@ function evolveWeapon(state: GameState, p: PlayerState, evo: Evolution): void {
   // The super-form is born Pack-a-Punched: it inherits the base's tier (min I).
   const tier = Math.max(1, papTierOf(state, evo.base));
   state.papTier[result] = tier;
+  if (state.papElem[evo.base]) state.papElem[result] = state.papElem[evo.base]; // #35: the element carries over
   if (def.startAmmo !== undefined) p.ammo[result] = Math.max(p.ammo[result] ?? 0, def.startAmmo * (PAP_TIER_AMMO[tier] ?? 1));
   setNotice(state, `${def.name.toUpperCase()} EVOLVED`);
 }
+
+/** #35: Pack-a-Punch element rounds. */
+const ELEMENTS: Element[] = ['fire', 'frost', 'shock'];
+export const ELEMENT_NAME: Record<Element, string> = { fire: 'DRAGONFIRE', frost: 'CRYO', shock: 'TESLA' };
 
 function boxCost(state: GameState): number {
   return state.fireSaleT > 0 ? COST_MYSTERY_BOX_FIRESALE : COST_MYSTERY_BOX;
@@ -185,6 +192,7 @@ function boxCost(state: GameState): number {
 /** Cost shown for an interactable right now (box respects Fire Sale; PaP rises per tier). */
 export function interactCost(state: GameState, it: Interactable): number {
   if (it.kind === 'mysterybox') return boxCost(state);
+  if (it.kind === 'perkmachine' && it.perk) return machineCost(it.perk, state.players.length <= 1);
   // B7 — Pack-a-Punch cost climbs with the held weapon's next tier (players[0]
   // is the reference, matching interactReady's solo/host assumption).
   if (it.kind === 'packapunch') {
@@ -196,8 +204,9 @@ export function interactCost(state: GameState, it: Interactable): number {
 }
 
 /** True when this buyable is currently usable (power gate + affordability aside). */
-export function interactReady(state: GameState, it: Interactable): boolean {
+export function interactReady(state: GameState, it: Interactable, p: PlayerState | undefined = state.players[0]): boolean {
   if (it.needsPower && !state.powerOn) return false;
+  if (it.kind === 'perkmachine') return !!it.perk && !!p && canDrink(p, it.perk);
   // Pack-a-Punch is "ready" while the held weapon can still climb a tier, OR it's
   // already maxed but an EVOLUTION is available (a catalyst + a valid recipe on hand).
   if (it.kind === 'packapunch') {
@@ -222,6 +231,14 @@ function useInteractable(state: GameState, p: PlayerState, it: Interactable, rng
   if (state.cash < cost) return;
 
   switch (it.kind) {
+    case 'perkmachine': {
+      if (!it.perk || !canDrink(p, it.perk)) return; // already drank it / no free slot: no charge
+      drink(p, it.perk, state.players.length <= 1);
+      const st = statsOf(p);
+      st.drinks = (st.drinks ?? 0) + 1;
+      setNotice(state, MACHINES[it.perk].name);
+      break;
+    }
     case 'power':
       if (state.powerOn) return;
       state.powerOn = true;
@@ -259,13 +276,15 @@ function useInteractable(state: GameState, p: PlayerState, it: Interactable, rng
       if (tier >= PAP_MAX_TIER) return;
       const next = tier + 1;
       state.papTier[w] = next;
+      // #35: the first pack rolls the weapon's element round (kept through later tiers)
+      if (!state.papElem[w]) state.papElem[w] = ELEMENTS[Math.floor(rng() * ELEMENTS.length) % ELEMENTS.length];
       // grow the reserve to the new tier's multiple of the base reserve
       if (WEAPONS[w].startAmmo !== undefined) {
         const base = WEAPONS[w].startAmmo!;
         p.ammo[w] = Math.max(p.ammo[w] ?? 0, base) + base * ((PAP_TIER_AMMO[next] ?? 1) - (PAP_TIER_AMMO[tier] ?? 1));
       }
       delete p.mag[w]; // the machine hands it back with a fresh (now larger) magazine
-      setNotice(state, `${WEAPONS[w].name.toUpperCase()} — PACK-A-PUNCH ${PAP_ROMAN[next]}`);
+      setNotice(state, `${WEAPONS[w].name.toUpperCase()} — PACK-A-PUNCH ${PAP_ROMAN[next]} · ${ELEMENT_NAME[state.papElem[w]]}`);
       break;
     }
   }

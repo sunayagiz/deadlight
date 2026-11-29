@@ -30,7 +30,7 @@ import {
   TRAP_RADIUS,
 } from '../config';
 import { AFFIXES, affixExplodesOnDeath } from '../sim/affix';
-import { evolutionReady, interactCost, interactReady, nearestBuyable } from '../sim/cod';
+import { ELEMENT_NAME, evolutionReady, interactCost, interactReady, nearestBuyable } from '../sim/cod';
 import { canPlaceDeployable, deployCost, deployCount, deployMax } from '../sim/deployables';
 import { pickTarget, type AimCandidate } from './aimassist';
 import { ZOMBIES, spawnEnemy } from '../sim/enemies';
@@ -85,6 +85,9 @@ import { bootMark, releaseGpu } from './boot';
 import { RES } from './res';
 import { FOLLOW_TAU, LEAD_TAU, ZOOM_MIN_FACTOR, ZOOM_TAU, baseZoom, cursorLead, leadVector, situationZoom, smoothK } from './camera';
 import { PROP_KEY, ROOMS, propFit, scatterDecals } from './decor';
+import { ContentFx } from './contentfx';
+import { MACHINES, hasDrink } from '../sim/machines';
+import { MAX_DRINKS } from '../config';
 import type { Rect as LightRect } from './lights';
 
 /** Per-slot accent so teammates are distinguishable. */
@@ -204,6 +207,11 @@ const ASSETS = [
   'decal_bones', 'decal_cables', 'decal_grate', 'decal_hazard',
   // #33: breakable props + lasting blood / scorch
   'prop_xbarrel', 'prop_wcrate', 'prop_wcrate_broken', 'decal_splat', 'decal_scorch',
+  // #35 content pack: throwables, perk machines + HUD badges, fire, fog
+  'thr_frag', 'thr_molotov', 'thr_lure',
+  'mach_ironhide', 'mach_quickhands', 'mach_lifeline', 'mach_hairtrigger', 'mach_stride', 'mach_deadeye',
+  'icon_ironhide', 'icon_quickhands', 'icon_lifeline', 'icon_hairtrigger', 'icon_stride', 'icon_deadeye',
+  'fx_flame', 'fx_fog',
 ] as const;
 
 const SOUNDS = [
@@ -231,6 +239,8 @@ const SOUNDS = [
   'zv_death_1', 'zv_death_2', 'zv_death_3', 'zv_death_4',
   'crate_hit_1', 'crate_hit_2', 'crate_break_1', 'crate_break_2', 'barrel_hit_1', 'barrel_hit_2', 'debris',
   'glass_1', 'glass_2', 'steam_1', 'steam_2', 'splat_1', 'splat_2', 'slam', 'mk_sting', 'drips', 'gen_hum',
+  // #35 content pack (tools/art/pack_sfx.py --cp)
+  'pin', 'drink', 'freeze', 'clink', 'fire_loop', 'ignite', 'beep', 'jingle', 'zap',
 ] as const;
 
 type SoundKey = (typeof SOUNDS)[number];
@@ -271,6 +281,9 @@ const RELOAD_VOICE: Record<string, [SoundKey | null, SoundKey]> = {
   shotgun: [null, 'pump'],
   dragonsbreath: [null, 'pump'],
 };
+
+/** #35 Pack-a-Punch element tracers: [glow, core]. */
+const ELEM_TRACER: Record<string, [number, number]> = { fire: [0xff5a1a, 0xffc070], frost: [0x5ac8ff, 0xe0f6ff], shock: [0x9a7aff, 0xeae0ff] };
 
 /** Muzzle flash / light tint for the energy and incendiary weapons (others burn warm). */
 const MUZZLE_TINT: Record<string, number> = { raygun: 0x6dff7a, wunderwaffe: 0x6ac8ff, dragonsbreath: 0xff8a3a };
@@ -419,6 +432,8 @@ export class GameScene extends Phaser.Scene {
   private bossFocus: { id: number; t: number } | null = null; // #33 boss intro camera
   private bossCard?: Phaser.GameObjects.Container;
   private ambientCd = 8;
+  private cfx!: ContentFx; // #35 machines, throwables, fire, status effects, perk badges
+  private steadyLights: { x: number; y: number; size: number; alpha: number; tint?: number }[] = []; // this frame's extra lights (#35)
   private minimapG!: Phaser.GameObjects.Graphics; // static part: walls/doors/fog
   private minimapDot!: Phaser.GameObjects.Graphics; // per-frame player dot
   private explored = new Set<number>(); // fog-of-war cells the player has seen
@@ -812,6 +827,7 @@ export class GameScene extends Phaser.Scene {
       edges.strokePath();
     }
     for (const c of map.clutter) {
+      if (c.kind === 'machine') continue; // #35: the perk machine on it is drawn by ContentFx
       if (c.kind === 'firebarrel') this.burnBarrels.push({ x: c.x + c.w / 2, y: c.y + c.h / 2 });
       const key = PROP_KEY[c.kind];
       const tex = this.textures.get(key).getSourceImage() as { width: number; height: number };
@@ -1063,6 +1079,28 @@ export class GameScene extends Phaser.Scene {
     );
     this.buildCodRender();
     this.buildDeployUI();
+    this.cfx = new ContentFx(
+      {
+        scene: this,
+        depthFloor: DEPTH_FLOOR,
+        depthDark: DEPTH_DARK,
+        depthHud: DEPTH_HUD,
+        sfx: (k, v, r, j, at, g, rev) => this.sfx(k as SoundKey, v, r ?? 1, j ?? 0.04, at, g ?? 'world', rev ?? 1),
+        loop: (k) => this.eng?.loop(k, 0.7) ?? null,
+        ear: () => this.earPos,
+        pulse: (x, y, life, size, tint) => void this.lightPulses.push({ x, y, life, max: life, size, tint }),
+        steady: (x, y, size, alpha, tint) => void this.steadyLights.push({ x, y, size, alpha, tint }),
+        blast: (x, y, size) => this.blastFx(x, y, size),
+        shake: (ms, i) => this.shakeCam(ms, i),
+        haptic: (k) => haptic(k),
+        caption: (t) => this.caption(t),
+        pin: (o, a) => this.pin(o, a),
+        enemySprite: (id) => this.enemySprites.get(id),
+        localIndex: () => this.localIndex,
+      },
+      this.state,
+      !this.touch.active,
+    );
     this.applyHighContrastHud(); // brighten HP bar + HUD text when high-contrast is on
 
     // All sound (SFX + music) loads in the background now that the scene is up.
@@ -1110,6 +1148,7 @@ export class GameScene extends Phaser.Scene {
       this.scale.off(Phaser.Scale.Events.RESIZE, this.relayout, this);
       offHidden();
       this.scape?.stopLoops();
+      this.cfx?.destroy();
       this.eng?.stopAll();
       this.eng?.setMuffle(0);
     };
@@ -1849,10 +1888,17 @@ export class GameScene extends Phaser.Scene {
   // ── COD layer: interactables / power-ups / announcer ────────────────────────
   private buildCodRender(): void {
     for (const it of this.state.interactables) {
+      const machine = it.kind === 'perkmachine' && it.perk ? MACHINES[it.perk] : null;
       const color = KIND_COLOR[it.kind] ?? 0xffffff;
-      const icon = this.add.star(it.x, it.y, 4, 6, 15, color, 0.9).setDepth(DEPTH_FLOOR + 0.7);
+      const icon = this.add.star(it.x, it.y, 4, 6, 15, color, 0.9).setDepth(DEPTH_FLOOR + 0.7).setVisible(!machine);
       const label = this.add
-        .text(it.x, it.y - 28, it.label.toUpperCase(), { fontFamily: DISPLAY, fontSize: '12px', color: '#cfe8d4', fontStyle: 'bold' })
+        .text(it.x, it.y - (machine ? 50 : 28), machine ? `${machine.name}\n${machine.desc.toUpperCase()}` : it.label.toUpperCase(), {
+          fontFamily: DISPLAY,
+          fontSize: '12px',
+          color: machine ? '#' + machine.color.toString(16).padStart(6, '0') : '#cfe8d4',
+          fontStyle: 'bold',
+          align: 'center',
+        })
         .setOrigin(0.5)
         .setDepth(DEPTH_HUD - 2);
       this.codMarkers.push({ icon, label });
@@ -1872,7 +1918,7 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0.5).setScrollFactor(0).setDepth(DEPTH_HUD + 1).setVisible(false);
     this.pin(this.codNotice, 'tc');
     this.codStatus = this.add
-      .text(16, 56, '', { fontFamily: DISPLAY, fontSize: '14px', color: '#8affbf', fontStyle: 'bold' })
+      .text(16, 82, '', { fontFamily: DISPLAY, fontSize: '14px', color: '#8affbf', fontStyle: 'bold' })
       .setScrollFactor(0).setDepth(DEPTH_HUD);
     this.pin(this.codStatus, 'tl');
   }
@@ -2014,6 +2060,12 @@ export class GameScene extends Phaser.Scene {
       const m = this.codMarkers[i];
       if (!m) return;
       const gated = !!it.needsPower && !s.powerOn;
+      if (it.kind === 'perkmachine') {
+        // #35: only label the machine when you're near it (they're bright enough on their own)
+        const d = Math.hypot(it.x - lp.pos.x, it.y - lp.pos.y);
+        m.label.setAlpha(d < 260 ? (gated ? 0.45 : 0.95) : 0);
+        return;
+      }
       m.icon.setPosition(it.x, it.y).setRotation(s.time * 1.5).setScale(1 + 0.12 * Math.sin(s.time * 4)).setAlpha(gated ? 0.3 : 0.9);
       m.label.setPosition(it.x, it.y - 28).setAlpha(gated ? 0.4 : 0.95);
     });
@@ -2057,7 +2109,9 @@ export class GameScene extends Phaser.Scene {
       else if (evo) prompt = `[F] EVOLVE — ${evo.name}`;
       else if (near.kind === 'packapunch' && papTier >= PAP_MAX_TIER) prompt = `${WEAPONS[lp.weapon].name} ✦${PAP_ROMAN[PAP_MAX_TIER]} — MAX`;
       else if (near.kind === 'packapunch') prompt = `[F] PACK-A-PUNCH ${PAP_ROMAN[papTier + 1]} — $${interactCost(s, near)}`;
-      else if (interactReady(s, near) || near.kind === 'wallbuy' || near.kind === 'mysterybox')
+      else if (near.kind === 'perkmachine' && near.perk && hasDrink(lp, near.perk)) prompt = `${near.label} — YOURS`;
+      else if (near.kind === 'perkmachine' && (lp.drinks?.length ?? 0) >= MAX_DRINKS) prompt = `${near.label} — ${MAX_DRINKS} PERKS MAX`;
+      else if (interactReady(s, near, lp) || near.kind === 'wallbuy' || near.kind === 'mysterybox')
         prompt = `[F] ${near.label} — $${interactCost(s, near)}`;
     } else {
       const door = this.nearestPayDoor(lp);
@@ -2212,10 +2266,13 @@ export class GameScene extends Phaser.Scene {
     // desktop). Right stick: held = auto-target, dragged = aim (+assist) — see touch.ts.
     this.frameSolids = null;
     this.impactSfxCd -= dt;
+    const me = this.local();
     this.touch.setContext({
       use: this.touchUse,
       zedReady: this.state.zedCharge >= 1 && !(this.state.zedTime > 0),
       coop: this.role !== 'solo',
+      throws: isUp(me) ? me.throws ?? 0 : 0,
+      throwKey: `thr_${me.throwKind ?? 'frag'}`,
     });
     this.touch.apply(input, this.local().pos);
     const tgt = this.touch.target;
@@ -2349,6 +2406,7 @@ export class GameScene extends Phaser.Scene {
         else if (near.kind === 'packapunch') this.maybeTip('packapunch');
         else if (near.kind === 'wallbuy') this.maybeTip('wallbuy');
         else if (near.kind === 'power') this.maybeTip('power');
+        else if (near.kind === 'perkmachine') this.maybeTip('machine');
       }
       // perk draft is open
       if (s.perkDraft) this.maybeTip('perkdraft');
@@ -2360,6 +2418,8 @@ export class GameScene extends Phaser.Scene {
       if (s.dogRound) this.maybeTip('doground');
       // the shared Zed-Time meter is full and ready
       if (s.zedCharge >= 1) this.maybeTip('zedtime');
+      // #35: a horde to throw at, and frags in the pocket
+      if (s.wave.phase === 'active' && s.enemies.length >= 6 && (lp.throws ?? 0) > 0) this.maybeTip('throwable');
     }
     // advance the queue (age the current tip, promote the next) and render it
     tickTipQueue(this.tipQueue, dt);
@@ -3478,6 +3538,7 @@ export class GameScene extends Phaser.Scene {
     const oy = cam.scrollY + this.darkY0;
     const flicker = 1 + Math.sin(this.state.time * 13) * 0.012 + Math.sin(this.state.time * 47) * 0.008;
     const coneLen = FLASHLIGHT_RANGE * 1.12 * flicker;
+    this.cfx.lights(this.state); // #35 machine glows, fire pools, lure blink → steadyLights
     this.darkRT.clear();
     this.darkRT.fill(0x04060c, DARKNESS_ALPHA); // a hair bluer: the grade turns it into a cold night
     const warm = (pool: Phaser.GameObjects.Image[], i: number, key: string, ox0: number): Phaser.GameObjects.Image => {
@@ -3541,6 +3602,14 @@ export class GameScene extends Phaser.Scene {
       }
     }
     this.lightPulses = this.lightPulses.filter((f) => f.life > 0);
+    for (const L of this.steadyLights) {
+      this.glowImg.setPosition(L.x - ox, L.y - oy).setDisplaySize(L.size, L.size).setAlpha(L.alpha);
+      this.darkRT.erase(this.glowImg);
+      if (fi < 14 && L.tint !== undefined) {
+        warm(this.warmFlares, fi++, 'light_glow', 0.5).setPosition(L.x, L.y).setDisplaySize(L.size * 0.8, L.size * 0.8).setTint(L.tint).setAlpha(0.22 * L.alpha).setVisible(true);
+      }
+    }
+    this.steadyLights.length = 0;
     const x = lx;
     const y = ly;
 
@@ -3726,6 +3795,7 @@ export class GameScene extends Phaser.Scene {
     this.syncHighContrastOutlines(); // bright ring around every enemy when high-contrast is on
     this.syncDangerAuras(); // pulsing "about to blow" rings behind boomers / volatile elites
     this.syncTelegraphAudio(); // tension cue on the rising edge of a stalker / spitter wind-up
+    this.cfx.update(this.state, dt, lp); // #35 thrown / fire / status / zaps / perk badges
 
     // Loot: weapon drops show the actual weapon, ammo shows the ammo box.
     this.syncSprites(
@@ -3795,7 +3865,8 @@ export class GameScene extends Phaser.Scene {
     this.setSpriteFit(this.weaponIcon, 36, 28);
     // B7 — show the held weapon's Pack-a-Punch tier ("SMG ✦II") so the chase is legible.
     const tier = this.state.papTier[lp.weapon] ?? 0;
-    const papTag = tier > 0 ? `PACK-A-PUNCH ${PAP_ROMAN[tier]}` : '';
+    const elem = this.state.papElem[lp.weapon]; // #35 the round its first pack rolled
+    const papTag = tier > 0 ? `PACK-A-PUNCH ${PAP_ROMAN[tier]}${elem ? ` · ${ELEMENT_NAME[elem]}` : ''}` : '';
     // A6 — show unspent catalysts so the player knows an evolution is fuelled.
     const cat = lp.catalysts > 0 ? `CATALYST ×${lp.catalysts}` : '';
     this.weaponHud.setText(def.name.toUpperCase());
@@ -4309,9 +4380,10 @@ export class GameScene extends Phaser.Scene {
         continue;
       }
       if (b.splashRadius > 0) continue; // RPG: rocket sprite
-      // tracer: ~22 ms of travel behind the round, fading to its hot head
-      g.lineStyle(2.2, 0xffb347, 0.35).lineBetween(x - vx * 0.024, y - vy * 0.024, x, y);
-      g.lineStyle(1.4, 0xffe8b0, 0.85).lineBetween(x - vx * 0.011, y - vy * 0.011, x, y);
+      // tracer: ~22 ms of travel behind the round, fading to its hot head (#35: element rounds wear their colour)
+      const ec = b.elem ? ELEM_TRACER[b.elem] : null;
+      g.lineStyle(ec ? 3 : 2.2, ec?.[0] ?? 0xffb347, ec ? 0.5 : 0.35).lineBetween(x - vx * 0.024, y - vy * 0.024, x, y);
+      g.lineStyle(1.4, ec?.[1] ?? 0xffe8b0, 0.85).lineBetween(x - vx * 0.011, y - vy * 0.011, x, y);
       g.fillStyle(0xfff6dc, 1).fillCircle(x, y, 1.6);
     }
   }

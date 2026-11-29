@@ -258,10 +258,67 @@ def feel_pack():
     synth("gen_hum", "0.5*sin(2*PI*50*t)+0.3*sin(2*PI*100*t)+0.16*sin(2*PI*150*t)+0.08*sin(2*PI*250*t)*(0.7+0.3*sin(2*PI*1*t))", 2.0, -6, fade=False)
 
 
+def fire_loop(name: str, dur: float = 3.0, sr: int = 22050, gain_db: float = -4) -> None:
+    """Crackling fire bed: band-limited brown noise + sparse crackle pops, cross-faded so it loops."""
+    import array, math, random, wave
+    rnd = random.Random(7)
+    n, x = int(dur * sr), int(0.4 * sr)
+    tot = n + x
+    b = 0.0
+    lp = 0.0
+    out = [0.0] * tot
+    pops = []
+    for i in range(tot):
+        b = 0.985 * b + rnd.uniform(-1, 1) * 0.15  # brown-ish rumble
+        lp += 0.18 * (b - lp)  # soften the top end
+        flick = 0.75 + 0.25 * math.sin(2 * math.pi * 2.3 * i / sr) * math.sin(2 * math.pi * 0.7 * i / sr)
+        v = lp * flick
+        if rnd.random() < 0.0016:
+            pops.append([i, rnd.uniform(0.3, 1.0), rnd.uniform(1800, 4200)])
+        for pp in pops:
+            k = i - pp[0]
+            if 0 <= k < 300:
+                v += pp[1] * math.exp(-k / 38) * math.sin(2 * math.pi * pp[2] * k / sr) * 0.6
+        pops = [pp for pp in pops if i - pp[0] < 300]
+        out[i] = v
+    body = out[:n]
+    for i in range(x):  # equal-power wrap
+        k = i / x
+        body[i] = body[i] * (k ** 0.5) + out[n + i] * ((1 - k) ** 0.5)
+    peak = max(abs(v) for v in body) or 1.0
+    g = (10 ** ((-1.0 + gain_db) / 20)) * 32767 / peak
+    path = os.path.join(OUT, f"{name}.wav")
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(array.array("h", [max(-32768, min(32767, int(v * g))) for v in body]).tobytes())
+    print(f"{name:14s} {dur:.2f}s  {os.path.getsize(path) // 1024} KB (fire loop)")
+
+
+def content_pack():
+    """#35: throwables, machines, element rounds (Kenney CC0 + synthesised)."""
+    cut(os.path.join(DL, "krpg/Audio/metalClick.ogg"), -1, 0.25, -4, "", "pin", 22050)
+    cut(os.path.join(DL, f"{K}impactGlass_light_000.ogg"), -1, 0.4, -3, "", "drink", 22050)
+    cut(os.path.join(DL, f"{K}impactGlass_light_002.ogg"), -1, 0.45, -3, "asetrate=44100*1.45,", "freeze", 22050)
+    cut(os.path.join(DL, f"{K}impactMetal_light_001.ogg"), -1, 0.3, -6, "", "clink", 22050)
+    fire_loop("fire_loop")
+    # ignition: a rising breathy whoosh that blooms into flame
+    synth("ignite", "0.9*(random(0)*2-1)*(1-exp(-18*t))*exp(-3.2*t)*(0.55+0.45*sin(2*PI*7*t))+0.35*sin(2*PI*(90+60*t)*t)*exp(-4*t)", 0.9, -3)
+    # lure beep: two short square-ish blips
+    synth("beep", "0.7*(sin(2*PI*1760*t)+0.3*sin(2*PI*3520*t))*between(t,0,0.07)+0.7*(sin(2*PI*1760*t)+0.3*sin(2*PI*3520*t))*between(t,0.12,0.19)", 0.22, -6, fade=False)
+    # machine jingle (original): a bright four-note bell arpeggio, then a sparkle
+    synth("jingle", "0.5*sin(2*PI*523*t)*exp(-5*t)*between(t,0,1.4)+0.5*sin(2*PI*659*(t-0.12))*exp(-5*(t-0.12))*between(t,0.12,1.4)+0.5*sin(2*PI*784*(t-0.24))*exp(-5*(t-0.24))*between(t,0.24,1.4)+0.55*sin(2*PI*1047*(t-0.36))*exp(-3.5*(t-0.36))*between(t,0.36,1.4)+0.18*sin(2*PI*2093*(t-0.36))*exp(-6*(t-0.36))*between(t,0.36,1.4)", 1.4, -4)
+    # tesla arc: a buzzing crackle with a falling whine
+    synth("zap", "0.6*(random(0)*2-1)*(0.5+0.5*sin(2*PI*120*t))*exp(-9*t)+0.4*sin(2*PI*(2600*t-2200*t*t))*exp(-10*t)", 0.28, -4)
+
+
 def main():
     import sys
     if "--fx" in sys.argv:  # only the feel-pack set (leaves the gun recordings untouched)
         return feel_pack()
+    if "--cp" in sys.argv:  # only the content-pack set (#35)
+        return content_pack()
     for name, (rel, dur, gain, pre) in SHOTS.items():
         src = os.path.join(FA, rel)
         render(src, onset(src), dur, gain, pre, name, True)

@@ -1,6 +1,7 @@
 import { AUTO_RELOAD_FRAC, AUTO_RELOAD_IDLE, PAP_MAG_PER_TIER, PAP_TIER_DMG } from '../config';
 import { bulletLagFor } from './lagcomp';
 import { damageMult, fireRateMult } from './perks';
+import { drinkFireRate, reloadMult } from './machines';
 import type { GameState, PlayerInput, PlayerState, WeaponId, WeaponKind } from './types';
 
 export interface WeaponDef {
@@ -158,7 +159,7 @@ function stepMagazine(state: GameState, p: PlayerState, input: PlayerInput, def:
         if (def.reloadPerRound) {
           loaded = Math.min(canLoad, loaded + 1);
           p.mag[def.id] = loaded;
-          if (loaded < canLoad) p.reload += def.reloadTime ?? 0.4;
+          if (loaded < canLoad) p.reload += (def.reloadTime ?? 0.4) * reloadMult(p);
           else (p.reload = 0), (p.reloadW = '');
         } else {
           p.mag[def.id] = canLoad;
@@ -172,7 +173,7 @@ function stepMagazine(state: GameState, p: PlayerState, input: PlayerInput, def:
   const wantsTopUp = input.reload || (loaded <= size * AUTO_RELOAD_FRAC && p.sinceFire >= AUTO_RELOAD_IDLE && !input.fire);
   if (loaded < canLoad && (loaded === 0 || wantsTopUp)) {
     p.reloadW = def.id;
-    p.reload = def.reloadTime ?? 1;
+    p.reload = (def.reloadTime ?? 1) * reloadMult(p);
     p.mag[def.id] = loaded;
     return false;
   }
@@ -226,6 +227,7 @@ export function updateFiring(
       hostile: false,
       owner,
       wpn: def.id,
+      elem: state.papElem[def.id], // #35 Pack-a-Punch element round (undefined until packed)
       lag,
     });
   }
@@ -233,7 +235,7 @@ export function updateFiring(
   if (def.startAmmo !== undefined) p.ammo[def.id] = (p.ammo[def.id] ?? 0) - 1;
   if (def.mag) p.mag[def.id] = loadedBefore - 1;
   p.sinceFire = 0;
-  p.fireCooldown = 1 / (def.fireRate * rateScale * fireRateMult(state));
+  p.fireCooldown = 1 / (def.fireRate * rateScale * fireRateMult(state) * drinkFireRate(p));
 }
 
 /**

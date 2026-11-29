@@ -15,6 +15,8 @@ import { updatePings } from './ping';
 import { updateCrawl, updateDash, updateMovement } from './movement';
 import { banishPerk, choosePerk, effectiveMaxHp, regenPerSec, rerollDraft, speedMult } from './perks';
 import { buy } from './shop';
+import { drinkSpeed } from './machines';
+import { activeLures, updateHazards, updateThrowing, updateThrown } from './throwables';
 import { updateWaves, type Rng } from './waves';
 import { cycleWeapon, equipWeapon, updateAim, updateBullets, updateFiring } from './weapons';
 import { emptyInput } from './state';
@@ -76,12 +78,13 @@ export function stepSim(
     if (input.weaponSlot >= 0 && input.weaponSlot < p.owned.length) equipWeapon(p, p.owned[input.weaponSlot]);
     if (input.weaponCycle !== 0) cycleWeapon(p, input.weaponCycle);
     updateDash(p, input, dt);
-    updateMovement(p, input, solids, dt, spd);
+    updateMovement(p, input, solids, dt, spd * drinkSpeed(p));
     updateAim(p, input);
     updateFiring(state, p, input, dt, rng);
     updateMelee(state, p, input, dt);
+    updateThrowing(state, p, input, dt); // #35 frag / molotov / lure
     // perk regen (never past the effective cap)
-    if (regen > 0 && p.hp > 0) p.hp = Math.min(effectiveMaxHp(state), p.hp + regen * dt);
+    if (regen > 0 && p.hp > 0) p.hp = Math.min(effectiveMaxHp(state, p), p.hp + regen * dt);
     // between-wave shop + perk draft (host-authoritative via input)
     if (intermission) {
       if (input.buy >= 0) buy(state, i, input.buy);
@@ -100,7 +103,7 @@ export function stepSim(
   // A9: enemies + their projectiles + boss attack timers run at `dt * zs` (slowed
   // in Zed-Time); traps/barricades/waves stay on real dt (squad-side space control
   // and pacing shouldn't slow with the horde — see zs above; zs === 1 when off).
-  updateEnemies(state.enemies, state.players, solids, dt * zs, flow, enemySpeedScale(state.wave.index));
+  updateEnemies(state.enemies, state.players, solids, dt * zs, flow, enemySpeedScale(state.wave.index), activeLures(state));
   updateRangedEnemies(state, dt * zs); // spitters lob acid
   updateTraps(state, dt); // A7: electric-floor traps zap enemies in range (before combat clears the dead → trap kills pay out)
   updateBarricadeAttacks(state, dt); // A7: enemies chew barricades they're blocked by; destroyed ones are removed
@@ -110,6 +113,8 @@ export function stepSim(
   // overlap test rewind to where the shooter saw the enemy this many ticks ago.
   recordEnemyHistory(state);
   updateBullets(state, dt, zs); // hostile projectiles slow; player bullets keep full dt
+  updateThrown(state, solids, dt); // #35 grenades fly / bounce / go off (blasts resolve before combat clears the dead)
+  updateHazards(state, dt * zs); // #35 fire + acid pools
   updateCombat(state, dt, rng, zs); // enemy contact DPS slows; bullet hits/kills/cash stay full-rate
   updatePowerups(state, dt); // pick up dropped power-ups
   updateLoot(state, dt);
