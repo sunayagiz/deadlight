@@ -10,6 +10,7 @@ import { COLORBLIND_LABEL, cycleColorblind, getSettings, setSettings } from '../
 import { resetTips } from '../game/tips';
 import type { Difficulty, GameMode, MapId } from '../sim/types';
 import { MAP_IDS, MAP_NAME } from '../sim/map';
+import { loadRun } from '../game/resume';
 import { DIFFICULTY } from '../config';
 import { hapticsAvailable } from '../platform/haptics';
 import { createGuest, createHost, makeRoomCode, type GuestNet, type HostNet } from './net';
@@ -21,7 +22,7 @@ import { createGuest, createHost, makeRoomCode, type GuestNet, type HostNet } fr
 // `mode` = A8 objective (endless/extraction/defend); the host's mode defines the
 // match, carried into the initial serialized state (guests read it from the snapshot).
 export type GameConfig =
-  | { role: 'solo'; seed?: string; loadout?: string; mode?: GameMode; difficulty?: Difficulty; map?: MapId }
+  | { role: 'solo'; seed?: string; loadout?: string; mode?: GameMode; difficulty?: Difficulty; map?: MapId; resume?: boolean } // #45 resume = continue the saved run
   | { role: 'host'; net: HostNet; players: number; loadout?: string; mode?: GameMode; difficulty?: Difficulty; map?: MapId }
   | { role: 'guest'; net: GuestNet; you: number; map?: MapId };
 
@@ -255,6 +256,11 @@ export function showLobby(opts: { join?: string } = {}): Promise<GameConfig> {
     };
 
     const menu = () => {
+      // #45 an interrupted solo run waits here
+      const saved = loadRun();
+      const cont = saved
+        ? `<button class="primary wide" id="continue">▶ CONTINUE · WAVE ${saved.wave} · ${MAP_NAME[saved.map] ?? ''}</button>`
+        : '';
       root.innerHTML = `<div class="box"><h1>DEADLIGHT</h1><div class="sub">CO-OP ZOMBIE SURVIVAL · UP TO 4</div>
         ${levelStrip()}
         <div class="grid">
@@ -262,7 +268,8 @@ export function showLobby(opts: { join?: string } = {}): Promise<GameConfig> {
         <button id="diff">☠ ${DIFFICULTY[difficulty].label}</button>
         <button class="wide" id="map">▦ MAP · ${MAP_NAME[mapId]}</button>
         <div class="sub wide" style="margin:-2px 0 8px;letter-spacing:2px">${MODE_DESC[mode]} · ${DIFF_DESC[difficulty]}</div>
-        <button class="primary" id="solo">▶ SOLO</button>
+        ${cont}
+        <button class="${saved ? '' : 'primary'}" id="solo">▶ ${saved ? 'NEW SOLO RUN' : 'SOLO'}</button>
         <button id="daily">☠ DAILY CHALLENGE</button>
         <button id="host">⌂ HOST GAME</button>
         <button id="join">⇲ JOIN GAME</button>
@@ -296,6 +303,11 @@ export function showLobby(opts: { join?: string } = {}): Promise<GameConfig> {
         menu();
       });
       root.querySelector('#solo')!.addEventListener('click', () => done({ role: 'solo', loadout, mode, difficulty, map: mapId }));
+      root.querySelector('#continue')?.addEventListener('click', () => {
+        const r = loadRun();
+        if (r) done({ role: 'solo', resume: true, loadout: r.loadout, mode: r.mode, difficulty: r.difficulty, map: r.map });
+        else menu();
+      });
       root.querySelector('#daily')!.addEventListener('click', () =>
         done({ role: 'solo', seed: dailySeedString(todayYYYYMMDD()), loadout }), // daily is always SURVIVE
       );

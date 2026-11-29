@@ -52,6 +52,24 @@ export class RunTracker {
     }
   }
 
+  /** #45 resume: the tracker's own memory as plain data (it lives outside GameState). */
+  save(): unknown {
+    return { bk: this.bossKills, sp: this.specials, bo: [...this.bosses], tw: this.twist, w: this.wave, md: this.maxDrinks, pm: this.papMax, ev: this.evolved };
+  }
+
+  restore(o: unknown): void {
+    const d = o as { bk?: Record<string, number>; sp?: Record<string, number>; bo?: [number, string][]; tw?: string | null; w?: number; md?: number; pm?: number; ev?: boolean } | null;
+    if (!d || typeof d !== 'object') return;
+    this.bossKills = { ...(d.bk ?? {}) };
+    this.specials = { ...(d.sp ?? {}) };
+    this.bosses = new Map(Array.isArray(d.bo) ? d.bo : []);
+    this.twist = d.tw ?? null;
+    this.wave = d.w ?? 0;
+    this.maxDrinks = d.md ?? 0;
+    this.papMax = d.pm ?? 0;
+    this.evolved = !!d.ev;
+  }
+
   /** The run so far, for the local player. */
   facts(s: GameState, local: number, chainBest: number, seconds: number, quest = false): RunFacts {
     const f = emptyFacts();
