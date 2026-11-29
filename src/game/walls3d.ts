@@ -42,6 +42,7 @@ const TOP_SHADE = 0.7; // a face is a little darker toward its top
 const AMBIENT_COLOR = 0xaeb8d0; // the unlit night is cool
 const CAP_COLOR = 0xc9ccd4; // the cut through the ceiling: neutral concrete
 const MAX_DECALS = 120;
+const DOOR_ROLL_MS = 650; // #45 a door's shutter rolls up into the ceiling
 
 /** Lamp colours are softened for walls (the floor gets white light + a tinted glow). */
 function wallColor(c: number): number {
@@ -75,6 +76,8 @@ export class Walls3D {
   private lampW: Float32Array[] = [];
   private lampColor: number[];
   private doorSig = '';
+  private doorOpenAt: number[] = []; // #45 when each door started rolling up (scene ms); -1 = shut
+  private now = 0;
   private frame: WallsFrame | null = null;
   private decals: Decal[] = [];
   private frameNo = 0;
@@ -123,8 +126,17 @@ export class Walls3D {
     return this.edges.length;
   }
 
-  update(f: WallsFrame): void {
+  update(f: WallsFrame, nowMs = 0): void {
     this.frame = f;
+    this.now = nowMs;
+  }
+
+  /** #45 how far a door's shutter has rolled up: 0 = shut, 1 = gone into the ceiling. */
+  doorLift(i: number): number {
+    const t0 = this.doorOpenAt[i] ?? -1;
+    if (t0 === -1) return 0;
+    const u = Math.min(1, Math.max(0, (this.now - t0) / DOOR_ROLL_MS));
+    return u * u * (3 - 2 * u);
   }
 
   /** Re-stamp the closed doors into the light grid and re-bake the lamps they affect. */
@@ -133,6 +145,12 @@ export class Walls3D {
     if (sig === this.doorSig && !force) return;
     const prev = this.doorSig;
     this.doorSig = sig;
+    // #45 a door that just opened rolls up; one that was already open at boot is simply gone
+    doors.forEach((d, i) => {
+      if (!d.open) this.doorOpenAt[i] = -1;
+      else if (force || prev[i] !== '0') this.doorOpenAt[i] = -Infinity;
+      else this.doorOpenAt[i] = this.now;
+    });
     this.grid.data.set(this.rock.data);
     for (const d of doors) if (!d.open) this.grid.stamp(d, 1);
     // which edges to re-bake: all on the first pass, else those near a door that changed
@@ -341,10 +359,12 @@ export class Walls3D {
         quad(decalFrame.glTexture, p00.x, p00.y, p01.x, p01.y, p11.x, p11.y, p10.x, p10.y, decalFrame.u0, decalFrame.v0, decalFrame.u1, decalFrame.v1, tc, tc, tc, tc);
       }
 
-    // 3) closed doors: blocks with the door plate on every side
+    // 3) doors: blocks with the door plate on every side; an opening one rolls up into the
+    //    ceiling (its bottom edge lifts toward the top, the floor shows underneath)
     if (doorFrame)
-      for (const d of this.o.doors) {
-        if (d.open || d.x > vw.right + c || d.x + d.w < vw.x - c || d.y > vw.bottom + c || d.y + d.h < vw.y - c) continue;
+      this.o.doors.forEach((d, di) => {
+        const lift = this.doorLift(di);
+        if (lift >= 0.999 || d.x > vw.right + c || d.x + d.w < vw.x - c || d.y > vw.bottom + c || d.y + d.h < vw.y - c) return;
         const sides: [number, number, number, number, number, number][] = [
           [d.x, d.y, d.x + d.w, d.y, 0, -1],
           [d.x + d.w, d.y + d.h, d.x, d.y + d.h, 0, 1],
@@ -355,9 +375,12 @@ export class Walls3D {
           if (!faceVisible({ x0, y0, x1, y1, nx, ny, u: 0 }, cx, cy)) continue;
           const t0 = rise(x0, y0, cx, cy, k);
           const t1 = rise(x1, y1, cx, cy, k);
+          const b0 = rise(x0, y0, cx, cy, k, lift);
+          const b1 = rise(x1, y1, cx, cy, k, lift);
           this.lightAt(x0, y0, nx, ny, L0);
           this.lightAt(x1, y1, nx, ny, L1);
-          quad(doorFrame.glTexture, t0.x, t0.y, x0, y0, x1, y1, t1.x, t1.y, doorFrame.u0, doorFrame.v0, doorFrame.u1, doorFrame.v1,
+          const vb = doorFrame.v0 + (doorFrame.v1 - doorFrame.v0) * (1 - lift);
+          quad(doorFrame.glTexture, t0.x, t0.y, b0.x, b0.y, b1.x, b1.y, t1.x, t1.y, doorFrame.u0, doorFrame.v0, doorFrame.u1, vb,
             tint(L0.hex(TOP_SHADE * 0.9), 1), tint(L1.hex(TOP_SHADE * 0.9), 1), tint(L0.hex(0.9), 1), tint(L1.hex(0.9), 1));
         }
         const a = rise(d.x, d.y, cx, cy, k);
@@ -367,7 +390,7 @@ export class Walls3D {
           // a door across a vertical neck: the plate texture runs down the door
           quad(doorFrame.glTexture, b.x, a.y, a.x, a.y, a.x, b.y, b.x, b.y, doorFrame.u0, doorFrame.v0, doorFrame.u1, doorFrame.v1, capC, capC, capC, capC);
         else quad(doorFrame.glTexture, a.x, a.y, a.x, b.y, b.x, b.y, b.x, a.y, doorFrame.u0, doorFrame.v0, doorFrame.u1, doorFrame.v1, capC, capC, capC, capC);
-      }
+      });
 
     // 4) the tops (the cut through the ceiling): dark, a hint of the rock texture
     const cu = (capFrame.u1 - capFrame.u0) / CAP_PERIOD;

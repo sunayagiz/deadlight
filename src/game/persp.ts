@@ -267,3 +267,13 @@ export function castShadow(x: number, y: number, r: number, lights: ShadowLight[
   const t = bestD / best.reach;
   return { ang: Math.atan2(y - best.y, x - best.x), len: r * (4.6 + 6 * t), alpha: Math.min(0.62, 0.85 * bestS) };
 }
+
+/**
+ * #45 the walls' glow from sustained fire: a one-pole envelope that rises over ~0.3 s
+ * while shots keep coming and fades over ~0.5 s. Its ripple at any fire rate stays
+ * small and slow — the wall never strobes with the muzzle (≤ 3 flashes/s rule).
+ */
+export function fireEnvelope(g: number, firing: boolean, dt: number): number {
+  const tau = firing ? 0.3 : 0.5;
+  return g + ((firing ? 1 : 0) - g) * (1 - Math.exp(-dt / tau));
+}

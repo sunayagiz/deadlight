@@ -34,7 +34,7 @@ import { ELEMENT_NAME, evolutionReady, interactCost, interactReady, nearestBuyab
 import { canPlaceDeployable, deployCost, deployCount, deployMax } from '../sim/deployables';
 import { pickTarget, type AimCandidate } from './aimassist';
 import { ZOMBIES, spawnEnemy } from '../sim/enemies';
-import { buildMap, mapSolids } from '../sim/map';
+import { buildMap, mapSolids, MAP_NAME } from '../sim/map';
 import { PERKS, effectiveMaxHp, rerollCost, type PerkId } from '../sim/perks';
 import { SHOP } from '../sim/shop';
 import { hashSeed, mulberry32 } from '../sim/rng';
@@ -46,7 +46,8 @@ import { affixTint, getSettings, powerupColor, scaledFlash, scaledShake, type Se
 import { BED_BASE, bedVolume, lerpTo, tensionVolume } from './music';
 import { SoundEngine, type VoiceGroup, type WebAudioHost } from './audio';
 import { lowHpMuffle } from './audiomix';
-import { Soundscape, footfall } from './soundscape';
+import { Soundscape, footfall, roomAt } from './soundscape';
+import { addRun } from './progress/runlog';
 import { KillChain, chainLabel, chainTier, runAwards, soloSummary } from './moments';
 import { applyLoadout } from './loadouts';
 import { addCurrency, runReward } from './profile';
@@ -56,7 +57,7 @@ import { propAt, propRect, propSize } from '../sim/props';
 import { loadedRounds, magSize, updateAim } from '../sim/weapons';
 import { updateDash, updateMovement } from '../sim/movement';
 import { WEAPONS } from '../sim/weapons';
-import { isUp, type AffixId, type DeployableKind, type Difficulty, type Door, type EnemyType, type GameState, type PlayerInput, type PlayerState, type WeaponId } from '../sim/types';
+import { isUp, type AffixId, type DeployableKind, type Difficulty, type Door, type EnemyType, type GameState, type MapId, type PlayerInput, type PlayerState, type WeaponId } from '../sim/types';
 
 /** Static base for runtime asset URLs so the build works under any deploy path. */
 const ASSET_BASE = import.meta.env.BASE_URL;
@@ -83,7 +84,7 @@ import { clearEdges, mergeEdges } from '../sim/inputEdges';
 import { LightRig } from './lightrig';
 import { Walls3D } from './walls3d';
 import { PropStack } from './stack3d';
-import { WALL_RISE, type Flash, type PointLight, type ShadowLight } from './persp';
+import { WALL_RISE, fireEnvelope, type Flash, type PointLight, type ShadowLight } from './persp';
 import { CastShadows, type Caster } from './castshadow';
 import { bootMark, releaseGpu } from './boot';
 import { RES } from './res';
@@ -104,7 +105,11 @@ import { RunTracker } from './progress/tracker';
 import { ProgressUi } from './progress/ui';
 import { foldRun, liveAchievements, loadProgress, rollChallenges, saveProgress, todaysChallenges, type Progress } from './progress/store';
 import { advance, type ChallengeDef } from './progress/challenges';
-import { MASTERY_TINT, masteryTier, styleItem } from './progress/levels';
+import { MASTERY_TINT, levelFromXp, masteryTier, styleItem } from './progress/levels';
+import { canvasBase64, drawCard } from './sharecard';
+import { nextWatch, watchTarget } from './spectate';
+import { shareImage } from '../platform/share';
+import { causeLabel, roomLabel } from './progress/runlog';
 import { MACHINES, hasDrink } from '../sim/machines';
 import { DIFFICULTY, MAX_DRINKS } from '../config';
 import type { Rect as LightRect } from './lights';
@@ -436,6 +441,11 @@ export class GameScene extends Phaser.Scene {
   private tallWalls: { x: number; y: number; w: number; h: number }[] = []; // rock walls (not clutter) for sound occlusion
   private audioSolids: { x: number; y: number; w: number; h: number }[] = [];
   private earPos = { x: 0, y: 0 };
+  private watchIdx = -1; // #45 the teammate a fully-dead survivor is watching
+  private fireGlow = new Map<number, number>(); // #45 per-slot smoothed fire glow on the walls
+  private doorWasShut: boolean[] = []; // #45
+  private mapId: MapId = 'facility'; // #45
+  private watchText?: Phaser.GameObjects.Text;
   private attackingIds = new Set<number>();
   private barkCd = 0;
   private remoteFireCd = new Map<number, number>();
@@ -721,6 +731,7 @@ export class GameScene extends Phaser.Scene {
     const qmap = new URLSearchParams(window.location.search).get('map');
     const map = buildMap(qmap === 'metro' || qmap === 'facility' ? qmap : session.map ?? 'facility');
     useRooms(map.id);
+    this.mapId = map.id; // #45
     this.role = session.role;
     if (session.role === 'host') {
       this.hostNet = session.net;
@@ -836,6 +847,16 @@ export class GameScene extends Phaser.Scene {
       this.state.cash = 99999;
       this.settings.showFps = true;
     }
+    // ?die=N — checks on a device / simulator: the local survivor falls N s in (a runner got them)
+    const dieAt = Number(qs.get('die'));
+    if (dieAt > 0)
+      this.time.delayedCall(dieAt * 1000, () => {
+        const me = this.local();
+        me.downedBy = 'runner';
+        me.alive = false;
+        me.downed = false;
+        me.hp = 0;
+      });
     const debugCash = Number(qs.get('cash'));
     if (debugCash > 0) this.state.cash = debugCash;
     if (qs.has('perk'))
@@ -955,6 +976,15 @@ export class GameScene extends Phaser.Scene {
     // Player bodies/weapons are created per slot on demand in renderState.
     this.camTarget = this.add.image(map.playerStart.x, map.playerStart.y, 'player').setVisible(false);
     this.inputCollector = new InputCollector(this);
+    // #45 spectating: a tap / click or Q·E·←→ switches the watched teammate
+    this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      if (this.spectating() >= 0 && !this.paused && !this.state.gameOver && !this.uiClaimsAt(p.x, p.y)) this.cycleWatch(1);
+    });
+    this.input.keyboard?.on('keydown', (e: KeyboardEvent) => {
+      if (this.spectating() < 0) return;
+      if (e.code === 'ArrowLeft' || e.code === 'KeyQ') this.cycleWatch(-1);
+      else if (e.code === 'ArrowRight' || e.code === 'KeyE') this.cycleWatch(1);
+    });
     // A10: virtual touch controls. Reads multi-touch and overlays PlayerInput in
     // update(); hidden + inert on non-touch devices so desktop is unaffected.
     this.touch = new TouchControls(this, this.inputCollector, (x, y) => this.uiClaimsAt(x, y));
@@ -1742,6 +1772,7 @@ export class GameScene extends Phaser.Scene {
     srcOf: (i: number, p: PlayerState) => PlayerState,
     posOf: (i: number, p: PlayerState) => { x: number; y: number },
     coneLen: number,
+    dt: number,
   ): void {
     const k = this.settings.depth3d ? WALL_RISE : 0;
     this.stack.k = k;
@@ -1758,6 +1789,19 @@ export class GameScene extends Phaser.Scene {
       flashes.push({ x: p.x, y: p.y, ang: src.downed ? null : src.aimAngle, len: coneLen, half: FLASHLIGHT_HALF_ANGLE, halo: AMBIENT_RADIUS * 1.7, color: i === this.localIndex ? this.myStyle.light : 0xffcf8f });
     });
     const points: (PointLight & { los?: boolean })[] = [];
+    // #45 sustained fire lights the walls around the shooter through a slow envelope
+    // (rise ~0.3 s, fall ~0.5 s): a steady warm glow, never a strobe (≤ 3 Hz rule)
+    players.forEach((pl, i) => {
+      const src = srcOf(i, pl);
+      const firing = pl.alive && !src.downed && src.sinceFire < 0.14 && WEAPONS[src.weapon].kind !== 'melee';
+      const g0 = this.fireGlow.get(i) ?? 0;
+      const g = fireEnvelope(g0, firing, dt);
+      this.fireGlow.set(i, g);
+      if (g < 0.03) return;
+      const p = posOf(i, pl);
+      const a = src.aimAngle;
+      points.push({ x: p.x + Math.cos(a) * 22, y: p.y + Math.sin(a) * 22, r: 460, power: 0.8 * g, color: MUZZLE_TINT[src.weapon] ?? 0xffb060, los: true });
+    });
     // blasts light the walls; muzzle flashes (short, rapid) don't — a wall strobing at an
     // SMG's fire rate would break the ≤ 3 flashes/s photosensitive rule
     for (const pulse of this.lightPulses) {
@@ -1766,7 +1810,7 @@ export class GameScene extends Phaser.Scene {
     }
     for (const L of this.steadyLights) points.push({ x: L.x, y: L.y, r: L.size * 0.5, power: L.alpha * 0.9, color: L.tint ?? 0xfff0d8 });
     const dark = DARKNESS_ALPHA + (0.96 - DARKNESS_ALPHA) * this.blackK;
-    w.update({ k, ambient: 1 - dark, flashes, points, lampLevel: this.lightRig.levels });
+    w.update({ k, ambient: 1 - dark, flashes, points, lampLevel: this.lightRig.levels }, this.time.now);
     this.depthFlashes = flashes;
   }
 
@@ -2429,6 +2473,83 @@ export class GameScene extends Phaser.Scene {
     return this.state.players[this.localIndex] ?? this.state.players[0];
   }
 
+  /**
+   * #45 the share card: one frame of the world with the HUD camera off, then the card
+   * (canvas → PNG) is ready before anyone taps SHARE (Web Share needs the tap's gesture).
+   */
+  private shareCard: { blob: Blob; b64: string } | null = null;
+  private prepareShareCard(info: import('./sharecard').CardInfo): Promise<{ blob: Blob; b64: string } | null> {
+    this.shareCard = null;
+    return new Promise((resolve) => {
+      const r = this.game.renderer as Phaser.Renderer.WebGL.WebGLRenderer | Phaser.Renderer.Canvas.CanvasRenderer;
+      const ui = this.uiCam;
+      ui?.setVisible(false);
+      r.snapshot((img) => {
+        ui?.setVisible(true);
+        try {
+          const c = drawCard(img as HTMLImageElement, info);
+          c.toBlob((blob) => {
+            this.shareCard = blob ? { blob, b64: canvasBase64(c) } : null;
+            if (new URLSearchParams(window.location.search).has('diag')) (window as unknown as { __card?: string }).__card = c.toDataURL('image/png');
+            resolve(this.shareCard);
+          }, 'image/png');
+        } catch {
+          resolve(null);
+        }
+      });
+    });
+  }
+
+  /** #45 grit shaken loose as a door rolls up: soft grey puffs along its frame. */
+  private doorDust(d: { x: number; y: number; w: number; h: number }): void {
+    for (let i = 0; i < 10; i++) {
+      const x = d.x + Math.random() * d.w;
+      const y = d.y + Math.random() * d.h;
+      const puff = this.add.image(x, y, 'light_glow').setTint(0xa49c90).setAlpha(0).setDepth(DEPTH_DARK - 0.4).setDisplaySize(20, 20);
+      this.tweens.add({ targets: puff, alpha: 0.32, duration: 160 + Math.random() * 120, yoyo: true, hold: 220, onComplete: () => puff.destroy() });
+      this.tweens.add({ targets: puff, displayWidth: 64 + Math.random() * 30, displayHeight: 64 + Math.random() * 30, x: x + (Math.random() - 0.5) * 50, y: y + (Math.random() - 0.5) * 50, duration: 900 });
+    }
+  }
+
+  /** #45 fully dead in co-op → the slot whose eyes we borrow (-1 = our own). */
+  private spectating(): number {
+    if (this.role === 'solo' || !this.state) return -1;
+    this.watchIdx = watchTarget(this.state.players, this.localIndex, this.watchIdx);
+    return this.watchIdx;
+  }
+
+  /** #45 switch to the next / previous living teammate. */
+  private cycleWatch(dir: 1 | -1): void {
+    const cur = this.spectating();
+    if (cur < 0) return;
+    const nx = nextWatch(this.state.players, this.localIndex, cur, dir);
+    if (nx !== cur) haptic('light');
+    this.watchIdx = nx;
+  }
+
+  /** #45 "WATCHING <name>" while spectating. */
+  private drawWatchHud(watch: number): void {
+    if (!this.watchText) {
+      this.watchText = this.pin(
+        this.add
+          .text(480, 92, '', { fontFamily: DISPLAY, fontSize: '15px', color: '#e8eef6', fontStyle: 'bold', backgroundColor: '#0a0c12b0', padding: { x: 10, y: 4 } })
+          .setOrigin(0.5, 0)
+          .setLetterSpacing(1)
+          .setScrollFactor(0)
+          .setDepth(DEPTH_HUD),
+        'tc',
+      );
+    }
+    if (watch < 0 || this.state.gameOver) {
+      this.watchText.setVisible(false);
+      return;
+    }
+    const nm = (this.role === 'host' ? this.hostNet?.names[watch] : this.guestNet?.latest?.nm?.[watch]) || `SURVIVOR ${watch + 1}`;
+    const how = this.touch.active ? 'TAP TO SWITCH' : this.pad.connected ? 'L1 / R1 TO SWITCH' : 'Q / E TO SWITCH';
+    const others = this.state.players.filter((p, i) => i !== this.localIndex && p.alive && !p.away).length;
+    this.watchText.setText(others > 1 ? `WATCHING ${nm.toUpperCase()}  ·  ${how}` : `WATCHING ${nm.toUpperCase()}`).setVisible(true);
+  }
+
   /** Guest: advance the locally-predicted own player so movement/aim feels instant. */
   private predictLocal(input: PlayerInput, dt: number): void {
     const auth = this.state.players[this.localIndex];
@@ -2721,7 +2842,8 @@ export class GameScene extends Phaser.Scene {
    */
   private updateAudio(dt: number): void {
     const lp = this.local();
-    const src = this.role === 'guest' && this.predicted ? this.predicted : lp;
+    const w = this.spectating(); // #45 a spectator hears from the watched teammate
+    const src = w >= 0 ? this.state.players[w] : this.role === 'guest' && this.predicted ? this.predicted : lp;
     this.earPos.x = src.pos.x;
     this.earPos.y = src.pos.y;
     if (!this.eng) return;
@@ -2872,6 +2994,11 @@ export class GameScene extends Phaser.Scene {
       this.minimapDirty = true;
     }
     this.prevOpenDoors = open;
+    // #45 a door that just opened kicks up dust along its frame (the shutter rolls up in 3D)
+    this.state.doors.forEach((d, i) => {
+      if (this.doorWasShut[i] === true && d.open) this.doorDust(d);
+      this.doorWasShut[i] = !d.open;
+    });
 
     // the horde's voices: each type its own, positioned (soundscape); old mono growl as fallback
     if (this.scape) {
@@ -3335,6 +3462,11 @@ reconnecting… ${left}s`).setVisible(true);
       this.drawPadFocus(GameScene.boundsRect(t.obj));
       if (d.has('a')) t.onTap();
       input.fire = false;
+      return;
+    }
+    // #45 spectating: the shoulders / D-pad switch teammate
+    if (this.spectating() >= 0 && (d.has('lb') || d.has('rb') || d.has('left') || d.has('right'))) {
+      this.cycleWatch(d.has('lb') || d.has('left') ? -1 : 1);
       return;
     }
     // movement + aim
@@ -3897,6 +4029,11 @@ reconnecting… ${left}s`).setVisible(true);
     this.recoil = Math.max(0, this.recoil - dt * 60);
     const lx = this.role === 'guest' ? renderLocal.pos.x : lerp(this.prevPlayerPos.x, lp.pos.x, alpha);
     const ly = this.role === 'guest' ? renderLocal.pos.y : lerp(this.prevPlayerPos.y, lp.pos.y, alpha);
+    // #45 fully dead in co-op: the camera, the sight line and the ears ride a living teammate
+    const watch = this.spectating();
+    const fx = watch >= 0 ? players[watch].pos.x : lx;
+    const fy = watch >= 0 ? players[watch].pos.y : ly;
+    this.drawWatchHud(watch);
     // look-ahead: the camera leads the way you aim, so you see more of what's coming
     // (touch: along the aim × intent; desktop: 30% toward the cursor)
     const lookSrc = this.role === 'guest' ? renderLocal : lp;
@@ -3913,8 +4050,8 @@ reconnecting… ${left}s`).setVisible(true);
     const ease = smoothK(dt, LEAD_TAU);
     this.lookX += (lead.x - this.lookX) * ease;
     this.lookY += (lead.y - this.lookY) * ease;
-    let ctx = lx + this.lookX;
-    let cty = ly + this.lookY;
+    let ctx = fx + this.lookX;
+    let cty = fy + this.lookY;
     // #33 boss intro: the camera swings over to the new arrival, then comes home
     if (this.bossFocus) {
       this.bossFocus.t -= dt;
@@ -4143,7 +4280,7 @@ reconnecting… ${left}s`).setVisible(true);
         warm(this.warmFlares, fi++, 'light_glow', 0.5).setPosition(L.x, L.y).setDisplaySize(L.size * 0.8, L.size * 0.8).setTint(L.tint).setAlpha(0.22 * L.alpha).setVisible(true);
       }
     }
-    this.feedDepth(players, srcOf, posOf, coneLen);
+    this.feedDepth(players, srcOf, posOf, coneLen, dt);
     this.steadyLights.length = 0;
     const x = lx;
     const y = ly;
@@ -4151,12 +4288,13 @@ reconnecting… ${left}s`).setVisible(true);
     this.state.doors.forEach((d, i) => {
       this.doorSprites[i]
         .setTexture(d.open ? 'door_open' : 'door_closed')
-        .setAlpha(d.open ? 0.6 : 1);
+        .setAlpha(d.open ? 0.6 : 1)
+        .setVisible(!(this.walls3d?.enabled ?? false)); // #45 in 3D the block / its rolled-up shutter is the door
       this.sizeDoor(this.doorSprites[i], d);
     });
 
     const solids = mapSolids(this.state);
-    const eye = { x, y };
+    const eye = { x: fx, y: fy }; // #45 a spectator sees what the watched teammate sees
     // Off-screen entities can never be seen — skip their LOS raycasts entirely.
     const view = cam.worldView;
     const onScreen = (ex: number, ey: number): boolean =>
@@ -4481,6 +4619,23 @@ reconnecting… ${left}s`).setVisible(true);
       // #35 progression: fold the run into the saved profile (XP, stats, mastery, challenges)
       const facts = this.tracker.facts(this.state, this.localIndex, this.chain.best, (this.time.now - this.runStartMs) / 1000, this.questDone);
       const folded = foldRun(this.progress, facts, new Date());
+      // #45 the run log: where it ended, what got you, which wave
+      if (!this.bench) {
+        const me = this.local();
+        addRun({
+          at: new Date().toISOString(),
+          map: this.mapId,
+          mode: this.state.mode,
+          diff: this.state.difficulty ?? 'normal',
+          coop: this.role !== 'solo',
+          wave: this.state.wave.index,
+          kills: me.stats?.kills ?? 0,
+          secs: Math.round((this.time.now - this.runStartMs) / 1000),
+          won: !!this.state.won,
+          by: me.downedBy,
+          room: roomAt(me.pos.x, me.pos.y)?.name,
+        });
+      }
       const summary = folded.summary;
       summary.achievements = [...new Set([...this.runAch, ...summary.achievements])];
       if (!this.bench) {
@@ -4558,8 +4713,40 @@ reconnecting… ${left}s`).setVisible(true);
       // Touch-first end-screen actions (R still restarts on desktop).
       const btnY = Math.min(512, y + (seeded ? 62 : 26));
       const kb = !this.touch.active;
-      this.makeButton(480 - 115, btnY, 210, 46, `↻ ${won ? 'PLAY AGAIN' : 'RESTART'}${kb ? '  [R]' : ''}`, 0x7dffa0, () => this.restartRun());
-      this.makeButton(480 + 115, btnY, 210, 46, '⌂ LOBBY', 0x8fc4ff, () => this.backToLobby());
+      this.makeButton(480 - 220, btnY, 200, 46, `↻ ${won ? 'PLAY AGAIN' : 'RESTART'}${kb ? '  [R]' : ''}`, 0x7dffa0, () => this.restartRun());
+      // #45 the share card: made now (the last frame + the numbers), shared on the tap
+      const me = this.local();
+      const card = this.prepareShareCard({
+        head: head.split('\n')[0],
+        won: !!won,
+        wave: this.state.wave.index,
+        kills: me.stats?.kills ?? 0,
+        secs: Math.round((this.time.now - this.runStartMs) / 1000),
+        map: MAP_NAME[this.mapId],
+        diff: (this.state.difficulty ?? 'normal').toUpperCase(),
+        coop: this.role !== 'solo',
+        cause: me.downedBy ? `${causeLabel(me.downedBy)} IN ${roomLabel(roomAt(me.pos.x, me.pos.y)?.name)}` : undefined,
+        level: levelFromXp(this.progress.xp).level,
+        title: styleItem('title', this.progress.style.title).name,
+        seed: this.seed ?? undefined,
+        score: this.seed ? this.runScore() : undefined,
+        font: DISPLAY,
+      });
+      const doShare = (): void => {
+        const label = shareBtn.getAt(1) as Phaser.GameObjects.Text;
+        const go = (c: { blob: Blob; b64: string } | null): void => {
+          if (!c) return void label.setText('✕ NO CARD');
+          void shareImage(c.blob, c.b64, 'deadlight-run.png', `Deadlight — ${head.split('\n')[0]} on wave ${this.state.wave.index}`).then((r) => {
+            label.setText(r === 'saved' ? '✓ SAVED' : r === 'failed' ? '✕ TRY AGAIN' : '⇪ SHARE');
+          });
+        };
+        if (this.shareCard) go(this.shareCard);
+        else void card.then(go);
+      };
+      const shareBtn = this.makeButton(480, btnY, 200, 46, '⇪ SHARE', 0xffc46a, doShare);
+      // ?sharetest — the simulator check presses SHARE by itself once the card is ready
+      if (new URLSearchParams(window.location.search).has('sharetest')) void card.then(() => this.time.delayedCall(400, doShare));
+      this.makeButton(480 + 220, btnY, 200, 46, '⌂ LOBBY', 0x8fc4ff, () => this.backToLobby());
       if (seeded) {
         // tap-to-copy the seed string so players can share/challenge a run
         const copy = this.makeButton(480, y + 18, 260, 32, '⧉ COPY SEED', 0x8affbf, () => {

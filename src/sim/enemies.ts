@@ -362,6 +362,7 @@ export function updateRangedEnemies(state: GameState, dt: number): void {
       hostile: true,
       owner: -1,
       lag: 0, // hostile projectiles never lag-compensate (they hit players, not history-tracked enemies)
+      by: 'spitter',
     });
   };
   for (const e of state.enemies) {

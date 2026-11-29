@@ -125,6 +125,8 @@ export interface PlayerState {
   reload: number; // seconds left in the current reload step (0 = not reloading)
   reloadW: string; // weapon id being reloaded ('' = none); a switch cancels it
   sinceFire: number; // seconds since this player last fired (drives the idle auto-reload)
+  /** #45 what put this player down last (an enemy type, 'blast' or 'fire') — the run log reads it */
+  downedBy?: string;
   stats?: PlayerStats; // run tallies for the end-of-run awards + multi-kill callouts (created on first use)
   // ── #35 content pack ──
   throwKind?: ThrowKind; // the throwable in the THROW slot (frag unless a molotov / lure was bought)
@@ -256,6 +258,7 @@ export interface BulletState {
   hostile: boolean; // true = enemy projectile that damages the player
   acid?: boolean; // #35: a Broodmother glob — leaves an acid pool where it lands
   big?: boolean; // #35: hurled debris (render: a chunk of rubble, not a glob)
+  by?: EnemyType; // #45 who fired a hostile shot (the run log's "what got you")
   owner: number; // firing player's slot (-1 = enemy/hostile); used for life-steal credit
   wpn?: WeaponId; // render-only: which weapon fired it (energy bolts vs rockets vs incendiary pellets)
   elem?: Element; // #35: Pack-a-Punch element carried by the round

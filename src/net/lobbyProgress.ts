@@ -7,6 +7,7 @@ import { ACHIEVEMENTS } from '../game/progress/achievements';
 import { challengeText } from '../game/progress/challenges';
 import { MASTERY_NAME, MASTERY_TINT, STYLE, levelFromXp, masteryNext, masteryTier, styleItem, styleOwned, type StyleSlot } from '../game/progress/levels';
 import { exportCode, importCode, loadProgress, mergeProgress, rollChallenges, saveProgress, todaysChallenges } from '../game/progress/store';
+import { causeLabel, loadRuns, roomLabel, runInsights } from '../game/progress/runlog';
 import { DIFFICULTY } from '../config';
 import { WEAPONS } from '../sim/weapons';
 
@@ -16,7 +17,7 @@ export const PROGRESS_CSS = `
 #lobby .xpbar{flex:1;height:7px;border-radius:4px;background:rgba(255,255,255,.08);overflow:hidden}
 #lobby .xpbar i{display:block;height:100%;background:linear-gradient(90deg,#e7902c,#ffd27a)}
 #lobby .tabs{display:flex;gap:6px;margin:0 0 12px;flex-wrap:wrap}
-#lobby .tabs button{flex:1;min-width:0;padding:8px 4px;margin:0;font-size:12px;letter-spacing:1px}
+#lobby .tabs button{flex:1 1 calc(33.3% - 6px);min-width:0;padding:8px 4px;margin:0;font-size:12px;letter-spacing:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #lobby .tabs button.on{border-color:rgba(255,190,110,.75);color:#ffc46a}
 #lobby .row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 10px;margin:5px 0;background:rgba(12,16,23,.7);border:1px solid rgba(255,255,255,.07);border-radius:10px;text-align:left;font-size:14px}
 #lobby .row .n{color:#f3eee6;font-weight:700;letter-spacing:1px}
@@ -48,14 +49,14 @@ export function levelStrip(): string {
   return `<div class="lvl"><span>LV <b>${L.level}</b></span><span>${esc(styleItem('title', p.style.title).name)}</span><span class="xpbar"><i style="width:${pct}%"></i></span></div>`;
 }
 
-type Tab = 'profile' | 'challenges' | 'achievements' | 'armory' | 'style';
+type Tab = 'profile' | 'challenges' | 'achievements' | 'armory' | 'style' | 'runs';
 
 /** Render the PROGRESS screen into the lobby root; `back` returns to the menu. */
 export function progressFlow(root: HTMLElement, back: () => void, tab: Tab = 'profile'): void {
   const p = rollChallenges(loadProgress(), new Date());
   saveProgress(p);
   const L = levelFromXp(p.xp);
-  const tabs: [Tab, string][] = [['profile', 'PROFILE'], ['challenges', 'CHALLENGES'], ['achievements', 'AWARDS'], ['armory', 'ARMORY'], ['style', 'STYLE']];
+  const tabs: [Tab, string][] = [['profile', 'PROFILE'], ['challenges', 'CHALLENGES'], ['achievements', 'AWARDS'], ['armory', 'ARMORY'], ['style', 'STYLE'], ['runs', 'RUNS']];
   let body = '';
   if (tab === 'profile') {
     const l = p.life;
@@ -87,6 +88,26 @@ export function progressFlow(root: HTMLElement, back: () => void, tab: Tab = 'pr
     body = `<div class="slot">${got} / ${ACHIEVEMENTS.length} UNLOCKED</div><div class="list">${ACHIEVEMENTS.map(
       (a) => `<div class="row${p.ach[a.id] ? ' done' : ' off'}"><span><div class="n">${p.ach[a.id] ? '★' : '☆'} ${esc(a.name)}</div><div class="d">${esc(a.desc)}</div></span></div>`,
     ).join('')}</div>`;
+  } else if (tab === 'runs') {
+    // #45 the run log: the last 10 runs and what keeps ending them
+    const runs = loadRuns();
+    const ins = runInsights(runs);
+    const mapName = (m: string): string => (m === 'metro' ? 'METRO' : 'FACILITY');
+    const ago = (iso: string): string => {
+      const d = new Date(iso);
+      return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    };
+    const mmss = (s: number): string => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    const head = runs.length
+      ? `<div class="slot">BEST WAVE ${ins.bestWave} · AVERAGE ${ins.avgWave}${ins.deadliest ? ` · DEADLIEST: ${esc(causeLabel(ins.deadliest.by).replace(/^AN? /, ''))} (${ins.deadliest.n})` : ''}${ins.room ? ` · WORST ROOM: ${esc(roomLabel(ins.room.room).replace(/^THE /, ''))}` : ''}</div>`
+      : `<div class="slot">NO RUNS YET — GO DIE SOMEWHERE</div>`;
+    body = `${head}<div class="list">${runs
+      .slice(0, 10)
+      .map(
+        (r) =>
+          `<div class="row${r.won ? ' done' : ''}"><span><div class="n">${r.won ? 'ESCAPED' : `WAVE ${r.wave}`} · ${mapName(r.map)}${r.coop ? ' · CO-OP' : ''}</div><div class="d">${r.won ? 'made it out alive' : `${esc(causeLabel(r.by))} in ${esc(roomLabel(r.room))}`} · ${r.kills} kills · ${mmss(r.secs)} · ${esc(r.diff.toUpperCase())}</div></span><span class="v">${esc(ago(r.at))}</span></div>`,
+      )
+      .join('')}</div>`;
   } else if (tab === 'armory') {
     const ids = [...Object.keys(WEAPONS), 'frag', 'molotov', 'lure'];
     body = `<div class="slot">KILLS UNLOCK BRONZE · SILVER · GOLD · CRIMSON · VOID CAMOS</div><div class="list">${ids
@@ -115,7 +136,7 @@ export function progressFlow(root: HTMLElement, back: () => void, tab: Tab = 'pr
       })
       .join('')}</div>`;
   }
-  root.innerHTML = `<div class="box"><h1 style="font-size:24px">PROGRESS</h1>${levelStrip()}
+  root.innerHTML = `<div class="box"><h1 style="font-size:24px;margin-bottom:14px">PROGRESS</h1>${levelStrip()}
     <div class="tabs">${tabs.map(([t, n]) => `<button data-tab="${t}" class="${t === tab ? 'on' : ''}">${n}</button>`).join('')}</div>
     ${body}
     <button class="ghost" id="back" style="margin-top:12px">← back</button></div>`;

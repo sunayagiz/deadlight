@@ -27,16 +27,19 @@ export const isHittable = hittable;
  * self-revive via Quick Revive charges). Only when a downed player finally bleeds
  * out do they die — that death path lives in updateRevives, not here.
  */
-export function hurtPlayer(state: GameState, p: PlayerState, dmg: number): void {
-  hurt(state, p, dmg);
+export function hurtPlayer(state: GameState, p: PlayerState, dmg: number, by?: string): void {
+  hurt(state, p, dmg, by);
 }
 
-function hurt(state: GameState, p: PlayerState, dmg: number): void {
+function hurt(state: GameState, p: PlayerState, dmg: number, by?: string): void {
   p.hp -= dmg;
   const st = statsOf(p);
   st.taken += dmg;
   if (p.hp <= 0) {
-    if (!p.downed) st.downs += 1;
+    if (!p.downed) {
+      st.downs += 1;
+      if (by) p.downedBy = by; // #45 the run log's "what got you"
+    }
     downPlayer(p, DIFFICULTY[state.difficulty ?? 'normal'].bleed);
   }
 }
@@ -176,7 +179,7 @@ function explode(state: GameState, at: Vec2, radius: number, damage: number, own
     if (!hittable(p)) continue;
     const dx = p.pos.x - at.x;
     const dy = p.pos.y - at.y;
-    if (dx * dx + dy * dy <= r2) hurt(state, p, playerDmg); // self/friendly-fire risk
+    if (dx * dx + dy * dy <= r2) hurt(state, p, playerDmg, 'blast'); // self/friendly-fire risk
   }
 }
 
@@ -216,7 +219,7 @@ export function updateCombat(state: GameState, dt: number, rng: () => number = M
         const dx = b.pos.x - p.pos.x;
         const dy = b.pos.y - p.pos.y;
         if (dx * dx + dy * dy <= PLAYER_RADIUS * PLAYER_RADIUS) {
-          hurt(state, p, b.damage);
+          hurt(state, p, b.damage, b.by ?? 'spitter');
           struck = true;
           break;
         }
@@ -323,7 +326,7 @@ export function updateCombat(state: GameState, dt: number, rng: () => number = M
     const dx = p.pos.x - e.pos.x;
     const dy = p.pos.y - e.pos.y;
     if (dx * dx + dy * dy <= rr * rr) {
-      hurt(state, p, def.contactDamage * edt * dmgMult);
+      hurt(state, p, def.contactDamage * edt * dmgMult, e.type);
       if (thorns > 0) {
         e.hp -= thorns * edt;
         e.hitFlash = HIT_FLASH;
