@@ -1,7 +1,7 @@
 {
   "name": "deadlight",
   "version": "1.0.0",
-  "description": "Browser-based top-down co-op zombie survival with Hades-like combat feel and a dark, claustrophobic atmosphere. 1\u20134 players, P2P (WebRTC), waves of zombies and mini-bosses, loot, and an arsenal from pistol to chainsaw.",
+  "description": "Browser-based top-down co-op zombie survival with Hades-like combat feel and a dark, claustrophobic atmosphere. 1–4 players, P2P (WebRTC), waves of zombies and mini-bosses, loot, and an arsenal from pistol to chainsaw.",
   "directories": {
     "doc": "docs"
   },
@@ -42,10 +42,12 @@
     "@capacitor/share": "^8.0.3",
     "@capacitor/splash-screen": "^8.0.2",
     "peerjs": "^1.5.5",
-    "phaser": "^3.90.0"
+    "phaser": "^3.90.0",
+    "three": "^0.162.0"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.3",
+    "@types/three": "^0.162.0",
     "puppeteer-core": "^25.3.0",
     "typescript": "^6.0.3",
     "vite": "^8.1.3",

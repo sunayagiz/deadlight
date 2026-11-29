@@ -405,6 +405,8 @@ export function showLobby(opts: { join?: string } = {}): Promise<GameConfig> {
             <button id="cine">${s.cinematic ? 'ON' : 'OFF'}</button></div>
           <div class="set"><span class="sname">3D depth</span>
             <button id="d3">${s.depth3d ? 'ON' : 'OFF'}</button></div>
+          <div class="set"><span class="sname">3D characters</span>
+            <button id="c3">${s.chars3d ? 'ON' : 'OFF'}</button></div>
           <div class="set"><span class="sname">Voice lines</span>
             <button id="vo">${s.voice ? 'ON' : 'OFF'}</button></div>
           <div class="set"><span class="sname">FPS counter</span>
@@ -434,6 +436,10 @@ export function showLobby(opts: { join?: string } = {}): Promise<GameConfig> {
         });
         root.querySelector('#cine')!.addEventListener('click', () => {
           setSettings({ cinematic: !getSettings().cinematic });
+          render();
+        });
+        root.querySelector('#c3')!.addEventListener('click', () => {
+          setSettings({ chars3d: !getSettings().chars3d });
           render();
         });
         root.querySelector('#d3')!.addEventListener('click', () => {

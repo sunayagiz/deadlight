@@ -88,8 +88,9 @@ import { PropStack } from './stack3d';
 import { WALL_RISE, fireEnvelope, type Flash, type PointLight, type ShadowLight } from './persp';
 import { CastShadows, type Caster } from './castshadow';
 import { TrainFx } from './trainfx';
+import { Chars3D, type Actor3D, type Light3D } from './chars3d';
 import { bootMark, releaseGpu } from './boot';
-import { RES } from './res';
+import { RES, lowerResCap } from './res';
 import { FOLLOW_TAU, LEAD_TAU, ZOOM_MIN_FACTOR, ZOOM_TAU, baseZoom, cursorLead, leadVector, situationZoom, smoothK } from './camera';
 import { PROP_KEY, PROP_RISE, ROOMS, SIM_PROP_RISE, WET_ROOMS, propFit, scatterDecals, useRooms } from './decor';
 import { worldLights, type WorldLight } from './lights';
@@ -203,6 +204,12 @@ const DEPTH_DARK = 10;
 const DEPTH_PROPS = 4.5;
 /** #43 2.5D: the standing walls light themselves, so they sit over the darkness + the coloured light passes. */
 const DEPTH_WALLS3D = DEPTH_DARK + 0.27;
+/** #51 the 3D cast lights itself and stands over the walls (LOS already hides whoever is behind one). */
+const DEPTH_CHARS3D = DEPTH_DARK + 0.28;
+/** #51 how tall a character stands, in collision radii (the hound is long, not tall). */
+const CHAR_HEIGHT_RADII: Record<string, number> = { hound: 3.4, bloater: 4.6, boomer: 5.4, broodmother: 5, butcher: 5.4, warden: 5.6 };
+const CORPSES_3D = 14;
+const CORPSE_3D_SEC = 22;
 /** Kill hitstop (solo only — in co-op a freeze would stall everyone's sim). */
 const HITSTOP_BIG = 0.06;
 const HITSTOP_CD = 0.6;
@@ -406,7 +413,7 @@ export class GameScene extends Phaser.Scene {
   private perfZeds = 0;
   // Accessibility settings (render-layer, localStorage). Loaded once in create()
   // — they change only in the lobby, never mid-run, so no netcode/determinism risk.
-  private settings: Settings = { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false, cinematic: true, depth3d: true, voice: true, volMaster: 1, volMusic: 0.8, volSfx: 1, volVoice: 1 };
+  private settings: Settings = { colorblind: 'off', captions: true, shake: 1, flash: 1, highContrast: false, haptics: true, showFps: false, cinematic: true, depth3d: true, chars3d: true, voice: true, volMaster: 1, volMusic: 0.8, volSfx: 1, volVoice: 1 };
   // Captions: a small pooled stack of fading lines under the HUD for key audio cues.
   private captionRoot!: Phaser.GameObjects.Container;
   private captionLines: { t: Phaser.GameObjects.Text; life: number; max: number }[] = [];
@@ -574,6 +581,13 @@ export class GameScene extends Phaser.Scene {
   private shadows!: CastShadows; // #43 character shadows
   private trainFx?: TrainFx; // #45 the metro train
   private depthFlashes: Flash[] = []; // #43 this frame's flashlights (walls + shadows)
+  private depthPoints: (PointLight & { los?: boolean })[] = []; // #51 this frame's round lights (fire glow, blasts, glows)
+  private depthAmbient = 0.14; // #51
+  private chars3d?: Chars3D; // #51 the real-time 3D cast
+  private chars3dOff = false; // #51 dropped back to sprites for this session (too slow)
+  private hidden3d = new Set<Phaser.GameObjects.GameObject>(); // #51 sprites the 3D cast stands in for
+  private corpses3d: { key: string; type: string; x: number; y: number; face: number; t: number }[] = []; // #51
+  private perf3d = { t: 0, n: 0, ms: 0 }; // #51 frame-time watch while the cast draws
   private worldLamps: WorldLight[] = []; // #43 the map's lamps (same order as the LightRig's levels)
   private warmFlares: Phaser.GameObjects.Image[] = [];
   private routed = new WeakSet<Phaser.GameObjects.GameObject>();
@@ -978,6 +992,17 @@ export class GameScene extends Phaser.Scene {
       this.sizeDoor(img, d);
       return img;
     });
+    // #51 the real-time 3D cast (WebGL only; the sprites stay underneath as the fallback)
+    if (this.game.renderer.type === Phaser.WEBGL && this.settings.chars3d && !new URLSearchParams(window.location.search).has('sprites')) {
+      try {
+        this.chars3d = new Chars3D(this, DEPTH_CHARS3D);
+        this.chars3d.supersample = RES < 1.5 ? 2 : 1; // a 1× screen gets smooth edges; a 2× phone already has them
+        void this.chars3d.load(['player', 'shambler', 'runner'], ASSET_BASE);
+      } catch (e) {
+        console.warn('chars3d: unavailable', e);
+        this.chars3d = undefined;
+      }
+    }
     // #45 the metro train (its own lights, sounds and the two moving cars)
     if (map.track)
       this.trainFx = new TrainFx({
@@ -1765,6 +1790,7 @@ export class GameScene extends Phaser.Scene {
     const ms = this.perfMs.slice().sort((a, b) => a - b);
     const q = (f: number): number => Math.round(ms[Math.min(ms.length - 1, Math.floor(ms.length * f))] * 10) / 10;
     const avg = ms.reduce((a, b) => a + b, 0) / ms.length;
+    if (1000 / avg < 48 && !this.bench) lowerResCap(RES); // #51 too slow at this resolution: softer next launch
     try {
       localStorage.setItem('deadlight.perf', JSON.stringify({ frames: ms.length, avgFps: Math.round(1000 / avg), p95FrameMs: q(0.95), p99FrameMs: q(0.99), worstFrameMs: q(1), zeds: this.perfZeds, wave: this.state.wave.index, view: `${this.scale.width}x${this.scale.height}`, at: new Date().toISOString() }));
     } catch {
@@ -1821,10 +1847,6 @@ export class GameScene extends Phaser.Scene {
     const k = this.settings.depth3d ? WALL_RISE : 0;
     this.stack.k = k;
     const w = this.walls3d;
-    if (!w) return;
-    w.enabled = k > 0;
-    if (!w.enabled) return;
-    w.syncDoors(this.state.doors);
     const flashes: Flash[] = [];
     players.forEach((pl, i) => {
       if (!pl.alive) return;
@@ -1854,8 +1876,146 @@ export class GameScene extends Phaser.Scene {
     }
     for (const L of this.steadyLights) points.push({ x: L.x, y: L.y, r: L.size * 0.5, power: L.alpha * 0.9, color: L.tint ?? 0xfff0d8 });
     const dark = DARKNESS_ALPHA + (0.96 - DARKNESS_ALPHA) * this.blackK;
-    w.update({ k, ambient: 1 - dark, flashes, points, lampLevel: this.lightRig.levels }, this.time.now);
     this.depthFlashes = flashes;
+    this.depthPoints = points;
+    this.depthAmbient = 1 - dark;
+    if (!w) return;
+    w.enabled = k > 0;
+    if (!w.enabled) return;
+    w.syncDoors(this.state.doors);
+    w.update({ k, ambient: 1 - dark, flashes, points, lampLevel: this.lightRig.levels }, this.time.now);
+  }
+
+  /** #51 is the 3D cast drawing right now? */
+  private chars3dLive(): boolean {
+    return !!this.chars3d && this.chars3d.ready && this.settings.chars3d && !this.chars3dOff;
+  }
+
+  /** #51 a sprite the 3D cast stands in for: kept (game code still drives it), drawn by no camera. */
+  private hide3d(o: Phaser.GameObjects.GameObject): void {
+    if (this.hidden3d.has(o)) return;
+    this.hidden3d.add(o);
+    o.cameraFilter = this.cameras.main.id | (this.uiCam?.id ?? 0);
+    this.routed.add(o);
+  }
+
+  private unhide3d(): void {
+    for (const o of this.hidden3d) if (o.active) o.cameraFilter = this.uiCam?.id ?? 0;
+    this.hidden3d.clear();
+  }
+
+  /**
+   * #51 the 3D cast this frame: every survivor, every zombie you can see (whose model is
+   * in), the fallen; lit by the same flashlights, lamps, fire glow and blasts as the
+   * world. Their sprites keep running underneath (hit flash, wobble, LOS) but are not drawn.
+   * A device that can't keep up drops back to the sprites for the rest of the session.
+   */
+  private feedChars3d(
+    players: PlayerState[],
+    srcOf: (i: number, p: PlayerState) => PlayerState,
+    posOf: (i: number, p: PlayerState) => { x: number; y: number },
+    dt: number,
+  ): void {
+    const c = this.chars3d;
+    if (!c) return;
+    if (!this.chars3dLive()) {
+      c.enabled = false;
+      if (this.hidden3d.size) this.unhide3d();
+      return;
+    }
+    c.enabled = true;
+    for (const o of this.hidden3d) if (!o.active) this.hidden3d.delete(o);
+    const actors: Actor3D[] = [];
+    const size = (type: string, radius: number): number => radius * (CHAR_HEIGHT_RADII[type] ?? 6.2);
+    players.forEach((pl, i) => {
+      const body = this.playerBodies.get(i);
+      if (pl.away && !pl.alive) return;
+      const src = srcOf(i, pl);
+      const p = posOf(i, pl);
+      if (!c.has('player')) return;
+      const firing = src.sinceFire < 0.3 && WEAPONS[src.weapon].kind !== 'melee';
+      const wskin = weaponSkin(src.weapon);
+      const camo = i === this.localIndex ? this.masteryCamo(src.weapon) : 0;
+      actors.push({
+        key: `p${i}`,
+        type: 'player',
+        x: p.x,
+        y: p.y,
+        face: src.aimAngle,
+        speed: Math.hypot(src.vel?.x ?? 0, src.vel?.y ?? 0) / PLAYER_SPEED,
+        mode: !pl.alive ? 'death' : src.downed ? 'downed' : firing ? 'shoot' : 'move',
+        flash: 0,
+        tint: i !== this.localIndex ? TEAM_TINT[i % 4] : (this.myStyle.outfit ?? 0xffffff), // teammates in their team colour, as on the sprites
+        size: size('player', PLAYER_RADIUS),
+        alpha: pl.away ? 0.4 : 1,
+        weapon: { key: wskin.key, len: WEAPON_LEN[wskin.key] ?? 28, tint: wskin.tint ?? (camo || 0xffffff), melee: WEAPONS[src.weapon].kind === 'melee' },
+      });
+      if (body) this.hide3d(body);
+      const wpn = this.playerWeapons.get(i);
+      if (wpn) this.hide3d(wpn);
+    });
+    for (const e of this.state.enemies) {
+      const img = this.enemySprites.get(e.id);
+      if (!img || !img.visible) continue;
+      if (!c.has(e.type)) {
+        c.ensure(e.type, ASSET_BASE); // the sprite stands in until its model is loaded
+        continue;
+      }
+      const def = ZOMBIES[e.type];
+      actors.push({
+        key: `e${e.id}`,
+        type: e.type,
+        x: img.x,
+        y: img.y,
+        face: img.rotation + ART_FACING,
+        speed: Math.hypot(e.vel.x, e.vel.y) / def.speed,
+        mode: img.texture.key.endsWith('_attack') ? 'attack' : 'move',
+        flash: e.hitFlash > 0 ? 0.85 : 0,
+        tint: e.affix ? affixTint(e.affix, AFFIXES[e.affix].tint, this.settings.colorblind) : 0xffffff,
+        size: size(e.type, def.radius),
+        alpha: img.alpha,
+      });
+      this.hide3d(img);
+    }
+    const now = this.state.time;
+    this.corpses3d = this.corpses3d.filter((k) => now - k.t < CORPSE_3D_SEC);
+    for (const k of this.corpses3d) {
+      const left = CORPSE_3D_SEC - (now - k.t);
+      actors.push({ key: k.key, type: k.type, x: k.x, y: k.y, face: k.face, speed: 0, mode: 'death', flash: 0, tint: 0xffffff, size: size(k.type, ZOMBIES[k.type as EnemyType]?.radius ?? 13), alpha: Math.min(1, left / 3) });
+    }
+    // the lights: flashlights (spots), each survivor's halo, the nearest lit lamps, fire glow + blasts
+    const lights: Light3D[] = [];
+    for (const f of this.depthFlashes) {
+      if (f.ang !== null) lights.push({ kind: 'spot', x: f.x, y: f.y, h: 110, color: f.color, power: 1, reach: f.len, ang: f.ang, half: f.half });
+      // the survivor's own key light: above and in front (screen-south), where the 3/4 view faces —
+      // whoever holds the flashlight stands outside its cone, this keeps them readable
+      lights.push({ kind: 'point', x: f.x, y: f.y + 40, h: 130, color: 0xffe6c8, power: 0.85, reach: f.halo * 1.5 });
+    }
+    const cam = this.cameras.main.midPoint;
+    const lv = this.lightRig.levels;
+    const lamps = this.worldLamps
+      .map((l, i) => ({ l, k: lv[i] ?? 0, d: (l.x - cam.x) ** 2 + (l.y - cam.y) ** 2 }))
+      .filter((o) => o.k > 0.05)
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 4);
+    for (const { l, k } of lamps) lights.push({ kind: 'point', x: l.x, y: l.y, h: 170, color: l.color, power: k * l.power * 1.4, reach: l.r * 1.25 });
+    for (const p of this.depthPoints) if (p.r > 200) lights.push({ kind: 'point', x: p.x, y: p.y, h: 55, color: p.color, power: Math.min(1.6, p.power), reach: p.r });
+    c.update(actors, lights, this.depthAmbient, dt);
+    // can this device keep up? (a short grace after the start, then a rolling 4 s window)
+    if (actors.length && document.visibilityState === 'visible' && now > 4) {
+      const ms = this.game.loop.delta;
+      this.perf3d.t += ms;
+      this.perf3d.n++;
+      this.perf3d.ms += ms;
+      if (this.perf3d.t >= 4000) {
+        const avg = this.perf3d.ms / this.perf3d.n;
+        this.perf3d = { t: 0, n: 0, ms: 0 };
+        if (avg > 28 && !this.bench) {
+          this.chars3dOff = true;
+          console.warn(`chars3d: ${avg.toFixed(1)} ms/frame — back to sprites for this session`);
+        }
+      }
+    }
   }
 
   /** #43 every visible character's contact shadow + the long one thrown by the strongest light on it. */
@@ -4586,6 +4746,12 @@ export class GameScene extends Phaser.Scene {
         if (deadType === 'boomer' || this.volatileIds.has(id)) this.boomerExplode(lastX, lastY); // detonates on death
         this.spawnGore(lastX, lastY, killFeel); // pool + flying flesh/bone gibs, sprayed by weapon heft
         this.enemyAtk.delete(id);
+        // #51 the 3D cast plays its own death and leaves the body where it fell
+        if (this.chars3dLive() && this.chars3d!.has(deadType)) {
+          this.corpses3d.push({ key: `c${id}`, type: deadType, x: lastX, y: lastY, face: img.rotation + ART_FACING, t: this.state.time });
+          if (this.corpses3d.length > CORPSES_3D) this.corpses3d.shift();
+          return;
+        }
         // corpse: the model's own fall plays out, then its final pose stays behind,
         // blood-darkened, and slowly soaks away
         const type = deadType;
@@ -4637,6 +4803,7 @@ export class GameScene extends Phaser.Scene {
     if (this.state.quest?.step === 'done') this.questDone = true;
 
     this.updateShadows(); // #43
+    this.feedChars3d(players, srcOf, posOf, dt); // #51
     // Loot: weapon drops show the actual weapon, ammo shows the ammo box.
     this.syncSprites(
       this.lootSprites,
