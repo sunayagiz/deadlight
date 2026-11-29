@@ -1,4 +1,7 @@
 import type {
+  Difficulty,
+  ShockRing,
+  SpecialRound,
   Element,
   Hazard,
   ThrownState,
@@ -78,6 +81,10 @@ export interface Snapshot {
   pe?: Record<string, Element>; // Pack-a-Punch element per weapon
   zp?: ZapEvent[]; // rolling shock-arc log
   nzp?: number;
+  sp?: SpecialRound | null; // this wave's twist
+  df?: Difficulty;
+  sk?: ShockRing[]; // Warden shockwaves
+  nsk?: number;
 }
 
 export function snapshot(s: GameState): Snapshot {
@@ -132,6 +139,10 @@ export function snapshot(s: GameState): Snapshot {
     pe: s.papElem,
     zp: s.zaps,
     nzp: s.nextZapId,
+    sp: s.special,
+    df: s.difficulty,
+    sk: s.shocks,
+    nsk: s.nextShockId,
   };
 }
 
@@ -188,6 +199,10 @@ export function applySnapshot(s: GameState, snap: Snapshot): void {
   s.papElem = snap.pe ?? {};
   s.zaps = snap.zp ?? [];
   s.nextZapId = snap.nzp ?? s.nextZapId;
+  s.special = snap.sp ?? null;
+  s.difficulty = snap.df ?? s.difficulty;
+  s.shocks = snap.sk ?? [];
+  s.nextShockId = snap.nsk ?? s.nextShockId;
   snap.pr?.forEach((hp, i) => {
     if (s.props[i]) {
       s.props[i].hp = hp;

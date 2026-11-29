@@ -4,7 +4,8 @@ import { LOADOUTS, getLoadout } from '../game/loadouts';
 import { getProfile, getSelectedLoadout, isUnlocked, selectLoadout, spend, unlock } from '../game/profile';
 import { COLORBLIND_LABEL, cycleColorblind, getSettings, setSettings } from '../game/settings';
 import { resetTips } from '../game/tips';
-import type { GameMode } from '../sim/types';
+import type { Difficulty, GameMode } from '../sim/types';
+import { DIFFICULTY } from '../config';
 import { hapticsAvailable } from '../platform/haptics';
 import { createGuest, createHost, makeRoomCode, type GuestNet, type HostNet } from './net';
 
@@ -15,13 +16,24 @@ import { createGuest, createHost, makeRoomCode, type GuestNet, type HostNet } fr
 // `mode` = A8 objective (endless/extraction/defend); the host's mode defines the
 // match, carried into the initial serialized state (guests read it from the snapshot).
 export type GameConfig =
-  | { role: 'solo'; seed?: string; loadout?: string; mode?: GameMode }
-  | { role: 'host'; net: HostNet; players: number; loadout?: string; mode?: GameMode }
+  | { role: 'solo'; seed?: string; loadout?: string; mode?: GameMode; difficulty?: Difficulty }
+  | { role: 'host'; net: HostNet; players: number; loadout?: string; mode?: GameMode; difficulty?: Difficulty }
   | { role: 'guest'; net: GuestNet; you: number };
 
 // A8 — the three selectable objectives, cycled from the menu.
 const MODES: GameMode[] = ['endless', 'extraction', 'defend'];
 const MODE_LABEL: Record<GameMode, string> = { endless: 'SURVIVE', extraction: 'EXTRACT', defend: 'DEFEND' };
+// #35 — difficulty, cycled from the menu (remembered between visits)
+const DIFFS: Difficulty[] = ['easy', 'normal', 'hard', 'hardcore'];
+const DIFF_KEY = 'deadlight.difficulty';
+function savedDifficulty(): Difficulty {
+  try {
+    const d = localStorage.getItem(DIFF_KEY) as Difficulty | null;
+    return d && DIFFS.includes(d) ? d : 'normal';
+  } catch {
+    return 'normal';
+  }
+}
 
 const CSS = `
 #lobby{position:fixed;inset:0;display:grid;place-items:center;font-family:Rajdhani,Menlo,sans-serif;font-weight:600;color:#e6ebf0;z-index:1000;overflow-y:auto;-webkit-overflow-scrolling:touch;box-sizing:border-box;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
@@ -96,6 +108,7 @@ export function showLobby(): Promise<GameConfig> {
     // A8 — the objective the SOLO/HOST run starts in (cycled from the menu). Daily
     // stays SURVIVE so its seeded leaderboard means one fixed thing.
     let mode: GameMode = 'endless';
+    let difficulty: Difficulty = savedDifficulty();
 
     const done = (cfg: GameConfig) => {
       root.remove();
@@ -103,6 +116,12 @@ export function showLobby(): Promise<GameConfig> {
       resolve(cfg);
     };
 
+    const DIFF_DESC: Record<Difficulty, string> = {
+      easy: 'softer zombies, 3 self-revives',
+      normal: 'the intended fight',
+      hard: 'tougher, bigger hordes · +XP',
+      hardcore: 'no self-revives · ×1.9 XP',
+    };
     const MODE_DESC: Record<GameMode, string> = {
       endless: 'endless waves — die and the run ends',
       extraction: 'survive 10 waves, then reach & hold the exit',
@@ -112,8 +131,9 @@ export function showLobby(): Promise<GameConfig> {
     const menu = () => {
       root.innerHTML = `<div class="box"><h1>DEADLIGHT</h1><div class="sub">CO-OP ZOMBIE SURVIVAL · UP TO 4</div>
         <div class="grid">
-        <button class="wide" id="mode">◎ MODE · ${MODE_LABEL[mode]}</button>
-        <div class="sub wide" style="margin:-2px 0 8px;letter-spacing:2px">${MODE_DESC[mode]}</div>
+        <button id="mode">◎ MODE · ${MODE_LABEL[mode]}</button>
+        <button id="diff">☠ ${DIFFICULTY[difficulty].label}</button>
+        <div class="sub wide" style="margin:-2px 0 8px;letter-spacing:2px">${MODE_DESC[mode]} · ${DIFF_DESC[difficulty]}</div>
         <button class="primary" id="solo">▶ SOLO</button>
         <button id="daily">☠ DAILY CHALLENGE</button>
         <button id="host">⌂ HOST GAME</button>
@@ -128,7 +148,16 @@ export function showLobby(): Promise<GameConfig> {
         mode = MODES[(MODES.indexOf(mode) + 1) % MODES.length];
         menu();
       });
-      root.querySelector('#solo')!.addEventListener('click', () => done({ role: 'solo', loadout, mode }));
+      root.querySelector('#diff')!.addEventListener('click', () => {
+        difficulty = DIFFS[(DIFFS.indexOf(difficulty) + 1) % DIFFS.length];
+        try {
+          localStorage.setItem(DIFF_KEY, difficulty);
+        } catch {
+          /* private mode: just this visit */
+        }
+        menu();
+      });
+      root.querySelector('#solo')!.addEventListener('click', () => done({ role: 'solo', loadout, mode, difficulty }));
       root.querySelector('#daily')!.addEventListener('click', () =>
         done({ role: 'solo', seed: dailySeedString(todayYYYYMMDD()), loadout }), // daily is always SURVIVE
       );
@@ -334,7 +363,7 @@ export function showLobby(): Promise<GameConfig> {
         startBtn.disabled = false;
         startBtn.addEventListener('click', () => {
           net.start(count);
-          done({ role: 'host', net, players: count, loadout: getSelectedLoadout(), mode });
+          done({ role: 'host', net, players: count, loadout: getSelectedLoadout(), mode, difficulty });
         });
       } catch (e) {
         root.querySelector('#msg')!.textContent = 'host failed — try again';

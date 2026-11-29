@@ -27,6 +27,10 @@ CHARS = {
     "stalker":  {"rig": "biped", "h": 1.8, "actions": [616, 671, 8]},   # crouch walk, sneaky walk, dead
     "armored":  {"rig": "biped", "h": 1.85, "actions": [646, 650, 8]},  # limping 1, mummy, dead
     "hound":    {"rig": "quadruped", "h": 0, "actions": [1106, 1257, 1250]},  # dog run, wolf run fight, wolf dead
+    # #35 bosses
+    "butcher":     {"rig": "biped", "h": 2.5, "actions": [669, 112, 8]},  # slow orc walk, frankenstein, dead
+    "broodmother": {"rig": "biped", "h": 2.3, "actions": [678, 650, 8]},  # unsteady, mummy, dead
+    "warden":      {"rig": "biped", "h": 2.8, "actions": [669, 112, 8]},  # slow orc walk, frankenstein, dead
 }
 
 
@@ -135,6 +139,9 @@ ATTACK = {
     "stalker": 457,   # jumping punch (the pounce)
     "armored": 4,     # attack
     "hound": 1256,    # wolf jump start (lunge)
+    "butcher": 128,   # heavy hammer swing (the cleave)
+    "broodmother": 398,  # crouch, charge and throw (the acid lob)
+    "warden": 127,    # charged ground slam (the shockwave)
 }
 
 

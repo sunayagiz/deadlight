@@ -79,6 +79,31 @@ export const CHAR_ART: Record<string, CharArt> = {
       "scale": 2.224
     }
   },
+  "broodmother": {
+    "frame": 256,
+    "frames": 16,
+    "cols": 4,
+    "loopSec": 1.983,
+    "lat": 0.594,
+    "len": 0.559,
+    "hand": [
+      -0.034,
+      -0.004
+    ],
+    "deadW": 368,
+    "deadH": 246,
+    "attack": {
+      "frames": 8,
+      "sec": 7.7,
+      "scale": 1.604
+    },
+    "death": {
+      "frames": 8,
+      "frame": 128,
+      "sec": 0.967,
+      "scale": 2.266
+    }
+  },
   "brute": {
     "frame": 256,
     "frames": 16,
@@ -102,6 +127,31 @@ export const CHAR_ART: Record<string, CharArt> = {
       "frame": 128,
       "sec": 0.967,
       "scale": 1.841
+    }
+  },
+  "butcher": {
+    "frame": 256,
+    "frames": 16,
+    "cols": 4,
+    "loopSec": 2.7,
+    "lat": 0.566,
+    "len": 0.445,
+    "hand": [
+      0.132,
+      -0.042
+    ],
+    "deadW": 242,
+    "deadH": 177,
+    "attack": {
+      "frames": 8,
+      "sec": 1.867,
+      "scale": 1.099
+    },
+    "death": {
+      "frames": 8,
+      "frame": 128,
+      "sec": 0.967,
+      "scale": 1.548
     }
   },
   "hound": {
@@ -270,6 +320,31 @@ export const CHAR_ART: Record<string, CharArt> = {
       "frame": 128,
       "sec": 0.967,
       "scale": 1.79
+    }
+  },
+  "warden": {
+    "frame": 256,
+    "frames": 16,
+    "cols": 4,
+    "loopSec": 1.367,
+    "lat": 0.484,
+    "len": 0.539,
+    "hand": [
+      0.099,
+      -0.007
+    ],
+    "deadW": 299,
+    "deadH": 216,
+    "attack": {
+      "frames": 8,
+      "sec": 3.033,
+      "scale": 1.165
+    },
+    "death": {
+      "frames": 8,
+      "frame": 128,
+      "sec": 0.967,
+      "scale": 2.049
     }
   }
 };

@@ -1,10 +1,11 @@
 import { BARREL_BLAST_DMG, BARREL_BLAST_RADIUS, BARREL_PLAYER_DMG, BOOMER_BLAST_DMG, BOOMER_BLAST_RADIUS, BULLET_KNOCKBACK, BURN_DPS_MAX, BURN_FRAC, BURN_TIME, CASH_BOSS, CHILL_TIME, CRATE_CASH, CRATE_LOOT_MULT, EXPLOSION_PUSH, CASH_PER_HIT, CASH_PER_KILL, CRIT_LOG, CRIT_MULT, GENERATOR_RADIUS, PLAYER_RADIUS, POWERUP_DROP_CHANCE, SHOCK_FRAC, SHOCK_JUMPS, SHOCK_RANGE, ZAP_LOG, ZED_CHARGE_PER_KILL } from '../config';
 import { critChance } from './machines';
+import { ACID_DPS, ACID_RADIUS, ACID_TIME, DIFFICULTY } from '../config';
 import { affixBulletResist, affixExplodesOnDeath } from './affix';
 import { cashMult, dropPowerUp, rollPowerUp } from './cod';
 import { directorDropMult } from './director';
 import { downPlayer } from './coop';
-import { ZOMBIES } from './enemies';
+import { ZOMBIES, enemyDmgMult } from './enemies';
 import { rewoundEnemyPos } from './lagcomp';
 import { dropLoot } from './loot';
 import { mapSolids } from './map';
@@ -36,7 +37,7 @@ function hurt(state: GameState, p: PlayerState, dmg: number): void {
   st.taken += dmg;
   if (p.hp <= 0) {
     if (!p.downed) st.downs += 1;
-    downPlayer(p);
+    downPlayer(p, DIFFICULTY[state.difficulty ?? 'normal'].bleed);
   }
 }
 
@@ -85,7 +86,7 @@ function boomerBlast(state: GameState, at: Vec2): void {
     if (!hittable(p)) continue;
     const dx = p.pos.x - at.x;
     const dy = p.pos.y - at.y;
-    if (dx * dx + dy * dy <= r2) hurt(state, p, BOOMER_BLAST_DMG);
+    if (dx * dx + dy * dy <= r2) hurt(state, p, BOOMER_BLAST_DMG * enemyDmgMult(state));
   }
 }
 
@@ -251,6 +252,10 @@ export function updateCombat(state: GameState, dt: number, rng: () => number = M
     }
 
     if (struck || blocked || expired) {
+      // #35 a Broodmother glob splashes into an acid pool wherever it ends up
+      if (b.hostile && b.acid) {
+        state.hazards.push({ id: state.nextHazardId++, kind: 'acid', x: b.pos.x - (blocked ? b.vel.x * 0.03 : 0), y: b.pos.y - (blocked ? b.vel.y * 0.03 : 0), r: ACID_RADIUS, ttl: ACID_TIME, max: ACID_TIME, dps: ACID_DPS * enemyDmgMult(state), owner: -1 });
+      }
       // a player round that stopped inside a crate / barrel damages it
       if (blocked && !struck && !b.hostile) {
         const pr = propAt(state, b.pos.x, b.pos.y);
@@ -309,6 +314,7 @@ export function updateCombat(state: GameState, dt: number, rng: () => number = M
   // overlaps; the thorns perk reflects damage back onto the attacker.
   const thorns = thornsDamage(state);
   const edt = dt * enemyScale; // A9: contact DPS (and the thorns it triggers) slow with the horde
+  const dmgMult = enemyDmgMult(state); // #35 difficulty
   for (const e of state.enemies) {
     const def = ZOMBIES[e.type];
     const rr = def.radius + PLAYER_RADIUS;
@@ -317,7 +323,7 @@ export function updateCombat(state: GameState, dt: number, rng: () => number = M
     const dx = p.pos.x - e.pos.x;
     const dy = p.pos.y - e.pos.y;
     if (dx * dx + dy * dy <= rr * rr) {
-      hurt(state, p, def.contactDamage * edt);
+      hurt(state, p, def.contactDamage * edt * dmgMult);
       if (thorns > 0) {
         e.hp -= thorns * edt;
         e.hitFlash = HIT_FLASH;

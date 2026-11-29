@@ -196,3 +196,11 @@ function project(px: number, py: number, lx: number, ly: number, far: number): [
   const d = Math.hypot(dx, dy) || 1;
   return [px + (dx / d) * far, py + (dy / d) * far];
 }
+
+/**
+ * #35 blink speeds (rad/s). Lures, frag fuses and boss wind-up tells all pulse, and
+ * every one of them stays under the 3-flashes-a-second photosensitive limit.
+ */
+export const BLINK_SLOW = 2 * Math.PI * 1.5;
+export const BLINK_FAST = 2 * Math.PI * 2.8;
+export const TELL_PULSE = 2 * Math.PI * 2.5;

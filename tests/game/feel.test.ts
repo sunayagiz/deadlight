@@ -87,8 +87,8 @@ describe('footsteps + voices (#33)', () => {
 
   it('every zombie type has its own voice', () => {
     const sets = Object.values(ZOMBIE_VOICE).map((v) => v.idle.join(','));
-    expect(Object.keys(ZOMBIE_VOICE)).toHaveLength(10);
-    expect(new Set(sets).size).toBeGreaterThanOrEqual(9); // (boomer + bloater share the gurgle family at different pitch)
+    expect(Object.keys(ZOMBIE_VOICE)).toHaveLength(13); // #35: + butcher, broodmother, warden
+    expect(new Set(sets).size).toBeGreaterThanOrEqual(11); // (boomer + bloater, brute + butcher share a family at different pitch)
   });
 });
 

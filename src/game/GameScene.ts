@@ -56,7 +56,7 @@ import { propAt, propRect, propSize } from '../sim/props';
 import { loadedRounds, magSize, updateAim } from '../sim/weapons';
 import { updateDash, updateMovement } from '../sim/movement';
 import { WEAPONS } from '../sim/weapons';
-import { isUp, type AffixId, type Door, type EnemyType, type GameState, type PlayerInput, type PlayerState, type WeaponId } from '../sim/types';
+import { isUp, type AffixId, type Difficulty, type Door, type EnemyType, type GameState, type PlayerInput, type PlayerState, type WeaponId } from '../sim/types';
 
 /** Static base for runtime asset URLs so the build works under any deploy path. */
 const ASSET_BASE = import.meta.env.BASE_URL;
@@ -87,7 +87,7 @@ import { FOLLOW_TAU, LEAD_TAU, ZOOM_MIN_FACTOR, ZOOM_TAU, baseZoom, cursorLead, 
 import { PROP_KEY, ROOMS, propFit, scatterDecals } from './decor';
 import { ContentFx } from './contentfx';
 import { MACHINES, hasDrink } from '../sim/machines';
-import { MAX_DRINKS } from '../config';
+import { DIFFICULTY, MAX_DRINKS } from '../config';
 import type { Rect as LightRect } from './lights';
 
 /** Per-slot accent so teammates are distinguishable. */
@@ -184,7 +184,7 @@ const DARKNESS_ALPHA = 0.86;
 const DEPTH_HUD = 20;
 
 /** Characters: 4×4 walk-cycle spritesheets + a corpse pose each (rendered from Meshy models, tools/art). */
-const CHARS = ['player', 'shambler', 'runner', 'brute', 'bloater', 'screamer', 'hound', 'spitter', 'boomer', 'stalker', 'armored'] as const;
+const CHARS = ['player', 'shambler', 'runner', 'brute', 'bloater', 'screamer', 'hound', 'spitter', 'boomer', 'stalker', 'armored', 'butcher', 'broodmother', 'warden'] as const;
 
 /** Held-weapon length in world px (the art has real proportions, so size by length, not height). */
 const WEAPON_LEN: Record<string, number> = {
@@ -240,7 +240,7 @@ const SOUNDS = [
   'crate_hit_1', 'crate_hit_2', 'crate_break_1', 'crate_break_2', 'barrel_hit_1', 'barrel_hit_2', 'debris',
   'glass_1', 'glass_2', 'steam_1', 'steam_2', 'splat_1', 'splat_2', 'slam', 'mk_sting', 'drips', 'gen_hum',
   // #35 content pack (tools/art/pack_sfx.py --cp)
-  'pin', 'drink', 'freeze', 'clink', 'fire_loop', 'ignite', 'beep', 'jingle', 'zap',
+  'pin', 'drink', 'freeze', 'clink', 'fire_loop', 'ignite', 'beep', 'jingle', 'zap', 'powerdown',
 ] as const;
 
 type SoundKey = (typeof SOUNDS)[number];
@@ -433,6 +433,10 @@ export class GameScene extends Phaser.Scene {
   private bossCard?: Phaser.GameObjects.Container;
   private ambientCd = 8;
   private cfx!: ContentFx; // #35 machines, throwables, fire, status effects, perk badges
+  private fogK = 0; // #35 eased fog-round amount
+  private blackK = 0; // #35 eased blackout amount
+  private fogImg?: Phaser.GameObjects.TileSprite;
+  private prevSpecial: string | null = null;
   private steadyLights: { x: number; y: number; size: number; alpha: number; tint?: number }[] = []; // this frame's extra lights (#35)
   private minimapG!: Phaser.GameObjects.Graphics; // static part: walls/doors/fog
   private minimapDot!: Phaser.GameObjects.Graphics; // per-frame player dot
@@ -676,6 +680,10 @@ export class GameScene extends Phaser.Scene {
     // A8: the host/solo player's chosen objective mode. Guests init endless and get
     // the real mode + objective from the very first snapshot (both are serialized).
     const mode = session.role === 'solo' || session.role === 'host' ? session.mode ?? 'endless' : 'endless';
+    // #35 difficulty: the host decides (guests read it from the snapshot); ?diff=hard for playtests
+    const qd = new URLSearchParams(window.location.search).get('diff');
+    const difficulty: Difficulty =
+      session.role === 'guest' ? 'normal' : qd === 'easy' || qd === 'hard' || qd === 'hardcore' || qd === 'normal' ? qd : session.difficulty ?? 'normal';
     this.state = createGameState(
       map.walls,
       map.spawnZones,
@@ -688,6 +696,7 @@ export class GameScene extends Phaser.Scene {
       mode,
       map.generatorPoint,
       map.props,
+      difficulty,
     );
     if (session.role === 'guest') this.state.players.forEach((p, i) => (p.alive = i === this.localIndex));
 
@@ -737,7 +746,7 @@ export class GameScene extends Phaser.Scene {
       this.state.player.ammo[id] = 999;
     }
     if (qs.get('zoo')) {
-      const types = ['shambler', 'runner', 'brute', 'bloater', 'screamer', 'hound', 'spitter', 'boomer', 'stalker', 'armored'] as const;
+      const types = ['shambler', 'runner', 'brute', 'bloater', 'screamer', 'hound', 'spitter', 'boomer', 'stalker', 'armored', 'butcher', 'broodmother', 'warden'] as const;
       types.forEach((t, i) =>
         spawnEnemy(this.state, t, { x: map.playerStart.x - 420 + i * 95, y: map.playerStart.y - 200 }),
       );
@@ -2372,6 +2381,7 @@ export class GameScene extends Phaser.Scene {
       }
     }
     this.updateAudio(dt);
+    this.specialEvents(); // #35
     this.gameFeelEvents(dt);
     this.updateTips(dt);
     this.renderState(this.role === 'guest' ? 1 : alpha, dt);
@@ -2421,7 +2431,12 @@ export class GameScene extends Phaser.Scene {
       // #35: a horde to throw at, and frags in the pocket
       if (s.wave.phase === 'active' && s.enemies.length >= 6 && (lp.throws ?? 0) > 0) this.maybeTip('throwable');
     }
-    // advance the queue (age the current tip, promote the next) and render it
+    // advance the queue (age the current tip, promote the next) and render it — but hold it
+    // while a big banner / boss card owns the top of the screen (they used to stack up)
+    if (this.time.now < this.bannerUntil || this.shopRoot.visible) {
+      this.tipText.setVisible(false); // (the shop panel covers the tip's spot too)
+      return;
+    }
     tickTipQueue(this.tipQueue, dt);
     const cur = this.tipQueue.current;
     if (cur) {
@@ -2843,6 +2858,19 @@ export class GameScene extends Phaser.Scene {
   private bossIntro(id: number, name: string): void {
     this.bossFocus = { id, t: 1.6 };
     if (this.role === 'solo' && this.slowmoT <= 0) this.slowmoT = SLOWMO_LEN * 0.8;
+    // a boss wave also raises the WAVE banner: the card waits until it has gone, so the two
+    // never print over each other (the camera still swings over right away)
+    const wait = this.bannerUntil - this.time.now;
+    if (wait > 0) {
+      this.bannerUntil += 2800; // tips + announcer lines hold for the card too
+      this.time.delayedCall(wait, () => this.showBossCard(name));
+      return;
+    }
+    this.bannerUntil = this.time.now + 2800;
+    this.showBossCard(name);
+  }
+
+  private showBossCard(name: string): void {
     this.bossCard?.destroy();
     const title = this.add.text(0, 0, `THE ${name.toUpperCase()}`, { fontFamily: DISPLAY, fontSize: '46px', color: '#ff4a3a', fontStyle: 'bold', stroke: '#000000', strokeThickness: 6 }).setOrigin(0.5).setLetterSpacing(10);
     const sub = this.add.text(0, 38, `BOSS  ·  WAVE ${this.state.wave.index}`, { fontFamily: DISPLAY, fontSize: '15px', color: '#e6c9a8', fontStyle: 'bold' }).setOrigin(0.5).setLetterSpacing(6);
@@ -2947,6 +2975,51 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** #33: a directional splatter that stays on the floor (dense end at x,y, spraying along `dir`). */
+  /**
+   * #35 fog round: a slow drifting haze over the world (under the HUD) that thickens
+   * in over ~1 s and lifts again when the wave is cleared. Anchored to the world, so it
+   * slides past as you move instead of sticking to the glass.
+   */
+  private fogFx(dt: number): void {
+    if (this.fogK < 0.01) {
+      this.fogImg?.setVisible(false);
+      return;
+    }
+    const cam = this.cameras.main;
+    if (!this.fogImg) {
+      this.fogImg = this.add.tileSprite(0, 0, 960, 540, 'fx_fog').setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH_DARK + 0.45);
+      this.fogImg.setTint(0xb8c4cc);
+    }
+    const w = this.scale.width / RES;
+    const h = this.scale.height / RES;
+    const z = this.zoomCur;
+    this.fogImg.setVisible(true).setSize(w, h).setDisplaySize(w, h).setAlpha(0.42 * this.fogK);
+    this.fogImg.setTilePosition(cam.scrollX * z * 0.9 + this.state.time * 14, cam.scrollY * z * 0.9 + this.state.time * 5);
+    this.fogImg.setTileScale(0.9);
+    void dt;
+  }
+
+  /** #35 special-round arrivals: banner + stinger (+ the building powering down for a blackout). */
+  private specialEvents(): void {
+    const sp = this.state.special;
+    if (sp === this.prevSpecial) return;
+    this.prevSpecial = sp;
+    if (!sp || sp === 'dogs') return;
+    if (sp === 'blackout') {
+      this.banner('BLACKOUT', '#ff6a5a');
+      this.sfx('powerdown', 0.6, 1, 0, undefined, 'world');
+      this.caption('[the lights die]');
+    } else if (sp === 'fog') {
+      this.banner('THE FOG', '#cfd8e0');
+      this.caption('[fog rolls in]');
+    } else if (sp === 'rush') {
+      this.banner('RUSH', '#ffb04a');
+      this.caption('[running footsteps]');
+    }
+    this.stinger('sting_boss', 0.5, sp === 'rush' ? 1.2 : 0.85);
+    haptic('heavy');
+  }
+
   private bloodSplat(x: number, y: number, dir: number, len: number): void {
     const img = this.add
       .image(x, y, 'decal_splat')
@@ -3537,10 +3610,14 @@ export class GameScene extends Phaser.Scene {
     const ox = cam.scrollX + this.darkX0;
     const oy = cam.scrollY + this.darkY0;
     const flicker = 1 + Math.sin(this.state.time * 13) * 0.012 + Math.sin(this.state.time * 47) * 0.008;
-    const coneLen = FLASHLIGHT_RANGE * 1.12 * flicker;
+    // #35 special rounds: the fog eats the beam, a blackout deepens the dark (both eased)
+    const sp = this.state.special;
+    this.fogK += ((sp === 'fog' ? 1 : 0) - this.fogK) * smoothK(dt, 0.9);
+    this.blackK += ((sp === 'blackout' ? 1 : 0) - this.blackK) * smoothK(dt, 0.6);
+    const coneLen = FLASHLIGHT_RANGE * 1.12 * flicker * (1 - 0.42 * this.fogK);
     this.cfx.lights(this.state); // #35 machine glows, fire pools, lure blink → steadyLights
     this.darkRT.clear();
-    this.darkRT.fill(0x04060c, DARKNESS_ALPHA); // a hair bluer: the grade turns it into a cold night
+    this.darkRT.fill(0x04060c, DARKNESS_ALPHA + (0.96 - DARKNESS_ALPHA) * this.blackK); // a hair bluer: the grade turns it into a cold night
     const warm = (pool: Phaser.GameObjects.Image[], i: number, key: string, ox0: number): Phaser.GameObjects.Image => {
       let img = pool[i];
       if (!img) {
@@ -3566,7 +3643,8 @@ export class GameScene extends Phaser.Scene {
       let n = 0;
       for (const e of enemies) if ((e.pos.x - x) ** 2 + (e.pos.y - y) ** 2 < 420 * 420 && ++n >= 5) break;
       return n / 5;
-    });
+    }, sp === 'blackout' ? 0 : 1);
+    this.fogFx(dt);
     this.burnEmbers(dt, lampView);
     // every standing survivor's flashlight + halo, occluded by walls / clutter / doors
     // (+ placed barricades, which are low objects too)
@@ -3740,7 +3818,7 @@ export class GameScene extends Phaser.Scene {
       (lastX, lastY, id, img) => {
         this.tweens.killTweensOf(img); // stop any in-flight impact-punch before the sprite dies
         const deadType = img.texture.key.replace(/_attack$/, ''); // an attacking zombie wears its attack sheet
-        const bigKill = ['brute', 'bloater', 'screamer', 'armored'].includes(deadType) || this.state.crits.some((c) => c.kill && Math.hypot(c.x - lastX, c.y - lastY) < 40);
+        const bigKill = ['brute', 'bloater', 'screamer', 'armored', 'butcher', 'broodmother', 'warden'].includes(deadType) || this.state.crits.some((c) => c.kill && Math.hypot(c.x - lastX, c.y - lastY) < 40);
         this.killPunch(bigKill);
         this.enemyPhase.delete(id);
         this.attackingIds.delete(id);
@@ -3845,7 +3923,7 @@ export class GameScene extends Phaser.Scene {
     const intermission = w.phase === 'intermission';
     const status = intermission ? `NEXT WAVE · ${Math.ceil(w.timer)}` : `${this.state.enemies.length} LEFT · ${w.killsThisWave} KILLS`;
     const squad = this.state.players.filter((q) => q.alive).length;
-    const squadTag = this.role === 'solo' ? '' : ` · SQUAD ${squad}`;
+    const squadTag = (this.role === 'solo' ? '' : ` · SQUAD ${squad}`) + (this.state.difficulty !== 'normal' ? ` · ${DIFFICULTY[this.state.difficulty].label}` : '');
     this.waveNum.setText(String(w.index));
     this.hud.setText(`${status}${squadTag}`).setColor(this.settings.highContrast ? '#ffffff' : intermission ? '#8fef9f' : '#ff9e8f');
 
@@ -4360,8 +4438,16 @@ export class GameScene extends Phaser.Scene {
       const x = b.pos.x;
       const y = b.pos.y;
       if (b.hostile) {
-        g.fillStyle(COLORS.hostileBullet, 0.28).fillCircle(x, y, 7);
-        g.fillStyle(0xd8ffb0, 0.9).fillCircle(x, y, 3);
+        if (b.big) {
+          // #35 Warden debris: a tumbling chunk of rubble with a hot edge
+          g.fillStyle(0xff7a2a, 0.25).fillCircle(x, y, 15);
+          g.fillStyle(0x6a5a50, 1).fillCircle(x, y, 10);
+          g.fillStyle(0xa89888, 1).fillCircle(x - 3, y - 3, 4);
+          continue;
+        }
+        const big = b.acid ? 1.6 : 1; // #35 Broodmother globs are fat
+        g.fillStyle(COLORS.hostileBullet, 0.28).fillCircle(x, y, 7 * big);
+        g.fillStyle(0xd8ffb0, 0.9).fillCircle(x, y, 3 * big);
         continue;
       }
       const w = b.wpn;

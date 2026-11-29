@@ -30,6 +30,10 @@ export const ZOMBIE_VOICE: Record<EnemyType, Voice> = {
   boomer: { idle: ['zv_gurgle_1', 'zv_gurgle_2'], rate: [1.12, 1.28], vol: 0.44, attackRate: 1.2, step: 'light' },
   stalker: { idle: ['zv_hiss_1', 'zv_hiss_2'], rate: [0.9, 1.04], vol: 0.36, attackRate: 1.05, step: 'light' },
   armored: { idle: ['zv_armor_1', 'zv_armor_2'], rate: [0.86, 0.96], vol: 0.46, attackRate: 0.85, step: 'heavy' },
+  // #35 bosses: the brute's growl dropped into a pit, a gurgling shriek, a hollow armoured roar
+  butcher: { idle: ['zv_brute_1', 'zv_brute_2', 'zv_brute_3'], rate: [0.58, 0.66], vol: 0.66, attackRate: 0.55, step: 'heavy' },
+  broodmother: { idle: ['zv_shriek_1', 'zv_gurgle_2', 'zv_gurgle_3'], rate: [0.7, 0.8], vol: 0.6, attackRate: 0.75, step: 'heavy' },
+  warden: { idle: ['zv_armor_1', 'zv_armor_2', 'zv_brute_2'], rate: [0.5, 0.58], vol: 0.7, attackRate: 0.5, step: 'heavy' },
 };
 
 const DEATH = ['zv_death_1', 'zv_death_2', 'zv_death_3', 'zv_death_4'];

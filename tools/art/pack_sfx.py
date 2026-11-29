@@ -309,6 +309,8 @@ def content_pack():
     synth("beep", "0.7*(sin(2*PI*1760*t)+0.3*sin(2*PI*3520*t))*between(t,0,0.07)+0.7*(sin(2*PI*1760*t)+0.3*sin(2*PI*3520*t))*between(t,0.12,0.19)", 0.22, -6, fade=False)
     # machine jingle (original): a bright four-note bell arpeggio, then a sparkle
     synth("jingle", "0.5*sin(2*PI*523*t)*exp(-5*t)*between(t,0,1.4)+0.5*sin(2*PI*659*(t-0.12))*exp(-5*(t-0.12))*between(t,0.12,1.4)+0.5*sin(2*PI*784*(t-0.24))*exp(-5*(t-0.24))*between(t,0.24,1.4)+0.55*sin(2*PI*1047*(t-0.36))*exp(-3.5*(t-0.36))*between(t,0.36,1.4)+0.18*sin(2*PI*2093*(t-0.36))*exp(-6*(t-0.36))*between(t,0.36,1.4)", 1.4, -4)
+    # blackout: the building's hum sags and dies (mains + harmonics sweeping down, a last relay clack)
+    synth("powerdown", "(0.55*sin(2*PI*(110*t-30*t*t))+0.3*sin(2*PI*(220*t-60*t*t))+0.15*sin(2*PI*(330*t-90*t*t)))*exp(-1.6*t)+0.5*(random(0)*2-1)*exp(-60*(t-1.45)*(t-1.45)*40)*between(t,1.4,1.55)", 1.7, -3)
     # tesla arc: a buzzing crackle with a falling whine
     synth("zap", "0.6*(random(0)*2-1)*(0.5+0.5*sin(2*PI*120*t))*exp(-9*t)+0.4*sin(2*PI*(2600*t-2200*t*t))*exp(-10*t)", 0.28, -4)
 

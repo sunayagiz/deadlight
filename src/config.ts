@@ -339,3 +339,41 @@ export const SHOCK_JUMPS = 2; // extra enemies a shock round arcs into
 export const SHOCK_RANGE = 140; // px from the struck enemy
 export const SHOCK_FRAC = 0.5; // × the hit's damage per arc
 export const ZAP_LOG = 16; // rolling shock-arc events kept in state (render)
+
+// --- #35: special rounds ---
+export const BLACKOUT_SPEED = 1.12; // × horde speed while the lights are out
+export const RUSH_SPEED = 1.1;
+export const FOG_SIGHT = 0.55; // × the spawn sight distance in the fog (they appear much closer)
+export const SPECIAL_CYCLE = 30; // the schedule below repeats every this many waves
+/** Wave (within the cycle) → its twist. Never a boss wave (×6) or a dog wave (×5). */
+export const SPECIAL_WAVES: Record<number, 'blackout' | 'fog' | 'rush'> = {
+  7: 'blackout', 9: 'rush', 13: 'fog', 16: 'blackout', 19: 'rush', 22: 'fog', 26: 'blackout', 28: 'rush',
+};
+
+// --- #35: new bosses ---
+export const BOSS_TELEGRAPHS: Record<string, number> = { spew: 0.7, spit: 0.7, summon: 0.7, charge: 0.9, cleave: 0.6, brood: 0.8, acid: 0.75, slam: 1.0, hurl: 0.7 };
+export const CHARGE_SPEED = 560; // px/s Butcher rush
+export const CHARGE_TIME = 0.7; // s
+export const CHARGE_DMG = 34;
+export const CLEAVE_RANGE = 150; // px
+export const CLEAVE_ARC = 1.2; // radians half-width
+export const CLEAVE_DMG = 30;
+export const BROOD_COUNT = 4; // runners / stalkers per brood call
+export const ACID_GLOBS = 3;
+export const ACID_RADIUS = 80;
+export const ACID_DPS = 16;
+export const ACID_TIME = 5;
+export const SLAM_RANGE = 420; // ring max radius
+export const SLAM_SPEED = 430; // ring growth px/s
+export const SLAM_BAND = 28; // ring thickness that hurts
+export const SLAM_DMG = 26;
+export const HURL_SPEED = 400;
+export const HURL_DMG = 28;
+
+// --- #35: difficulty ---
+export const DIFFICULTY: Record<import('./sim/types').Difficulty, { hp: number; dmg: number; count: number; revives: number; cash: number; bleed: number; label: string; xp: number }> = {
+  easy: { hp: 0.72, dmg: 0.65, count: 0.8, revives: 3, cash: 1, bleed: 1.3, label: 'EASY', xp: 0.6 },
+  normal: { hp: 1, dmg: 1, count: 1, revives: 2, cash: 1, bleed: 1, label: 'NORMAL', xp: 1 },
+  hard: { hp: 1.3, dmg: 1.25, count: 1.15, revives: 1, cash: 1.1, bleed: 0.8, label: 'HARD', xp: 1.4 },
+  hardcore: { hp: 1.5, dmg: 1.5, count: 1.3, revives: 0, cash: 1.2, bleed: 0.6, label: 'HARDCORE', xp: 1.9 },
+};

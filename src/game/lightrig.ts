@@ -57,6 +57,7 @@ export class LightRig {
   private solidsSig = '';
   private wasPowered: boolean | null = null;
   private powerSeqT = 99; // seconds since the power came on
+  private master = 1; // #35 blackout: every lamp dims together, eased (never a strobe)
 
   constructor(
     private scene: Phaser.Scene,
@@ -156,7 +157,9 @@ export class LightRig {
    * Cut the lit lamps out of the darkness (call right after the darkness fill) and
    * place their colour passes. `view` is the visible world rect.
    */
-  drawLamps(t: number, dt: number, powerOn: boolean, ox: number, oy: number, view: Rect, stressAt?: (x: number, y: number) => number): void {
+  drawLamps(t: number, dt: number, powerOn: boolean, ox: number, oy: number, view: Rect, stressAt?: (x: number, y: number) => number, masterTarget = 1): void {
+    // a blackout drains the building over ~1 s and gives it back over ~2 s — one smooth fade, ≤ 3 Hz safe
+    this.master += (masterTarget - this.master) * (1 - Math.exp(-dt / (masterTarget < this.master ? 0.45 : 0.9)));
     if (this.wasPowered === false && powerOn) this.powerSeqT = 0;
     this.wasPowered = powerOn;
     this.powerSeqT += dt;
@@ -184,7 +187,8 @@ export class LightRig {
         lamp.stress += (target - lamp.stress) * (1 - Math.exp(-dt / 0.6));
         k *= hordeFlicker(lamp.stress, t, lamp.seed);
       }
-      if (k <= 0 || !near) {
+      k *= this.master;
+      if (k <= 0.01 || !near) {
         lamp.color?.setVisible(false);
         continue;
       }

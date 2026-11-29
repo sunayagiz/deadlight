@@ -2,8 +2,9 @@ import Phaser from 'phaser';
 import { DISPLAY } from './fonts';
 import { spatialMix } from './audiomix';
 import type { LoopHandle } from './audio';
-import { FRAG_FUSE } from '../config';
+import { CHARGE_SPEED, CHARGE_TIME, CLEAVE_ARC, CLEAVE_RANGE, FRAG_FUSE, SLAM_BAND, SLAM_RANGE } from '../config';
 import { MACHINES, MACHINE_ORDER } from '../sim/machines';
+import { BLINK_FAST, BLINK_SLOW, TELL_PULSE } from './lights';
 import { ZOMBIES } from '../sim/enemies';
 import type { GameState, Hazard, MachinePerk, PlayerState, ThrowKind, ThrownState } from '../sim/types';
 
@@ -36,6 +37,7 @@ const THROW_KEY: Record<ThrowKind, string> = { frag: 'thr_frag', molotov: 'thr_m
 const THROW_LEN: Record<ThrowKind, number> = { frag: 21, molotov: 31, lure: 36 };
 const MAX_FIRE_LOOPS = 3;
 
+
 interface ThrownView {
   img: Phaser.GameObjects.Image;
   shadow: Phaser.GameObjects.Image;
@@ -67,10 +69,17 @@ export class ContentFx {
   private throwText: Phaser.GameObjects.Text;
   private prevDrinks = -1;
   private knownThrown = new Set<number>();
+  private warnG: Phaser.GameObjects.Graphics; // #35 boss wind-up warnings (above the dark)
+  private shockG: Phaser.GameObjects.Graphics;
+  private lastShock = 0;
+  private bossDash = new Set<number>();
+  private bossPending = new Map<number, string | null>();
 
   constructor(private h: FxHost, state: GameState, private keyboard: boolean) {
     const sc = h.scene;
     this.zapG = sc.add.graphics().setDepth(h.depthDark + 0.32).setBlendMode(Phaser.BlendModes.ADD);
+    this.warnG = sc.add.graphics().setDepth(h.depthDark + 0.3).setBlendMode(Phaser.BlendModes.ADD);
+    this.shockG = sc.add.graphics().setDepth(h.depthDark + 0.31).setBlendMode(Phaser.BlendModes.ADD);
     // perk machines: the machine itself (on its solid block) + its coloured glow above the dark
     for (const it of state.interactables) {
       if (it.kind !== 'perkmachine' || !it.perk) continue;
@@ -115,9 +124,10 @@ export class ContentFx {
     }
     for (const th of s.thrown) {
       this.h.steady(th.pos.x, th.pos.y, 76, 0.5); // you always see where your grenade went
-      if (th.kind === 'lure' && th.landed && Math.sin(t * (th.lureT !== undefined && th.lureT < 2 ? 30 : 14)) > 0.2) this.h.steady(th.pos.x, th.pos.y, 70, 0.8, 0xff2a2a);
+      // blinks stay ≤ 3 Hz (photosensitive rule): 1.5 Hz beeping, 2.8 Hz in the last seconds
+      if (th.kind === 'lure' && th.landed && Math.sin(t * (th.lureT !== undefined && th.lureT < 2 ? BLINK_FAST : BLINK_SLOW)) > 0.2) this.h.steady(th.pos.x, th.pos.y, 70, 0.8, 0xff2a2a);
       if (th.kind === 'molotov') this.h.steady(th.pos.x, th.pos.y, 90, 0.5, 0xff9a3a);
-      if (th.kind === 'frag' && th.t > FRAG_FUSE - 0.45 && Math.sin(t * 40) > 0) this.h.steady(th.pos.x, th.pos.y, 46, 0.6, 0xffe0a0);
+      if (th.kind === 'frag' && th.t > FRAG_FUSE - 0.45 && Math.sin(t * BLINK_FAST) > 0) this.h.steady(th.pos.x, th.pos.y, 46, 0.6, 0xffe0a0);
     }
   }
 
@@ -127,7 +137,100 @@ export class ContentFx {
     this.syncHazards(s, dt);
     this.syncStatus(s, dt);
     this.syncZaps(s, dt);
+    this.syncBosses(s);
     this.syncHud(local);
+  }
+
+  /**
+   * #35 boss tells. Every wind-up draws where it will land (the aim is fixed when the
+   * wind-up starts, so moving out of the red is the dodge): the Butcher's rush lane
+   * and cleave wedge, the Warden's slam ring, the Broodmother's acid zone, the hurl line.
+   * Then the shockwave rings themselves, with a thump + shake when one is born.
+   */
+  private syncBosses(s: GameState): void {
+    const g = this.warnG;
+    g.clear();
+    const t = s.time;
+    for (const e of s.enemies) {
+      const b = e.boss;
+      if (!b) continue;
+      const r = ZOMBIES[e.type].radius;
+      // rising edges → sounds
+      const dashing = (b.dashT ?? 0) > 0;
+      if (dashing && !this.bossDash.has(e.id)) {
+        this.h.sfx('whoosh', 0.7, 0.55, 0.05, e.pos, 'impact', 1.2);
+        this.h.sfx('thud_1', 0.7, 0.7, 0.05, e.pos, 'impact');
+        this.h.shake(220, 0.004);
+      }
+      if (dashing) this.bossDash.add(e.id);
+      else this.bossDash.delete(e.id);
+      const was = this.bossPending.get(e.id) ?? null;
+      if (was === 'cleave' && !b.pending) {
+        this.h.sfx('whoosh', 0.6, 0.8, 0.05, e.pos, 'impact');
+        this.h.shake(120, 0.004);
+      }
+      if (was === 'hurl' && !b.pending) this.h.sfx('whoosh', 0.55, 0.65, 0.05, e.pos, 'impact');
+      if (was === 'acid' && !b.pending) this.h.sfx('zv_spit_1', 0.6, 0.8, 0.05, e.pos, 'voice');
+      this.bossPending.set(e.id, b.pending);
+      if (!b.pending || b.telegraph <= 0 || b.tx === undefined || b.ty === undefined) continue;
+      const total = { charge: 0.9, cleave: 0.6, slam: 1.0, acid: 0.75, hurl: 0.7, brood: 0.8 }[b.pending as string] ?? 0.7;
+      const u = 1 - Math.max(0, Math.min(1, b.telegraph / total)); // 0 → 1 as it winds up
+      const pulse = 0.55 + 0.45 * Math.sin(t * TELL_PULSE); // under the flash limit (lights.ts)
+      const a = Math.atan2(b.ty - e.pos.y, b.tx - e.pos.x);
+      if (b.pending === 'charge') {
+        const len = CHARGE_SPEED * CHARGE_TIME;
+        const w = r * 1.6;
+        const nx = -Math.sin(a) * w;
+        const ny = Math.cos(a) * w;
+        const ex = e.pos.x + Math.cos(a) * len;
+        const ey = e.pos.y + Math.sin(a) * len;
+        g.fillStyle(0xff2a1a, (0.1 + 0.16 * u) * pulse);
+        g.fillPoints([new Phaser.Math.Vector2(e.pos.x + nx, e.pos.y + ny), new Phaser.Math.Vector2(ex + nx, ey + ny), new Phaser.Math.Vector2(ex - nx, ey - ny), new Phaser.Math.Vector2(e.pos.x - nx, e.pos.y - ny)], true);
+        g.lineStyle(2, 0xff5a3a, 0.55 * pulse);
+        g.lineBetween(e.pos.x, e.pos.y, ex, ey);
+      } else if (b.pending === 'cleave') {
+        g.fillStyle(0xff2a1a, (0.14 + 0.22 * u) * pulse);
+        g.slice(e.pos.x, e.pos.y, CLEAVE_RANGE + r, a - CLEAVE_ARC, a + CLEAVE_ARC, false);
+        g.fillPath();
+      } else if (b.pending === 'slam') {
+        // the reach of the wave (bright rim) filling in as the slam winds up
+        g.fillStyle(0xff3a1a, (0.08 + 0.1 * u) * pulse);
+        g.fillCircle(e.pos.x, e.pos.y, SLAM_RANGE);
+        g.lineStyle(5, 0xff7a3a, 0.8 * pulse);
+        g.strokeCircle(e.pos.x, e.pos.y, SLAM_RANGE);
+        g.fillStyle(0xff5a2a, 0.22 * pulse);
+        g.fillCircle(e.pos.x, e.pos.y, r + (SLAM_RANGE - r) * u);
+      } else if (b.pending === 'acid') {
+        g.fillStyle(0x6aff3a, (0.1 + 0.16 * u) * pulse);
+        g.fillCircle(b.tx, b.ty, 150);
+        g.lineStyle(2, 0x9aff6a, 0.5 * pulse);
+        g.strokeCircle(b.tx, b.ty, 150);
+      } else if (b.pending === 'hurl') {
+        g.lineStyle(3, 0xff5a3a, (0.25 + 0.35 * u) * pulse);
+        g.lineBetween(e.pos.x, e.pos.y, b.tx, b.ty);
+        g.strokeCircle(b.tx, b.ty, 22);
+      }
+    }
+    // shockwave rings
+    const sg = this.shockG;
+    sg.clear();
+    for (const k of s.shocks) {
+      if (k.id > this.lastShock) {
+        this.lastShock = k.id;
+        this.h.sfx('explosion', 0.6, 0.55, 0.04, k, 'impact', 1.6);
+        this.h.sfx('thud_2', 0.8, 0.6, 0.04, k, 'impact');
+        this.h.shake(320, 0.009);
+        this.h.pulse(k.x, k.y, 0.35, 420, 0xff8a3a);
+        const ear = this.h.ear();
+        if ((k.x - ear.x) ** 2 + (k.y - ear.y) ** 2 < 600 * 600) this.h.haptic('heavy');
+      }
+      const fade = 1 - k.r / k.max;
+      sg.lineStyle(SLAM_BAND, 0xff7a2a, 0.35 * fade);
+      sg.strokeCircle(k.x, k.y, k.r - SLAM_BAND / 2);
+      sg.lineStyle(3, 0xffe0b0, 0.8 * fade);
+      sg.strokeCircle(k.x, k.y, k.r);
+      this.h.steady(k.x, k.y, k.r * 2.3, 0.35 * fade, 0xff8a3a);
+    }
   }
 
   private syncThrown(s: GameState, dt: number): void {
@@ -185,7 +288,7 @@ export class ContentFx {
         this.h.sfx('beep', 0.42, left < 2 ? 1.25 : 1, 0.01, th.pos, 'world', 0.8);
         v.beepCd = left < 2 ? 0.28 : 0.6;
       }
-      v.img.setTint(Math.sin(t * 14) > 0.2 ? 0xffd0d0 : 0xffffff);
+      v.img.setTint(Math.sin(t * BLINK_SLOW) > 0.2 ? 0xffd0d0 : 0xffffff);
     }
   }
 
@@ -224,11 +327,18 @@ export class ContentFx {
         const a = (i / v!.flames.length) * Math.PI * 2 + i * 0.7;
         const rr = hz.r * (0.15 + 0.62 * ((i * 0.618) % 1));
         const wob = Math.sin(t * (9 + i) + i) * 0.12;
-        const hgt = (hz.kind === 'fire' ? 34 : 20) * (0.75 + 0.35 * Math.sin(t * (11 + i * 1.7) + i * 3)) * (0.4 + 0.6 * k);
+        if (hz.kind === 'acid') {
+          // bubbles: swell and pop, never in step
+          const ph = (t * (0.9 + i * 0.13) + i * 0.37) % 1;
+          const sz = 10 + 22 * ph;
+          f.setPosition(hz.x + Math.cos(a) * rr, hz.y + Math.sin(a) * rr).setDisplaySize(sz, sz).setAlpha(0.6 * (1 - ph) * k);
+          return;
+        }
+        const hgt = 34 * (0.75 + 0.35 * Math.sin(t * (11 + i * 1.7) + i * 3)) * (0.4 + 0.6 * k);
         f.setPosition(hz.x + Math.cos(a) * rr, hz.y + Math.sin(a) * rr - hgt * 0.35)
           .setDisplaySize(hgt * 0.55, hgt)
           .setRotation(wob)
-          .setAlpha((hz.kind === 'fire' ? 0.85 : 0.55) * k);
+          .setAlpha(0.85 * k);
       });
       v.scorch.setAlpha(0.75 * Math.min(1, hz.ttl / 0.6 + 0.3));
       if (v.loop) {
@@ -255,12 +365,13 @@ export class ContentFx {
     const n = hz.kind === 'fire' ? 11 : 7;
     const flames: Phaser.GameObjects.Image[] = [];
     for (let i = 0; i < n; i++) {
+      const acid = hz.kind === 'acid';
       const f = sc.add
-        .image(hz.x, hz.y, 'fx_flame')
-        .setOrigin(0.5, 0.85)
+        .image(hz.x, hz.y, acid ? 'light_glow' : 'fx_flame')
+        .setOrigin(0.5, acid ? 0.5 : 0.85)
         .setBlendMode(Phaser.BlendModes.ADD)
         .setDepth(this.h.depthDark + 0.23);
-      if (hz.kind === 'acid') f.setTint(0x6aff4a);
+      if (acid) f.setTint(0x6aff4a);
       flames.push(f);
     }
     const scorch = sc.add
