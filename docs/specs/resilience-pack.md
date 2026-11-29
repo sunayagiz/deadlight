@@ -1,7 +1,7 @@
 # Resilience & polish pack — spec
 
 **Issue:** #45 (umbrella) · one branch + PR per part (`feat/rp-<part>`)
-**Status:** In progress (2026-11-29)
+**Status:** Done (2026-11-29) — parts 1–4 merged (#46 #47 #48 #49), part 5 in this PR
 **Why:** after the content pack (#35) and 2.5D (#43), a review of the game found that what breaks a phone co-op night is not missing content. It is the moments where the game falls apart:
 - a dead player stares at their own corpse;
 - a phone call kills a solo run;
@@ -52,3 +52,14 @@ Capacitor Android: same web build, landscape full-screen, the icon / splash from
 - Co-op parts proven with a real multi-browser run.
 - perf ≤ +1 ms/frame.
 - Installed on Patron's iPhone (install only, never launched).
+
+## Outcome (2026-11-29)
+| Part | PR | What landed |
+|---|---|---|
+| 1 Polish | #46 | spectate a teammate; a steady wall glow during sustained fire; 3D roll-up doors; run log + PROGRESS → RUNS; end-of-run share card (iOS share sheet) |
+| 2 Resume | #47 | an interrupted solo run continues (wave-start / app-hidden / quit saves; bit-identical restore) |
+| 3 Host migration | #48 | a dropped host hands the room to the next guest; the old host rejoins as a guest. Also fixed: guests crashed on the Facility since the main quest landed |
+| 4 Metro | #49 | the live line's train (from wave 3, every 90 s); LAST TRAIN main quest |
+| 5 Android | this PR | Capacitor Android app (landscape, deep links, icons / splash from the iOS art); debug APK; tested on an emulator |
+
+Game Center still waits on the App Store Connect record (Patron + Sunay).
