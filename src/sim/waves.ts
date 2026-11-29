@@ -29,6 +29,7 @@ import { pathDistance, sampleFlow, type FlowField } from './flowfield';
 import { mapSolids } from './map';
 import { rollDraft } from './perks';
 import { segmentClear } from './vision';
+import { refillFrags } from './throwables';
 import type { EnemyType, GameMode, GameState, SpawnZone } from './types';
 
 /** Hellhound special round: from DOG_ROUND_FIRST, every DOG_ROUND_EVERY-th wave (never on a boss/final wave). */
@@ -211,6 +212,7 @@ function pickBossZone(state: GameState, flow?: FlowField): SpawnZone {
 function startWave(state: GameState, rng: Rng, flow?: FlowField): void {
   const wave = state.wave;
   wave.phase = 'active';
+  if (wave.index > 1) refillFrags(state); // #35: fresh frags every wave (run start already hands out FRAG_START)
   // budget scales with how many players are still in the fight
   const squad = Math.max(1, state.players.filter((p) => p.alive).length);
   state.dogRound = isDogRound(wave.index, state.mode);

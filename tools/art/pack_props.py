@@ -29,7 +29,13 @@ SPRITES = {
     "decal_debris": 200, "decal_bones": 220, "decal_cables": 200, "decal_grate": 160, "decal_hazard": 360,
     # feel pack (#33): breakable props + lasting blood / scorch decals
     "prop_xbarrel": 128, "prop_wcrate": 128, "prop_wcrate_broken": 160, "decal_splat": 192, "decal_scorch": 256,
+    # content pack (#35, content.json): throwables, perk machines + HUD badges, fire
+    "thr_frag": 96, "thr_molotov": 128, "thr_lure": 128,
+    "mach_ironhide": 192, "mach_quickhands": 192, "mach_lifeline": 192, "mach_hairtrigger": 192, "mach_stride": 192, "mach_deadeye": 192,
+    "icon_ironhide": 64, "icon_quickhands": 64, "icon_lifeline": 64, "icon_hairtrigger": 64, "icon_stride": 64, "icon_deadeye": 64,
+    "fx_flame": 128,
 }
+TILES["fx_fog"] = 512  # the fog-round overlay (#35) — seamless like the floors
 
 
 def squeeze(path: str) -> None:

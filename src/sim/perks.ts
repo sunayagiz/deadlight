@@ -10,6 +10,7 @@ import {
   REROLL_BASE,
   REROLL_STEP,
 } from '../config';
+import { drinkMaxHp } from './machines';
 import type { DraftOption, GameState, PlayerState, Rarity } from './types';
 import type { Rng } from './waves';
 
@@ -89,8 +90,8 @@ export const lifestealFrac = (s: GameState): number => stackFor(s, 'lifesteal');
 export const thornsDamage = (s: GameState): number => stackFor(s, 'thorns');
 export const greedMult = (s: GameState): number => 1 + stackFor(s, 'greed');
 
-/** The player's effective max HP with the vigor perk folded in. */
-export const effectiveMaxHp = (s: GameState): number => PLAYER_MAX_HP + bonusMaxHp(s);
+/** A player's effective max HP: base + the squad's vigor perk + their own IRONHIDE (#35). */
+export const effectiveMaxHp = (s: GameState, p?: PlayerState): number => PLAYER_MAX_HP + bonusMaxHp(s) + drinkMaxHp(p);
 
 /** Perks that still have stacks left to gain AND are not banished from the run. */
 function available(s: GameState): PerkId[] {
@@ -202,5 +203,5 @@ export function choosePerk(s: GameState, choice: number): void {
 export function applyLifesteal(s: GameState, owner: PlayerState | undefined, damage: number): void {
   const frac = lifestealFrac(s);
   if (frac <= 0 || !owner || !owner.alive || owner.downed) return;
-  owner.hp = Math.min(effectiveMaxHp(s), owner.hp + damage * frac);
+  owner.hp = Math.min(effectiveMaxHp(s, owner), owner.hp + damage * frac);
 }

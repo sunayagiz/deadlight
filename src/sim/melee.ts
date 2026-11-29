@@ -3,6 +3,8 @@ import { ZOMBIES } from './enemies';
 import { applyLifesteal, damageMult } from './perks';
 import { WEAPONS, type WeaponDef } from './weapons';
 import { hitProp, propSize, statsOf } from './props';
+import { drinkFireRate } from './machines';
+import { applyElement } from './combat';
 import type { GameState, PlayerInput, PlayerState } from './types';
 
 const HIT_FLASH = 0.08;
@@ -41,8 +43,12 @@ function hitArc(state: GameState, p: PlayerState, def: WeaponDef, damage: number
     e.hitFlash = HIT_FLASH;
     if (slot >= 0) {
       e.lh = slot;
+      e.lw = def.id;
       statsOf(p).dealt += dmg;
     }
+    // #35 a packed blade burns / freezes / shocks too (a held chainsaw never arcs: it would every tick)
+    const elem = state.papElem[def.id];
+    if (!(def.hold && elem === 'shock')) applyElement(state, e, elem, dmg, slot, def.id);
     applyLifesteal(state, p, dmg); // leech perk credit
   }
 }
@@ -69,7 +75,7 @@ export function updateMelee(state: GameState, p: PlayerState, input: PlayerInput
   } else {
     if (p.fireCooldown > 0) return;
     hitArc(state, p, def, def.damage * dmgMult);
-    p.fireCooldown = 1 / def.fireRate;
+    p.fireCooldown = 1 / (def.fireRate * drinkFireRate(p));
     p.meleeSwing = SWING_TIME;
   }
 }

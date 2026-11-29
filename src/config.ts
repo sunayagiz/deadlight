@@ -290,3 +290,52 @@ export const LEVELS_FOR: Record<import('./sim/types').Rarity, number> = {
   rare: 2,
   legendary: 3,
 };
+
+// --- #35 content pack: throwables ---
+export const THROW_RANGE = 430; // px: the farthest a throwable lands from the thrower
+export const THROW_SPEED = 560; // px/s average arc speed (sets the airtime)
+export const THROW_AIR_MIN = 0.28; // s
+export const THROW_AIR_MAX = 0.75; // s
+export const THROW_CD = 0.55; // s between throws
+export const THROW_BOUNCE = 0.42; // velocity kept off a wall bounce
+export const THROW_ROLL_DRAG = 7; // 1/s: how fast a landed throwable stops rolling
+export const FRAG_START = 2; // frags at run start
+export const FRAG_PER_WAVE = 2; // frags handed out at every wave start…
+export const FRAG_MAX = 4; // …up to this many
+export const FRAG_FUSE = 1.3; // s from the throw to the bang
+export const FRAG_RADIUS = 150; // px
+export const FRAG_DMG = 220; // wave-1 blast damage (scales with throwableScale)
+export const FRAG_PLAYER_DMG = 30; // to players caught in it (dash dodges)
+export const MOLOTOV_RADIUS = 105; // px fire pool
+export const MOLOTOV_TIME = 5.5; // s the pool burns
+export const MOLOTOV_DPS = 60; // wave-1 damage per second to enemies in the fire (scales)
+export const FIRE_PLAYER_DPS = 8; // players standing in their own fire
+export const MOLOTOV_MAX = 3;
+export const LURE_TIME = 6; // s a landed lure beeps before it blows
+export const LURE_PULL = 760; // px: non-boss enemies this close (with sight of it) go for the lure
+export const LURE_RADIUS = 170; // px blast at the end
+export const LURE_DMG_MULT = 1.3; // × the frag blast
+export const LURE_MAX = 2;
+export const COST_MOLOTOV = 450; // shop: 2 molotovs
+export const COST_LURE = 700; // shop: 1 lure
+
+// --- #35: machine perks ---
+export const MAX_DRINKS = 4; // machine perks one player can hold
+export const IRONHIDE_HP = 100; // +max HP
+export const QUICKHANDS_RELOAD = 0.5; // × reload time
+export const LIFELINE_REVIVE = 2; // × revive speed (giving or self)
+export const HAIRTRIGGER_RATE = 1.25; // × fire rate
+export const STRIDE_SPEED = 1.12; // × move speed
+export const STRIDE_DASH_CD = 0.6; // × dash cooldown
+export const DEADEYE_CRIT = 0.3; // headshot chance with DEADEYE
+
+// --- #35: Pack-a-Punch element rounds ---
+export const BURN_TIME = 2.5; // s a fire round keeps a zombie burning
+export const BURN_FRAC = 0.4; // burn dps = this × the hit's damage (strongest burn wins)
+export const BURN_DPS_MAX = 600;
+export const CHILL_TIME = 1.4; // s of frost slow per hit
+export const CHILL_SPEED = 0.55; // × speed while chilled (bosses: halfway to 1)
+export const SHOCK_JUMPS = 2; // extra enemies a shock round arcs into
+export const SHOCK_RANGE = 140; // px from the struck enemy
+export const SHOCK_FRAC = 0.5; // × the hit's damage per arc
+export const ZAP_LOG = 16; // rolling shock-arc events kept in state (render)

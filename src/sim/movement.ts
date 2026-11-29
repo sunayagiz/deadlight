@@ -8,6 +8,7 @@ import {
   SPRINT_MULT,
 } from '../config';
 import { norm } from './vec';
+import { dashCdMult } from './machines';
 import type { PlayerInput, PlayerState, Wall } from './types';
 
 function hitWall(x: number, y: number, walls: Wall[]): Wall | undefined {
@@ -81,7 +82,7 @@ export function updateDash(p: PlayerState, input: PlayerInput, dt: number): void
       p.dash.dirY = dir.y;
     }
     p.dash.timeLeft = DASH_DURATION;
-    p.dash.cooldownLeft = DASH_COOLDOWN;
+    p.dash.cooldownLeft = DASH_COOLDOWN * dashCdMult(p);
   }
 }
 

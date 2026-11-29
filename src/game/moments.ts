@@ -46,7 +46,8 @@ export interface Award {
   value: string;
 }
 
-const CATEGORIES: { title: string; key: keyof PlayerStats; unit: string }[] = [
+type NumStat = 'kills' | 'crits' | 'revives' | 'taken' | 'props';
+const CATEGORIES: { title: string; key: NumStat; unit: string }[] = [
   { title: 'BUTCHER', key: 'kills', unit: 'KILLS' },
   { title: 'SHARPSHOOTER', key: 'crits', unit: 'HEADSHOTS' },
   { title: 'MEDIC', key: 'revives', unit: 'REVIVES' },
@@ -61,7 +62,7 @@ export function runAwards(stats: (PlayerStats | undefined)[]): Award[] {
     let slot = -1;
     let best = 0;
     stats.forEach((s, i) => {
-      const v = s ? s[c.key] : 0;
+      const v = s ? s[c.key] ?? 0 : 0;
       if (v > best) {
         best = v;
         slot = i;

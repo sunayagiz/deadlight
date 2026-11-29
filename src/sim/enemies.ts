@@ -27,6 +27,8 @@ import {
   STALKER_LUNGE_SPEED,
   STALKER_LUNGE_TIME,
   STALKER_WINDUP,
+  CHILL_SPEED,
+  LURE_PULL,
 } from '../config';
 import { affixHpMult, affixRegenPerSec, affixSpeedMult } from './affix';
 import { sampleFlow, type FlowField } from './flowfield';
@@ -155,6 +157,7 @@ export function updateEnemies(
   dt: number,
   flow?: FlowField,
   speedScale = 1, // per-wave speed ramp (defaults to 1 for tests/solo callers)
+  lures: { x: number; y: number }[] = [], // #35: beeping lures on the floor pull the horde
 ): void {
   const targets = players.filter((p) => p.alive && !p.downed);
   const pool = targets.length > 0 ? targets : players;
@@ -173,7 +176,22 @@ export function updateEnemies(
     // Route via the flow field (handles rooms/doors, already multi-source); fall
     // back to straight seek toward the nearest player when off-grid/unreachable.
     const tp = nearest(e);
-    const spd = def.speed * speedScale * affixSpeedMult(e); // per-wave ramp + elite speed (swift/tank)
+    // #35 frost: chilled zombies crawl (bosses shrug off half of it)
+    const chill = (e.chill ?? 0) > 0 ? (e.boss ? (1 + CHILL_SPEED) / 2 : CHILL_SPEED) : 1;
+    const spd = def.speed * speedScale * affixSpeedMult(e) * chill; // per-wave ramp + elite speed (swift/tank)
+    // #35 lure: a non-boss that can see a beeping lure close by goes for it instead of the squad
+    const lure = !e.boss && lures.length > 0 ? lureFor(e, lures, walls) : null;
+    if (lure) {
+      const lx = lure.x - e.pos.x;
+      const ly = lure.y - e.pos.y;
+      const ld = Math.hypot(lx, ly);
+      const sep = separation(e, enemies);
+      const want = ld > 26 ? norm({ x: (lx / ld) * spd + sep.x * ENEMY_SEPARATION_FORCE, y: (ly / ld) * spd + sep.y * ENEMY_SEPARATION_FORCE }) : norm({ x: sep.x, y: sep.y });
+      const v = ld > 26 ? spd : spd * 0.3;
+      e.vel = { x: want.x * v, y: want.y * v };
+      moveEnemy(e, def.radius, walls, dt);
+      continue;
+    }
     const tdx = tp.pos.x - e.pos.x;
     const tdy = tp.pos.y - e.pos.y;
     const tdist = Math.hypot(tdx, tdy) || 1;
@@ -269,17 +287,35 @@ export function updateEnemies(
       }
     }
 
-    // Per-axis AABB wall collision (same model as the player).
-    let nx = e.pos.x + e.vel.x * dt;
-    const wx = hitWall(nx, e.pos.y, def.radius, walls);
-    if (wx) nx = e.vel.x > 0 ? wx.x - def.radius : wx.x + wx.w + def.radius;
-    e.pos.x = nx;
-
-    let ny = e.pos.y + e.vel.y * dt;
-    const wy = hitWall(e.pos.x, ny, def.radius, walls);
-    if (wy) ny = e.vel.y > 0 ? wy.y - def.radius : wy.y + wy.h + def.radius;
-    e.pos.y = ny;
+    moveEnemy(e, def.radius, walls, dt);
   }
+}
+
+/** Per-axis AABB wall collision (same model as the player). */
+function moveEnemy(e: EnemyState, radius: number, walls: Wall[], dt: number): void {
+  let nx = e.pos.x + e.vel.x * dt;
+  const wx = hitWall(nx, e.pos.y, radius, walls);
+  if (wx) nx = e.vel.x > 0 ? wx.x - radius : wx.x + wx.w + radius;
+  e.pos.x = nx;
+
+  let ny = e.pos.y + e.vel.y * dt;
+  const wy = hitWall(e.pos.x, ny, radius, walls);
+  if (wy) ny = e.vel.y > 0 ? wy.y - radius : wy.y + wy.h + radius;
+  e.pos.y = ny;
+}
+
+/** The nearest beeping lure this enemy can see within LURE_PULL, or null. */
+export function lureFor(e: EnemyState, lures: { x: number; y: number }[], walls: Wall[]): { x: number; y: number } | null {
+  let best: { x: number; y: number } | null = null;
+  let bd = LURE_PULL * LURE_PULL;
+  for (const l of lures) {
+    const d = (l.x - e.pos.x) ** 2 + (l.y - e.pos.y) ** 2;
+    if (d < bd && segmentClear(e.pos, l, walls)) {
+      bd = d;
+      best = l;
+    }
+  }
+  return best;
 }
 
 /** Spitters lob acid globs (hostile bullets) at a player in range with clear LOS. */

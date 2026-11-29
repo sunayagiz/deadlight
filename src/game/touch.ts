@@ -62,12 +62,17 @@ export interface TouchContext {
   use: string | null; // label of the nearby interaction ("OPEN DOOR  $750"), or null
   zedReady: boolean;
   coop: boolean;
+  throws?: number; // #35: charges in the THROW slot (button shows while > 0)
+  throwKey?: string; // texture of the held throwable
 }
+
+/** #35: how far a touch throw goes when there is no zombie to aim it at. */
+const THROW_DIST = 260;
 
 type AimAssistFn = (dirX: number, dirY: number, mode: 'auto' | 'assist', stickyId: number | null) => AimCandidate | null;
 
 interface Btn {
-  id: 'dash' | 'use' | 'ability' | 'ping';
+  id: 'dash' | 'use' | 'ability' | 'ping' | 'throw';
   color: number;
   bx: number; // authored base position (centre)
   by: number;
@@ -81,6 +86,8 @@ interface Btn {
   iconKind?: IconKind;
   text: Phaser.GameObjects.Text;
   shown: boolean; // context says this button should be on screen
+  img?: Phaser.GameObjects.Image; // #35 THROW: the throwable's own sprite as the icon
+  count?: Phaser.GameObjects.Text; // #35 THROW: charges left
 }
 
 /**
@@ -108,6 +115,7 @@ export class TouchControls {
   private usePressed = false;
   private abilityPressed = false;
   private pingPressed = false;
+  private throwPressed = false;
   // multi-touch bookkeeping: which pointer id owns each stick
   private leftId: number | null = null;
   private rightId: number | null = null;
@@ -142,7 +150,8 @@ export class TouchControls {
 
     this.addBtn('dash', 'DASH', 0xffe08a, 892, 454, 44, 'br', false, true, 13);
     this.addBtn('ability', 'ZED', 0x4f8bff, 790, 474, 30, 'br', false, false, 12);
-    this.addBtn('use', '', 0x4ec6ff, 0, 374, 24, 'br', true, false, 14);
+    this.addBtn('use', '', 0x4ec6ff, 0, 300, 24, 'br', true, false, 14);
+    this.addBtn('throw', '', 0xffb060, 884, 362, 27, 'br', false, false, 12);
     this.addBtn('ping', 'PING', 0xff8a3a, 642, 34, 22, 'tr', false, false, 10);
     this.applyVisibility();
 
@@ -175,7 +184,17 @@ export class TouchControls {
       .setLetterSpacing(1)
       .setScrollFactor(0)
       .setDepth(DEPTH + 1);
-    this.btns.push({ id, color, bx, by, r, anchor, pill, shape, pillG, ring, icon, iconKind, text, shown });
+    const b: Btn = { id, color, bx, by, r, anchor, pill, shape, pillG, ring, icon, iconKind, text, shown };
+    if (id === 'throw') {
+      b.img = sc.add.image(bx, by, 'thr_frag').setScrollFactor(0).setDepth(DEPTH + 1);
+      b.count = sc.add
+        .text(bx, by, '', { fontFamily: DISPLAY, fontSize: '13px', color: '#ffe3b0', fontStyle: 'bold', backgroundColor: '#0a0e14d8' })
+        .setOrigin(0.5)
+        .setPadding(3, 0, 3, 0)
+        .setScrollFactor(0)
+        .setDepth(DEPTH + 2);
+    }
+    this.btns.push(b);
   }
 
   private btn(id: Btn['id']): Btn {
@@ -220,6 +239,11 @@ export class TouchControls {
       b.icon.setPosition(q.x, q.y);
     }
     b.text.setPosition(q.x, q.y);
+    if (b.img) {
+      const k = (r * 1.25) / Math.max(1, b.img.width, b.img.height);
+      b.img.setPosition(q.x, q.y).setScale(k);
+    }
+    b.count?.setPosition(q.x + r * 0.72, q.y + r * 0.72);
   }
 
   /** Per-frame context from the scene: which contextual buttons exist right now. */
@@ -234,6 +258,15 @@ export class TouchControls {
     use.shown = !!ctx.use;
     this.btn('ability').shown = ctx.zedReady;
     this.btn('ping').shown = ctx.coop;
+    const thr = this.btn('throw');
+    const n = ctx.throws ?? 0;
+    if (n > 0 && !thr.shown) this.pop(thr);
+    thr.shown = n > 0;
+    if (thr.count && thr.count.text !== String(n)) thr.count.setText(String(n));
+    if (thr.img && ctx.throwKey && thr.img.texture.key !== ctx.throwKey) {
+      thr.img.setTexture(ctx.throwKey);
+      this.placeBtn(thr);
+    }
     // a contextual button popping in gets a short "look here" pulse
     if (use.shown && !was.use) this.pop(use);
     if (ctx.zedReady && !was.zed) this.pop(this.btn('ability'));
@@ -248,6 +281,11 @@ export class TouchControls {
     this.scene.tweens.killTweensOf(parts);
     for (const o of parts) o.setScale(1.2);
     this.scene.tweens.add({ targets: parts, scale: 1, duration: 260, ease: 'Back.easeOut' });
+    if (b.img) {
+      const k = b.img.scaleX;
+      b.img.setScale(k * 1.2);
+      this.scene.tweens.add({ targets: b.img, scale: k, duration: 260, ease: 'Back.easeOut' });
+    }
     if (b.pillG) {
       b.pillG.setAlpha(0.3);
       this.scene.tweens.add({ targets: b.pillG, alpha: 1, duration: 220 });
@@ -278,6 +316,8 @@ export class TouchControls {
       b.pillG?.setVisible(v);
       b.ring?.setVisible(v);
       b.icon?.setVisible(v);
+      b.img?.setVisible(v);
+      b.count?.setVisible(v);
     }
     if (!on) {
       this.leftBase.setVisible(false);
@@ -298,7 +338,7 @@ export class TouchControls {
     this.aimMag = 0;
     this.targetId = null;
     this.targetPos = null;
-    this.dashPressed = this.usePressed = this.abilityPressed = this.pingPressed = false;
+    this.dashPressed = this.usePressed = this.abilityPressed = this.pingPressed = this.throwPressed = false;
     this.leftBase.setVisible(false);
     this.leftKnob.setVisible(false);
     this.rightBase.setVisible(false);
@@ -417,6 +457,7 @@ export class TouchControls {
     if (b.id === 'dash') this.dashPressed = true;
     else if (b.id === 'use') this.usePressed = true;
     else if (b.id === 'ability') this.abilityPressed = true;
+    else if (b.id === 'throw') this.throwPressed = true;
     else this.pingPressed = true;
     // brief press flash + squash, then settle back
     if (!b.pill) {
@@ -522,6 +563,12 @@ export class TouchControls {
     if (this.usePressed) input.use = true;
     if (this.abilityPressed) input.ability = true;
     if (this.pingPressed) input.ping = { x: aimX, y: aimY }; // ping the current aim point
+    if (this.throwPressed) {
+      // #35: lob it at the zombie you're shooting, else the nearest one in front, else ahead
+      const t = this.targetPos ?? this.assist?.(this.aimDirX, this.aimDirY, 'auto', null) ?? null;
+      input.throwAt = t ? { x: t.x, y: t.y } : { x: playerPos.x + this.aimDirX * THROW_DIST, y: playerPos.y + this.aimDirY * THROW_DIST };
+    }
+    this.throwPressed = false;
     this.dashPressed = false;
     this.usePressed = false;
     this.abilityPressed = false;

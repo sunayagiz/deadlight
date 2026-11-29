@@ -1,14 +1,16 @@
-import { COST_WEAPON_CATALYST, PLAYER_MAX_HP } from '../config';
+import { COST_LURE, COST_MOLOTOV, COST_WEAPON_CATALYST, PLAYER_MAX_HP } from '../config';
+import { giveThrowable } from './throwables';
 import { effectiveMaxHp } from './perks';
 import { WEAPONS } from './weapons';
-import type { GameState, PlayerState, WeaponId } from './types';
+import type { GameState, PlayerState, ThrowKind, WeaponId } from './types';
 
 export interface ShopItem {
   id: string;
   name: string;
   cost: number;
-  kind: 'heal' | 'ammo' | 'weapon' | 'catalyst';
+  kind: 'heal' | 'ammo' | 'weapon' | 'catalyst' | 'throwable';
   weapon?: WeaponId; // for weapon buys
+  throwable?: ThrowKind; // #35: molotovs / lures (fill the THROW slot)
   amount?: number; // heal amount, or ammo granted for a weapon buy
 }
 
@@ -31,6 +33,9 @@ export const SHOP: ShopItem[] = [
   // A6 — the evolution gate: grants one catalyst token, spent at Pack-a-Punch to
   // evolve a PaP'd weapon into its super-form. Deliberately the priciest buy.
   { id: 'catalyst', name: 'Weapon Catalyst', cost: COST_WEAPON_CATALYST, kind: 'catalyst' },
+  // #35 throwables: they take the THROW slot until spent (frags come back next wave)
+  { id: 'molotov', name: 'Molotov  x2', cost: COST_MOLOTOV, kind: 'throwable', throwable: 'molotov', amount: 2 },
+  { id: 'lure', name: 'Lure Bomb  x1', cost: COST_LURE, kind: 'throwable', throwable: 'lure', amount: 1 },
 ];
 
 function grant(p: PlayerState, weapon: WeaponId, amount: number): void {
@@ -57,13 +62,15 @@ export function buy(state: GameState, pi: number, index: number): boolean {
   if (state.cash < item.cost) return false;
 
   if (item.kind === 'heal') {
-    const max = effectiveMaxHp(state);
+    const max = effectiveMaxHp(state, p);
     if (p.hp >= max) return false; // no waste
     p.hp = Math.min(max, p.hp + (item.amount ?? PLAYER_MAX_HP));
   } else if (item.kind === 'ammo') {
     resupply(p);
   } else if (item.kind === 'catalyst') {
     p.catalysts += 1; // one token per purchase; spent later at Pack-a-Punch
+  } else if (item.kind === 'throwable') {
+    if (!giveThrowable(p, item.throwable!, item.amount ?? 1)) return false; // already carrying the max
   } else {
     const w = item.weapon!;
     const limited = WEAPONS[w].startAmmo !== undefined;

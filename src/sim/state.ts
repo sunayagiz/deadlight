@@ -1,5 +1,5 @@
 import { makeProps, newStats, type PropSpot } from './props';
-import { GENERATOR_HP, PLAYER_MAX_HP, SELF_REVIVE_CHARGES, WAVE_INTERMISSION } from '../config';
+import { FRAG_START, GENERATOR_HP, PLAYER_MAX_HP, SELF_REVIVE_CHARGES, WAVE_INTERMISSION } from '../config';
 import type { Door, GameMode, GameState, Interactable, PlayerInput, PlayerState, SpawnZone, Wall } from './types';
 
 export function createPlayer(x: number, y: number): PlayerState {
@@ -26,6 +26,10 @@ export function createPlayer(x: number, y: number): PlayerState {
     reloadW: '',
     sinceFire: 99,
     stats: newStats(),
+    throwKind: 'frag',
+    throws: FRAG_START,
+    throwCd: 0,
+    drinks: [],
   };
 }
 
@@ -110,6 +114,13 @@ export function createGameState(
     deployables: [],
     nextDeployableId: 1,
     props: makeProps(props),
+    thrown: [],
+    nextThrownId: 1,
+    hazards: [],
+    nextHazardId: 1,
+    papElem: {},
+    zaps: [],
+    nextZapId: 1,
     lagHistory: { frames: [] }, // B10: host-only rolling enemy-position buffer (never serialized)
   };
 }
@@ -134,6 +145,7 @@ export function emptyInput(): PlayerInput {
     ping: null,
     place: null,
     reload: false,
+    throwAt: null,
     viewTick: 0, // B10: no view stamp → host/solo/live → no lag compensation
   };
 }

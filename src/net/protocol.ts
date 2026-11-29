@@ -1,4 +1,8 @@
 import type {
+  Element,
+  Hazard,
+  ThrownState,
+  ZapEvent,
   BulletState,
   CritEvent,
   Deployable,
@@ -66,6 +70,14 @@ export interface Snapshot {
   nci: number; // nextCritId
   pr?: number[]; // #33: breakable prop hp, index-aligned with state.props (the set itself is static)
   prl?: number[]; // #33: last hitter slot per prop (blast credit)
+  // #35 content pack
+  th?: ThrownState[]; // thrown grenades / molotovs / lures
+  nth?: number;
+  hz?: Hazard[]; // fire / acid pools
+  nhz?: number;
+  pe?: Record<string, Element>; // Pack-a-Punch element per weapon
+  zp?: ZapEvent[]; // rolling shock-arc log
+  nzp?: number;
 }
 
 export function snapshot(s: GameState): Snapshot {
@@ -113,6 +125,13 @@ export function snapshot(s: GameState): Snapshot {
     nci: s.nextCritId,
     pr: s.props.map((p) => Math.ceil(p.hp)),
     prl: s.props.map((p) => p.lh),
+    th: s.thrown,
+    nth: s.nextThrownId,
+    hz: s.hazards,
+    nhz: s.nextHazardId,
+    pe: s.papElem,
+    zp: s.zaps,
+    nzp: s.nextZapId,
   };
 }
 
@@ -162,6 +181,13 @@ export function applySnapshot(s: GameState, snap: Snapshot): void {
   s.zedCharge = snap.zc;
   s.deployables = snap.dep;
   s.nextDeployableId = snap.ndep;
+  s.thrown = snap.th ?? [];
+  s.nextThrownId = snap.nth ?? s.nextThrownId;
+  s.hazards = snap.hz ?? [];
+  s.nextHazardId = snap.nhz ?? s.nextHazardId;
+  s.papElem = snap.pe ?? {};
+  s.zaps = snap.zp ?? [];
+  s.nextZapId = snap.nzp ?? s.nextZapId;
   snap.pr?.forEach((hp, i) => {
     if (s.props[i]) {
       s.props[i].hp = hp;

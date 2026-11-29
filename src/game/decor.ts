@@ -74,6 +74,7 @@ export const PROP_KEY: Record<ClutterKind, string> = {
   barrels: 'prop_barrels',
   generator: 'prop_genunit',
   firebarrel: 'prop_firebarrel',
+  machine: '', // #35: drawn per perk by GameScene (mach_<perk>)
 };
 
 export interface Decal {

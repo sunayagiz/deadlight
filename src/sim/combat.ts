@@ -1,4 +1,5 @@
-import { BARREL_BLAST_DMG, BARREL_BLAST_RADIUS, BARREL_PLAYER_DMG, BOOMER_BLAST_DMG, BOOMER_BLAST_RADIUS, BULLET_KNOCKBACK, CASH_BOSS, CRATE_CASH, CRATE_LOOT_MULT, EXPLOSION_PUSH, CASH_PER_HIT, CASH_PER_KILL, CRIT_CHANCE, CRIT_LOG, CRIT_MULT, GENERATOR_RADIUS, PLAYER_RADIUS, POWERUP_DROP_CHANCE, ZED_CHARGE_PER_KILL } from '../config';
+import { BARREL_BLAST_DMG, BARREL_BLAST_RADIUS, BARREL_PLAYER_DMG, BOOMER_BLAST_DMG, BOOMER_BLAST_RADIUS, BULLET_KNOCKBACK, BURN_DPS_MAX, BURN_FRAC, BURN_TIME, CASH_BOSS, CHILL_TIME, CRATE_CASH, CRATE_LOOT_MULT, EXPLOSION_PUSH, CASH_PER_HIT, CASH_PER_KILL, CRIT_LOG, CRIT_MULT, GENERATOR_RADIUS, PLAYER_RADIUS, POWERUP_DROP_CHANCE, SHOCK_FRAC, SHOCK_JUMPS, SHOCK_RANGE, ZAP_LOG, ZED_CHARGE_PER_KILL } from '../config';
+import { critChance } from './machines';
 import { affixBulletResist, affixExplodesOnDeath } from './affix';
 import { cashMult, dropPowerUp, rollPowerUp } from './cod';
 import { directorDropMult } from './director';
@@ -10,7 +11,7 @@ import { mapSolids } from './map';
 import { hitProp, propAt, propSize, resolveBrokenProps, statsOf } from './props';
 import { isInvulnerable } from './movement';
 import { applyLifesteal, greedMult, thornsDamage } from './perks';
-import { isUp, type BulletState, type GameState, type PlayerState, type Vec2, type Wall } from './types';
+import { isUp, type BulletState, type Element, type EnemyState, type GameState, type PlayerState, type Vec2, type Wall } from './types';
 
 const HIT_FLASH = 0.08; // seconds an enemy flashes white after taking a hit
 
@@ -18,12 +19,17 @@ const HIT_FLASH = 0.08; // seconds an enemy flashes white after taking a hit
 function hittable(p: PlayerState): boolean {
   return isUp(p) && p.hp > 0 && !isInvulnerable(p);
 }
+export const isHittable = hittable;
 
 /**
  * Apply damage; a lethal hit downs the player (co-op: a teammate revives; solo:
  * self-revive via Quick Revive charges). Only when a downed player finally bleeds
  * out do they die — that death path lives in updateRevives, not here.
  */
+export function hurtPlayer(state: GameState, p: PlayerState, dmg: number): void {
+  hurt(state, p, dmg);
+}
+
 function hurt(state: GameState, p: PlayerState, dmg: number): void {
   p.hp -= dmg;
   const st = statsOf(p);
@@ -34,12 +40,42 @@ function hurt(state: GameState, p: PlayerState, dmg: number): void {
   }
 }
 
-/** Damage-dealt + last-hitter credit for a player-sourced hit. */
-function credit(state: GameState, e: { lh?: number }, owner: number, dealt: number): void {
+/** Damage-dealt + last-hitter credit for a player-sourced hit (`what` = weapon / throwable, for mastery). */
+function credit(state: GameState, e: { lh?: number; lw?: string }, owner: number, dealt: number, what?: string): void {
   const by = state.players[owner];
   if (!by) return;
   e.lh = owner;
+  if (what) e.lw = what;
   statsOf(by).dealt += dealt;
+}
+
+/**
+ * #35 — Pack-a-Punch element on a hit: FIRE sets the enemy burning (strongest burn
+ * wins), FROST slows it, SHOCK arcs a share of the hit into up to SHOCK_JUMPS
+ * neighbours (logged for the render). Bosses take the effects too, softened elsewhere.
+ */
+export function applyElement(state: GameState, e: EnemyState, elem: Element | undefined, dealt: number, owner: number, what?: string): void {
+  if (!elem || dealt <= 0) return;
+  if (elem === 'fire') {
+    e.burn = BURN_TIME;
+    e.burnDps = Math.max(e.burnDps ?? 0, Math.min(BURN_DPS_MAX, dealt * BURN_FRAC));
+    if (owner >= 0) e.lh = owner;
+  } else if (elem === 'frost') {
+    e.chill = CHILL_TIME;
+  } else if (elem === 'shock') {
+    const near = state.enemies
+      .filter((o) => o !== e && o.hp > 0 && (o.pos.x - e.pos.x) ** 2 + (o.pos.y - e.pos.y) ** 2 <= SHOCK_RANGE * SHOCK_RANGE)
+      .sort((a, b) => (a.pos.x - e.pos.x) ** 2 + (a.pos.y - e.pos.y) ** 2 - ((b.pos.x - e.pos.x) ** 2 + (b.pos.y - e.pos.y) ** 2))
+      .slice(0, SHOCK_JUMPS);
+    for (const o of near) {
+      const d = dealt * SHOCK_FRAC * (1 - (ZOMBIES[o.type].bulletResist ?? 0) * 0.5);
+      o.hp -= d;
+      o.hitFlash = HIT_FLASH;
+      credit(state, o, owner, d, what);
+      state.zaps.push({ id: state.nextZapId++, x1: e.pos.x, y1: e.pos.y, x2: o.pos.x, y2: o.pos.y });
+    }
+    if (state.zaps.length > ZAP_LOG) state.zaps.splice(0, state.zaps.length - ZAP_LOG);
+  }
 }
 
 /** A death detonation (boomer, or a volatile elite): every standing player in the blast takes damage (dash dodges it). */
@@ -103,7 +139,11 @@ function logCrit(state: GameState, x: number, y: number, kill: boolean): void {
  * to breakable props it reaches (a rocket sets off barrels), and to players caught
  * in it (RPG self-harm / barrels: `playerDmg`, default half the blast).
  */
-function explode(state: GameState, at: Vec2, radius: number, damage: number, owner: number, playerDmg = damage * 0.5): void {
+export function blast(state: GameState, at: Vec2, radius: number, damage: number, owner: number, playerDmg = damage * 0.5, what?: string): void {
+  explode(state, at, radius, damage, owner, playerDmg, what);
+}
+
+function explode(state: GameState, at: Vec2, radius: number, damage: number, owner: number, playerDmg = damage * 0.5, what?: string): void {
   const r2 = radius * radius;
   const shooter = state.players[owner];
   for (const e of state.enemies) {
@@ -115,7 +155,7 @@ function explode(state: GameState, at: Vec2, radius: number, damage: number, own
       const dealt = damage * (1 - (ZOMBIES[e.type].bulletResist ?? 0)) * (1 - affixBulletResist(e));
       e.hp -= dealt;
       e.hitFlash = HIT_FLASH;
-      credit(state, e, owner, dealt);
+      credit(state, e, owner, dealt, what);
       applyLifesteal(state, shooter, dealt);
       // blast shove: strongest at the centre, heavier bodies (and bosses) budge less
       const d = Math.sqrt(d2);
@@ -151,6 +191,17 @@ function explode(state: GameState, at: Vec2, radius: number, damage: number, own
  */
 export function updateCombat(state: GameState, dt: number, rng: () => number = Math.random, enemyScale = 1): void {
   const solids = mapSolids(state);
+  // #35 status effects: burning zombies take their DoT (credited to whoever lit them), frost thaws
+  for (const e of state.enemies) {
+    if ((e.burn ?? 0) > 0) {
+      e.burn = Math.max(0, (e.burn ?? 0) - dt);
+      const d = (e.burnDps ?? 0) * dt * (e.boss ? 0.5 : 1);
+      e.hp -= d;
+      if (e.lh !== undefined && state.players[e.lh]) statsOf(state.players[e.lh]).dealt += d;
+      if (e.burn === 0) e.burnDps = 0;
+    }
+    if ((e.chill ?? 0) > 0) e.chill = Math.max(0, (e.chill ?? 0) - dt);
+  }
   const surviving: BulletState[] = [];
   for (const b of state.bullets) {
     const blocked = insideWall(b.pos, solids);
@@ -173,7 +224,7 @@ export function updateCombat(state: GameState, dt: number, rng: () => number = M
       const hit = firstEnemyHit(state, b);
       if (hit) {
         // headshot: a random share of hits are crits (deterministic — the sim's own rng)
-        const crit = rng() < CRIT_CHANCE;
+        const crit = rng() < critChance(state.players[b.owner]);
         // armored bodies shrug off bullets — melee is the answer; shielded elites resist further
         const dealt = b.damage * (crit ? CRIT_MULT : 1) * (1 - (ZOMBIES[hit.type].bulletResist ?? 0)) * (1 - affixBulletResist(hit));
         if (state.instaKillT > 0 && !hit.boss) hit.hp = 0; // Insta-Kill power-up ignores armor
@@ -184,7 +235,8 @@ export function updateCombat(state: GameState, dt: number, rng: () => number = M
           if (by) statsOf(by).crits += 1;
         }
         hit.hitFlash = HIT_FLASH;
-        credit(state, hit, b.owner, dealt);
+        credit(state, hit, b.owner, dealt, b.wpn);
+        applyElement(state, hit, b.elem, dealt, b.owner, b.wpn); // #35 Pack-a-Punch element
         applyLifesteal(state, state.players[b.owner], dealt); // leech perk credit
         if (hit.hp > 0) state.cash += Math.round(CASH_PER_HIT * cashMult(state)); // COD points-per-hit
         // Shove along the bullet's travel direction; heavier bodies budge less.
@@ -204,7 +256,7 @@ export function updateCombat(state: GameState, dt: number, rng: () => number = M
         const pr = propAt(state, b.pos.x, b.pos.y);
         if (pr) hitProp(state, pr, b.damage, b.owner);
       }
-      if (b.splashRadius > 0) explode(state, b.pos, b.splashRadius, b.splashDamage, b.owner);
+      if (b.splashRadius > 0) explode(state, b.pos, b.splashRadius, b.splashDamage, b.owner, undefined, b.wpn);
       continue; // bullet consumed
     }
     surviving.push(b);
@@ -220,7 +272,7 @@ export function updateCombat(state: GameState, dt: number, rng: () => number = M
       state.cash += Math.round(CRATE_CASH * cashMult(state));
       dropLoot(state, { x: pr.x, y: pr.y }, rng, CRATE_LOOT_MULT);
     },
-    (pr) => explode(state, { x: pr.x, y: pr.y }, BARREL_BLAST_RADIUS, BARREL_BLAST_DMG, pr.lh, BARREL_PLAYER_DMG),
+    (pr) => explode(state, { x: pr.x, y: pr.y }, BARREL_BLAST_RADIUS, BARREL_BLAST_DMG, pr.lh, BARREL_PLAYER_DMG, 'barrel'),
   );
 
   // Clear the dead, tally kills, award cash, drop loot / power-ups.
@@ -237,7 +289,11 @@ export function updateCombat(state: GameState, dt: number, rng: () => number = M
       state.wave.killsThisWave += 1;
       state.totalKills += 1; // run-wide tally for the daily score
       const killer = e.lh !== undefined ? state.players[e.lh] : undefined;
-      if (killer) statsOf(killer).kills += 1;
+      if (killer) {
+        const st = statsOf(killer);
+        st.kills += 1;
+        if (e.lw) (st.wk ??= {})[e.lw] = (st.wk[e.lw] ?? 0) + 1; // #35: mastery / challenges
+      }
       state.zedCharge = Math.min(1, state.zedCharge + ZED_CHARGE_PER_KILL); // A9: kills charge the Zed-Time meter
       const bounty = ZOMBIES[e.type].boss ? CASH_BOSS : CASH_PER_KILL * ZOMBIES[e.type].cost;
       state.cash += Math.round(bounty * greed * cm); // Double Points doubles kill cash too

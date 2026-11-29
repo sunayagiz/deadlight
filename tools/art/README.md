@@ -131,3 +131,13 @@ Every source is CC0; unpack them under `art-src/sfx/dl/` (paths in `FX` / `LOOPS
 
 Every zombie type gets its own voice set (rate-shifted in `soundscape.ts`); footsteps are
 picked by the floor under the walker (`ROOM_SURFACE` in `audiomix.ts`).
+
+### Content pack (#35): throwables, perk machines, element rounds
+
+- Images: `content.json` → `gen_images.py`. OpenAI refuses the grenade / molotov / pipe-bomb
+  lure, so those three come from `meshy_image.py tools/art/content.json thr_frag thr_molotov thr_lure`.
+  Then `pack_props.py` (sizes in `SPRITES`; `fx_fog` is a seamless tile).
+- Sounds: `python3 tools/art/pack_sfx.py --cp`: the pin click (Kenney RPG `metalClick`), the
+  bottle clink / freeze crack (Kenney Impact glass), and synthesised ones: the fire loop
+  (brown noise + crackle pops, cross-faded), the ignition whoosh, the lure beep, the machine
+  jingle (an original four-note bell arpeggio) and the tesla arc.
