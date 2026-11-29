@@ -58,7 +58,7 @@ import { propAt, propRect, propSize } from '../sim/props';
 import { loadedRounds, magSize, updateAim } from '../sim/weapons';
 import { updateDash, updateMovement } from '../sim/movement';
 import { WEAPONS } from '../sim/weapons';
-import { isUp, type AffixId, type DeployableKind, type Difficulty, type Door, type EnemyType, type GameState, type MapId, type PlayerInput, type PlayerState, type WeaponId } from '../sim/types';
+import { isUp, type AffixId, type BulletState, type DeployableKind, type Difficulty, type Door, type EnemyType, type GameState, type MapId, type PlayerInput, type PlayerState, type WeaponId } from '../sim/types';
 
 /** Static base for runtime asset URLs so the build works under any deploy path. */
 const ASSET_BASE = import.meta.env.BASE_URL;
@@ -88,7 +88,8 @@ import { PropStack } from './stack3d';
 import { WALL_RISE, fireEnvelope, type Flash, type PointLight, type ShadowLight } from './persp';
 import { CastShadows, type Caster } from './castshadow';
 import { TrainFx } from './trainfx';
-import { Chars3D, type Actor3D, type Light3D } from './chars3d';
+import { Chars3D, rise, type Actor3D, type Light3D } from './chars3d';
+import { shotOrigin, shotPoint, type ShotOrigin } from './shot3d';
 import { bootMark, releaseGpu } from './boot';
 import { RES, lowerResCap } from './res';
 import { FOLLOW_TAU, LEAD_TAU, ZOOM_MIN_FACTOR, ZOOM_TAU, baseZoom, cursorLead, leadVector, situationZoom, smoothK } from './camera';
@@ -208,6 +209,14 @@ const DEPTH_WALLS3D = DEPTH_DARK + 0.27;
 const DEPTH_CHARS3D = DEPTH_DARK + 0.28;
 /** #51 how tall a character stands, in collision radii (the hound is long, not tall). */
 const CHAR_HEIGHT_RADII: Record<string, number> = { hound: 3.4, bloater: 4.6, boomer: 5.4, broodmother: 5, butcher: 5.4, warden: 5.6 };
+/** #51 how tall a character stands (world px) */
+const charHeight = (type: string, radius: number): number => radius * (CHAR_HEIGHT_RADII[type] ?? 6.2);
+/** #53 a held gun stands this share of a survivor's height off the floor (measured: the rifle walk carries it at the shoulder): rounds fly at that height */
+const SHOT_H = 0.74;
+/** #53 a round eases from the muzzle onto that line over its first … px */
+const SHOT_BLEND = 140;
+/** #53 a round strikes a body at gun height, but no higher than this share of it (a hound is short) */
+const HIT_TOP = 0.85;
 const CORPSES_3D = 14;
 const CORPSE_3D_SEC = 22;
 /** Kill hitstop (solo only — in co-op a freeze would stall everyone's sim). */
@@ -401,7 +410,7 @@ export class GameScene extends Phaser.Scene {
   private prevPlayerPos = { x: 0, y: 0 };
   private darkRT!: Phaser.GameObjects.RenderTexture;
   private glowImg!: Phaser.GameObjects.Image;
-  private lightPulses: { x: number; y: number; life: number; max: number; size: number; tint?: number }[] = [];
+  private lightPulses: { x: number; y: number; life: number; max: number; size: number; tint?: number; fx?: number; fy?: number }[] = []; // (fx, fy: where the bloom sits, if not on the floor spot it lights)
   private recoil = 0;
   private dashGhostCd = 0;
   private hurtFx = 0;
@@ -560,6 +569,9 @@ export class GameScene extends Phaser.Scene {
   private lightRig!: LightRig; // lamps + occluded flashlights (src/game/lightrig.ts)
   private clutterKeys = new Set<string>(); // "x,y,w,h" of the low cover blocks (props, not rock)
   private bulletLast = new Map<number, { x: number; y: number; vx: number; vy: number; w?: string; splash: number }>(); // last frame's player rounds → wall impacts
+  /** #53 per round: where it left from (sim) + the muzzle offset it eases out of (see shotAt) */
+  private shotView = new Map<number, ShotOrigin>();
+  private shotLift = 0; // #53 this frame: how far up the screen rounds fly (0 = flat sprites)
   private impactSfxCd = 0;
   private burnBarrels: { x: number; y: number }[] = []; // burn-barrel centres (embers)
   private emberT = 0;
@@ -1736,9 +1748,19 @@ export class GameScene extends Phaser.Scene {
     if (!this.casings.includes(c)) this.casings.push(c);
     const side = aim + Math.PI / 2 + (Math.random() - 0.5) * 0.6; // ejection port: to the right of the aim
     const d = 22 + Math.random() * 18;
-    c.setPosition(x + Math.cos(aim) * 10, y + Math.sin(aim) * 10).setRotation(Math.random() * 6).setAlpha(1).setVisible(true).setFillStyle(0xd8ac4e);
+    const lift = this.liftOf('player', PLAYER_RADIUS, SHOT_H * 0.9); // #53 the 3D gun is up at the hip: the brass pops up, then drops
+    const gx = x + Math.cos(aim) * 10;
+    const gy = y + Math.sin(aim) * 10;
+    c.setPosition(gx, gy - lift).setRotation(Math.random() * 6).setAlpha(1).setVisible(true).setFillStyle(0xd8ac4e);
     this.tweens.killTweensOf(c);
-    this.tweens.add({ targets: c, x: c.x + Math.cos(side) * d, y: c.y + Math.sin(side) * d, rotation: c.rotation + 7 + Math.random() * 5, duration: 260, ease: 'Quad.easeOut' });
+    this.tweens.add({
+      targets: c,
+      x: gx + Math.cos(side) * d,
+      y: { value: gy + Math.sin(side) * d, ease: lift ? 'Back.easeIn' : 'Quad.easeOut', duration: lift ? 330 : 260 },
+      rotation: c.rotation + 7 + Math.random() * 5,
+      duration: 260,
+      ease: 'Quad.easeOut',
+    });
     this.tweens.add({ targets: c, alpha: 0, delay: 700, duration: 500, onComplete: () => c.setVisible(false) });
   }
 
@@ -1891,6 +1913,32 @@ export class GameScene extends Phaser.Scene {
     return !!this.chars3d && this.chars3d.ready && this.settings.chars3d && !this.chars3dOff;
   }
 
+  /** #53 how far up the screen a point `frac` of this character's height off the floor shows (0 with the flat sprites). */
+  private liftOf(type: string, radius: number, frac: number): number {
+    return this.chars3dLive() ? rise(charHeight(type, radius) * frac) : 0;
+  }
+
+  /** #53 survivor `i`'s 3D gun muzzle on screen (null with the flat sprites, a blade, or no model yet). */
+  private muzzleOf(i: number): { x: number; y: number; ang: number } | null {
+    return this.chars3dLive() ? (this.chars3d?.muzzle(`p${i}`) ?? null) : null;
+  }
+
+  /**
+   * #53 where a round is drawn: out of the 3D gun's muzzle, then at gun height (see
+   * shot3d.ts) — the floor path as before with the flat sprites.
+   */
+  private shotAt(b: BulletState): { x: number; y: number; back: number } {
+    const L = this.shotLift;
+    if (L === 0) return { x: b.pos.x, y: b.pos.y, back: Infinity };
+    let o = this.shotView.get(b.id);
+    if (!o) {
+      const shooter = !b.hostile && b.wpn ? this.state.players[b.owner] : undefined; // (a turret's rounds carry no weapon)
+      o = shotOrigin(b.pos, L, b.hostile, shooter?.pos ?? null, shooter ? this.muzzleOf(b.owner) : null);
+      this.shotView.set(b.id, o);
+    }
+    return shotPoint(b.pos, o, L, SHOT_BLEND);
+  }
+
   /** #51 a sprite the 3D cast stands in for: kept (game code still drives it), drawn by no camera. */
   private hide3d(o: Phaser.GameObjects.GameObject): void {
     if (this.hidden3d.has(o)) return;
@@ -1926,7 +1974,7 @@ export class GameScene extends Phaser.Scene {
     c.enabled = true;
     for (const o of this.hidden3d) if (!o.active) this.hidden3d.delete(o);
     const actors: Actor3D[] = [];
-    const size = (type: string, radius: number): number => radius * (CHAR_HEIGHT_RADII[type] ?? 6.2);
+    const size = charHeight;
     players.forEach((pl, i) => {
       const body = this.playerBodies.get(i);
       if (pl.away && !pl.alive) return;
@@ -2934,18 +2982,22 @@ export class GameScene extends Phaser.Scene {
       // camera kick + weapon-sprite pushback both ride the per-weapon recoil (kickCamera
       // won't let a light shot weaken a heavier shake already running).
       this.kickCamera(38 + kick * 14, Math.min(0.004, 0.0007 * kick * dmgFeel));
-      const fx = now.pos.x + Math.cos(now.aimAngle) * 30;
+      const fx = now.pos.x + Math.cos(now.aimAngle) * 30; // (the floor under the muzzle: what its light falls on)
       const fy = now.pos.y + Math.sin(now.aimAngle) * 30;
+      const tip = this.muzzleOf(this.localIndex); // #53 the 3D gun's real muzzle (null with the flat sprites)
+      const mx = tip?.x ?? fx;
+      const my = tip?.y ?? fy;
       if (wdef.kind !== 'melee' && now.weapon !== 'raygun' && now.weapon !== 'wunderwaffe' && now.weapon !== 'rpg') this.ejectCasing(now.pos.x, now.pos.y, now.aimAngle);
-      const flash = this.add.image(fx, fy, 'muzzle').setRotation(now.aimAngle).setAlpha(0.95);
+      const flash = this.add.image(mx, my, 'muzzle').setRotation(tip?.ang ?? now.aimAngle).setAlpha(0.95);
+      if (tip) flash.setDepth(DEPTH_CHARS3D + 0.01); // in front of the gun that fired it
       const mtint = MUZZLE_TINT[now.weapon];
       if (mtint !== undefined) flash.setTint(mtint);
       this.setSpriteHeight(flash, 16 + 11 * dmgFeel); // bigger guns flash bigger
       this.time.delayedCall(45, () => flash.destroy());
       this.recoil = 5 * kick; // sprite shoved back along aim, decays fast in renderState
-      this.lightPulses.push({ x: fx, y: fy, life: 0.09, max: 0.09, size: 110 + 60 * dmgFeel, tint: mtint });
+      this.lightPulses.push({ x: fx, y: fy, life: 0.09, max: 0.09, size: 110 + 60 * dmgFeel, tint: mtint, fx: mx, fy: my });
       this.playGun(now.weapon);
-      this.muzzleSmoke(fx, fy, now.aimAngle, kick);
+      this.muzzleSmoke(mx, my, now.aimAngle, kick);
       haptic(FIRE_HAPTIC[now.weapon] ?? (kick >= 2 ? 'medium' : 'tick')); // each gun has its own kick in the hand
     }
     this.reloadAudio(input.fire, dt);
@@ -3329,13 +3381,14 @@ export class GameScene extends Phaser.Scene {
           this.stagger.set(e.id, st);
         }
         if (this.local().weapon && WEAPONS[this.local().weapon].kind === 'melee' && shooter === this.local()) haptic('medium');
+        const hy = e.pos.y - Math.min(this.shotLift, this.liftOf(e.type, ZOMBIES[e.type].radius, HIT_TOP)); // #53 where the round met the 3D body
         if (e.type === 'armored') {
           // metallic sparks — a clear "guns barely work, melee it" cue
           for (let i = 0; i < 5; i++) {
             const a = dir + (Math.random() - 0.5) * 2.2;
             const dist = 14 + Math.random() * 30;
-            const spark = this.getCircle(e.pos.x, e.pos.y, 1 + Math.random() * 1.6, Math.random() < 0.5 ? 0xffe27a : 0xfff2c0, 1, 3);
-            this.tweens.add({ targets: spark, x: e.pos.x + Math.cos(a) * dist, y: e.pos.y + Math.sin(a) * dist, alpha: 0, duration: 120 + Math.random() * 90, onComplete: () => this.freeCircle(spark) });
+            const spark = this.getCircle(e.pos.x, hy, 1 + Math.random() * 1.6, Math.random() < 0.5 ? 0xffe27a : 0xfff2c0, 1, hy !== e.pos.y ? DEPTH_CHARS3D + 0.01 : 3);
+            this.tweens.add({ targets: spark, x: e.pos.x + Math.cos(a) * dist, y: hy + Math.sin(a) * dist, alpha: 0, duration: 120 + Math.random() * 90, onComplete: () => this.freeCircle(spark) });
           }
           continue;
         }
@@ -3350,11 +3403,11 @@ export class GameScene extends Phaser.Scene {
         for (let i = 0; i < drops; i++) {
           const a = dir + (Math.random() - 0.5) * 1.1; // a cone out the far side, not a ring
           const dist = (24 + Math.random() * 52) * (0.85 + 0.35 * dmgFeel);
-          const drop = this.getCircle(e.pos.x, e.pos.y, 1.6 + Math.random() * 2.4, 0x8a1414, 0.92, 1);
+          const drop = this.getCircle(e.pos.x, hy, 1.6 + Math.random() * 2.4, 0x8a1414, 0.92, 1);
           this.tweens.add({
             targets: drop,
             x: e.pos.x + Math.cos(a) * dist,
-            y: e.pos.y + Math.sin(a) * dist,
+            y: hy === e.pos.y ? e.pos.y + Math.sin(a) * dist : { value: e.pos.y + Math.sin(a) * dist, ease: 'Quad.easeIn' }, // (#53 off the torso, down onto the floor)
             alpha: 0,
             duration: 220 + Math.random() * 160,
             onComplete: () => this.freeCircle(drop), // recycle
@@ -3424,8 +3477,11 @@ export class GameScene extends Phaser.Scene {
   /** #33: the spent mag drops out of the gun and stays on the floor a while. */
   private dropMag(x: number, y: number, aim: number): void {
     const side = aim - Math.PI / 2 + (Math.random() - 0.5) * 0.5;
-    const m = this.add.rectangle(x + Math.cos(aim) * 8, y + Math.sin(aim) * 8, 9, 4, 0x2b2d30).setStrokeStyle(1, 0x5a5d62, 0.9).setRotation(aim).setDepth(DEPTH_FLOOR + 0.8);
-    this.tweens.add({ targets: m, x: m.x + Math.cos(side) * 16, y: m.y + Math.sin(side) * 16, rotation: aim + 2 + Math.random() * 2, duration: 240, ease: 'Quad.easeOut' });
+    const lift = this.liftOf('player', PLAYER_RADIUS, SHOT_H * 0.85); // #53 dropped from the 3D gun, it falls to the floor
+    const gx = x + Math.cos(aim) * 8;
+    const gy = y + Math.sin(aim) * 8;
+    const m = this.add.rectangle(gx, gy - lift, 9, 4, 0x2b2d30).setStrokeStyle(1, 0x5a5d62, 0.9).setRotation(aim).setDepth(DEPTH_FLOOR + 0.8);
+    this.tweens.add({ targets: m, x: gx + Math.cos(side) * 16, y: { value: gy + Math.sin(side) * 16, ease: lift ? 'Quad.easeIn' : 'Quad.easeOut', duration: lift ? 300 : 240 }, rotation: aim + 2 + Math.random() * 2, duration: 240, ease: 'Quad.easeOut' });
     this.tweens.add({ targets: m, alpha: 0, delay: 4000, duration: 1200, onComplete: () => m.destroy() });
   }
 
@@ -3960,14 +4016,15 @@ export class GameScene extends Phaser.Scene {
 
   /** #33: a headshot KILL — the head goes: a red mist bloom, chunks, a wet splat. */
   private headPop(x: number, y: number): void {
-    const mist = this.add.image(x, y, 'light_glow').setTint(0x7a0a0c).setAlpha(0.6).setDepth(3);
+    const hy = y - this.liftOf('shambler', ZOMBIES.shambler.radius, 0.9); // #53 the 3D head is up there; the chunks land on the floor
+    const mist = this.add.image(x, hy, 'light_glow').setTint(0x7a0a0c).setAlpha(0.6).setDepth(hy !== y ? DEPTH_CHARS3D + 0.01 : 3);
     mist.setDisplaySize(18, 18);
     this.tweens.add({ targets: mist, displayWidth: 84, displayHeight: 84, alpha: 0, duration: 420, ease: 'Quad.easeOut', onComplete: () => mist.destroy() });
     for (let i = 0; i < 8; i++) {
       const a = Math.random() * Math.PI * 2;
       const d = 26 + Math.random() * 50;
-      const chunk = this.getCircle(x, y, 1.8 + Math.random() * 2.4, Math.random() < 0.25 ? 0xd8cfb4 : 0x5e0c0e, 1, 3);
-      this.tweens.add({ targets: chunk, x: x + Math.cos(a) * d, y: y + Math.sin(a) * d, scale: 0.5, duration: 300 + Math.random() * 200, ease: 'Quad.easeOut', onComplete: () => this.freeCircle(chunk) });
+      const chunk = this.getCircle(x, hy, 1.8 + Math.random() * 2.4, Math.random() < 0.25 ? 0xd8cfb4 : 0x5e0c0e, 1, 3);
+      this.tweens.add({ targets: chunk, x: x + Math.cos(a) * d, y: { value: y + Math.sin(a) * d, ease: hy !== y ? 'Quad.easeIn' : 'Quad.easeOut' }, scale: 0.5, duration: 300 + Math.random() * 200, ease: 'Quad.easeOut', onComplete: () => this.freeCircle(chunk) });
     }
     this.bloodSplat(x, y, Math.random() * Math.PI * 2, 70);
     this.sfx(Math.random() < 0.5 ? 'splat_1' : 'splat_2', 0.5, 0.9 + Math.random() * 0.2, 0.04, { x, y }, 'impact');
@@ -4445,8 +4502,9 @@ export class GameScene extends Phaser.Scene {
           this.playGun(pl.weapon, { x: px, y: py });
           const fx = px + Math.cos(pl.aimAngle) * 30;
           const fy = py + Math.sin(pl.aimAngle) * 30;
-          this.lightPulses.push({ x: fx, y: fy, life: 0.08, max: 0.08, size: 120, tint: MUZZLE_TINT[pl.weapon] });
-          this.muzzleSmoke(fx, fy, pl.aimAngle, WEAPONS[pl.weapon].recoil ?? 1);
+          const tip = this.muzzleOf(i); // #53
+          this.lightPulses.push({ x: fx, y: fy, life: 0.08, max: 0.08, size: 120, tint: MUZZLE_TINT[pl.weapon], fx: tip?.x, fy: tip?.y });
+          this.muzzleSmoke(tip?.x ?? fx, tip?.y ?? fy, pl.aimAngle, WEAPONS[pl.weapon].recoil ?? 1);
         }
         this.remoteFireCd.set(i, pl.fireCooldown);
       }
@@ -4589,7 +4647,7 @@ export class GameScene extends Phaser.Scene {
       // muzzle flashes / explosions flare warm over the dark (a cheap stand-in for bloom)
       if (fi < 10) {
         warm(this.warmFlares, fi++, 'light_glow', 0.5)
-          .setPosition(pulse.x, pulse.y)
+          .setPosition(pulse.fx ?? pulse.x, pulse.fy ?? pulse.y)
           .setDisplaySize(s * 0.9, s * 0.9)
           .setTint(pulse.tint ?? 0xffa850)
           .setAlpha(0.32 * k)
@@ -4652,8 +4710,7 @@ export class GameScene extends Phaser.Scene {
         .filter((b) => b.splashRadius > 0 && (b.wpn === 'rpg' || b.wpn === undefined))
         .map((b) => ({
           id: b.id,
-          x: b.pos.x,
-          y: b.pos.y,
+          ...this.shotAt(b), // #53 out of the launcher, at its height
           texture: 'rocket',
           height: 12,
           rotation: Math.atan2(b.vel.y, b.vel.x) - ART_FACING,
@@ -5379,6 +5436,9 @@ export class GameScene extends Phaser.Scene {
     const rx = dx - 2 * dot * nx;
     const ry = dy - 2 * dot * ny;
     const energy = b.w === 'raygun' ? 0x6dff7a : b.w === 'wunderwaffe' ? 0x6ac8ff : b.w === 'dragonsbreath' ? 0xff8a3a : 0;
+    // #53 the round was flying at gun height: it strikes the face there (fy = the floor below)
+    const fy = cy;
+    cy -= this.shotLift;
     const n = energy ? 8 : 6;
     for (let i = 0; i < n; i++) {
       const a = Math.atan2(ry, rx) + (Math.random() - 0.5) * 1.6;
@@ -5390,7 +5450,7 @@ export class GameScene extends Phaser.Scene {
     // the hit itself: a hot pinpoint that pops and dies
     const pop = this.getCircle(cx, cy, energy ? 7 : 4.5, energy || 0xfff1c8, 0.95, DEPTH_DARK + 0.36);
     this.tweens.add({ targets: pop, scale: 1.8, alpha: 0, duration: 90, onComplete: () => this.freeCircle(pop) });
-    const prop = propAt(this.state, cx + dx * 6, cy + dy * 6, 4);
+    const prop = propAt(this.state, cx + dx * 6, fy + dy * 6, 4);
     if (prop && !energy) {
       // wood chips off a crate / a dull clang off a barrel
       const wood = prop.kind === 'crate';
@@ -5398,12 +5458,12 @@ export class GameScene extends Phaser.Scene {
         const a = Math.atan2(ry, rx) + (Math.random() - 0.5) * 1.8;
         const d = 14 + Math.random() * 26;
         const chip = this.getCircle(cx, cy, 1.4 + Math.random() * 1.4, wood ? 0xa77d4a : 0x9a2a22, 1, DEPTH_FLOOR + 0.9);
-        this.tweens.add({ targets: chip, x: cx + Math.cos(a) * d, y: cy + Math.sin(a) * d, alpha: 0, duration: 260 + Math.random() * 200, ease: 'Quad.easeOut', onComplete: () => this.freeCircle(chip) });
+        this.tweens.add({ targets: chip, x: cx + Math.cos(a) * d, y: { value: fy + Math.sin(a) * d, ease: fy !== cy ? 'Quad.easeIn' : 'Quad.easeOut' }, alpha: 0, duration: 260 + Math.random() * 200, ease: 'Quad.easeOut', onComplete: () => this.freeCircle(chip) });
       }
       this.propHitT.set(this.state.props.indexOf(prop), 0.12);
       if (this.impactSfxCd <= 0) {
         this.impactSfxCd = 0.06;
-        this.sfx(wood ? (Math.random() < 0.5 ? 'crate_hit_1' : 'crate_hit_2') : Math.random() < 0.5 ? 'barrel_hit_1' : 'barrel_hit_2', 0.42, 0.95 + Math.random() * 0.1, 0.04, { x: cx, y: cy }, 'impact');
+        this.sfx(wood ? (Math.random() < 0.5 ? 'crate_hit_1' : 'crate_hit_2') : Math.random() < 0.5 ? 'barrel_hit_1' : 'barrel_hit_2', 0.42, 0.95 + Math.random() * 0.1, 0.04, { x: cx, y: fy }, 'impact');
       }
       return true;
     }
@@ -5412,12 +5472,12 @@ export class GameScene extends Phaser.Scene {
       const dust = this.getCircle(cx + nx * 4, cy + ny * 4, 5, 0xb9b3a4, 0.5, DEPTH_DARK - 0.5);
       this.tweens.add({ targets: dust, scale: 2.6, alpha: 0, x: dust.x + nx * 10, y: dust.y + ny * 10, duration: 340, ease: 'Quad.easeOut', onComplete: () => this.freeCircle(dust) });
     }
-    this.lightPulses.push({ x: cx, y: cy, life: 0.05, max: 0.05, size: energy ? 90 : 46, tint: energy || 0xffc070 });
+    this.lightPulses.push({ x: cx, y: fy, life: 0.05, max: 0.05, size: energy ? 90 : 46, tint: energy || 0xffc070, fx: cx, fy: cy });
     // a quiet ricochet / thud near you (rate-limited; minigun streams don't machine-gun the mixer)
     const cam = this.cameras.main;
     if (this.impactSfxCd <= 0 && cam.worldView.contains(cx, cy)) {
       this.impactSfxCd = 0.07;
-      if (!energy) this.sfx(Math.random() < 0.3 ? 'ricochet' : 'impact', Math.random() < 0.3 ? 0.2 : 0.26, 0.9 + Math.random() * 0.25, 0.04, { x: cx, y: cy }, 'impact', 0.8);
+      if (!energy) this.sfx(Math.random() < 0.3 ? 'ricochet' : 'impact', Math.random() < 0.3 ? 0.2 : 0.26, 0.9 + Math.random() * 0.25, 0.04, { x: cx, y: fy }, 'impact', 0.8);
     }
     return true;
   }
@@ -5433,11 +5493,21 @@ export class GameScene extends Phaser.Scene {
     this.bulletLast.clear();
     for (const b of this.state.bullets)
       if (!b.hostile) this.bulletLast.set(b.id, { x: b.pos.x, y: b.pos.y, vx: b.vel.x, vy: b.vel.y, w: b.wpn, splash: b.splashRadius });
+    // #53 rounds fly at gun height on the 3D cast (see shotAt)
+    this.shotLift = this.liftOf('player', PLAYER_RADIUS, SHOT_H);
+    if (this.shotView.size) {
+      const live = new Set<number>();
+      for (const b of this.state.bullets) live.add(b.id);
+      for (const id of this.shotView.keys()) if (!live.has(id)) this.shotView.delete(id);
+    }
     for (const b of this.state.bullets) {
-      const vx = b.vel.x;
-      const vy = b.vel.y;
-      const x = b.pos.x;
-      const y = b.pos.y;
+      const { x, y, back } = this.shotAt(b);
+      // the streak behind a round: its last `k` s of travel, never back past the gun
+      const sp = Math.hypot(b.vel.x, b.vel.y) || 1;
+      const ux = b.vel.x / sp;
+      const uy = b.vel.y / sp;
+      const tx = (k: number): number => x - ux * Math.min(sp * k, back);
+      const ty = (k: number): number => y - uy * Math.min(sp * k, back);
       if (b.hostile) {
         if (b.big) {
           // #35 Warden debris: a tumbling chunk of rubble with a hot edge
@@ -5454,14 +5524,14 @@ export class GameScene extends Phaser.Scene {
       const w = b.wpn;
       if (w === 'raygun' || w === 'wunderwaffe') {
         const c = w === 'raygun' ? 0x5dff6a : 0x5ac8ff;
-        g.lineStyle(5, c, 0.22).lineBetween(x - vx * 0.03, y - vy * 0.03, x, y);
+        g.lineStyle(5, c, 0.22).lineBetween(tx(0.03), ty(0.03), x, y);
         g.fillStyle(c, 0.3).fillCircle(x, y, w === 'raygun' ? 9 : 12);
         g.fillStyle(c, 0.75).fillCircle(x, y, w === 'raygun' ? 5 : 7);
         g.fillStyle(0xf2fff0, 1).fillCircle(x, y, 2.5);
         continue;
       }
       if (w === 'dragonsbreath') {
-        g.lineStyle(3, 0xff6a1a, 0.4).lineBetween(x - vx * 0.02, y - vy * 0.02, x, y);
+        g.lineStyle(3, 0xff6a1a, 0.4).lineBetween(tx(0.02), ty(0.02), x, y);
         g.fillStyle(0xffa040, 0.55).fillCircle(x, y, 4.5);
         g.fillStyle(0xfff0c0, 1).fillCircle(x, y, 1.8);
         continue;
@@ -5469,8 +5539,8 @@ export class GameScene extends Phaser.Scene {
       if (b.splashRadius > 0) continue; // RPG: rocket sprite
       // tracer: ~22 ms of travel behind the round, fading to its hot head (#35: element rounds wear their colour)
       const ec = b.elem ? ELEM_TRACER[b.elem] : b.owner === this.localIndex ? this.myStyle.tracer : null; // #35 element / my tracer style
-      g.lineStyle(ec ? 3 : 2.2, ec?.[0] ?? 0xffb347, ec ? 0.5 : 0.35).lineBetween(x - vx * 0.024, y - vy * 0.024, x, y);
-      g.lineStyle(1.4, ec?.[1] ?? 0xffe8b0, 0.85).lineBetween(x - vx * 0.011, y - vy * 0.011, x, y);
+      g.lineStyle(ec ? 3 : 2.2, ec?.[0] ?? 0xffb347, ec ? 0.5 : 0.35).lineBetween(tx(0.024), ty(0.024), x, y);
+      g.lineStyle(1.4, ec?.[1] ?? 0xffe8b0, 0.85).lineBetween(tx(0.011), ty(0.011), x, y);
       g.fillStyle(0xfff6dc, 1).fillCircle(x, y, 1.6);
     }
   }
@@ -5548,7 +5618,7 @@ export class GameScene extends Phaser.Scene {
     this.sfx('headshot', c.kill ? 0.5 : 0.36, 1, 0.04, { x: c.x, y: c.y }, 'impact');
     haptic('tick');
     const t = this.add
-      .text(c.x, c.y - 22, 'HEADSHOT', {
+      .text(c.x, c.y - 22 - this.liftOf('shambler', ZOMBIES.shambler.radius, 0.8), 'HEADSHOT', { // (#53 above the 3D head)
         fontFamily: DISPLAY,
         fontSize: c.kill ? '17px' : '13px',
         color: c.kill ? '#ff5a46' : '#ffd35a',
