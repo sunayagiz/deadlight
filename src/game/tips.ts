@@ -38,6 +38,7 @@ export const TIPS = {
   zedtime: "Press [X] for Zed-Time — enemies slow, you don't",
   throwable: '[G] throws a frag at the cursor — you get 2 more every wave',
   machine: '[F] a perk machine — keep up to 4; going down costs the newest',
+  quest: 'THE SIGNAL — follow the blue marker; finish it and you get out alive',
 } as const;
 
 export type TipId = keyof typeof TIPS;

@@ -19,6 +19,7 @@ import {
 } from '../config';
 import { evolutionFor, WEAPONS, type Evolution } from './weapons';
 import { MACHINES, canDrink, drink, machineCost } from './machines';
+import { benchReady, useBench } from './quest';
 import { statsOf } from './props';
 import { isUp, type Element, type GameState, type Interactable, type PlayerInput, type PlayerState, type PowerUpKind, type WeaponId } from './types';
 import type { Rng } from './waves';
@@ -208,6 +209,7 @@ export function interactCost(state: GameState, it: Interactable): number {
 export function interactReady(state: GameState, it: Interactable, p: PlayerState | undefined = state.players[0]): boolean {
   if (it.needsPower && !state.powerOn) return false;
   if (it.kind === 'perkmachine') return !!it.perk && !!p && canDrink(p, it.perk);
+  if (it.kind === 'bench') return benchReady(state);
   // Pack-a-Punch is "ready" while the held weapon can still climb a tier, OR it's
   // already maxed but an EVOLUTION is available (a catalyst + a valid recipe on hand).
   if (it.kind === 'packapunch') {
@@ -219,6 +221,10 @@ export function interactReady(state: GameState, it: Interactable, p: PlayerState
 
 function useInteractable(state: GameState, p: PlayerState, it: Interactable, rng: Rng): void {
   if (it.needsPower && !state.powerOn && it.kind !== 'power') return;
+  if (it.kind === 'bench') {
+    useBench(state); // #35 the quest workbench (free)
+    return;
+  }
   // A6 — evolution takes priority at the Pack-a-Punch machine and is FREE (the
   // catalyst + the earlier PaP were the cost), so it runs before the cost gate.
   if (it.kind === 'packapunch') {

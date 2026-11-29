@@ -47,6 +47,7 @@ export const ROOMS: Room[] = [
   R('sewer', 8, 46, 140, 53, 'floor_sewer', 0.45, ['decal_puddle', 'decal_grate', 'decal_bones', 'decal_debris'], 0.7),
   R('cave', 8, 53, 29, 62, 'floor_cave', 0.55, ['decal_bones', 'decal_debris'], 0.6),
   R('generator', 116, 53, 140, 62, 'floor_generator', 0.5, ['decal_oil', 'decal_cables', 'decal_hazard', 'decal_grate']),
+  R('vault', 54, 57, 90, 62, 'floor_generator', 0.42, ['decal_cables', 'decal_hazard', 'decal_grate', 'decal_bones'], 0.5), // #35
 ];
 
 /** Display footprint of each decal (world px, long side) + whether it may spin freely. */
@@ -75,6 +76,7 @@ export const PROP_KEY: Record<ClutterKind, string> = {
   generator: 'prop_genunit',
   firebarrel: 'prop_firebarrel',
   machine: '', // #35: drawn per perk by GameScene (mach_<perk>)
+  workbench: '', // #35: drawn by the quest renderer (q_bench)
 };
 
 export interface Decal {

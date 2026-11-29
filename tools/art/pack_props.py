@@ -34,6 +34,9 @@ SPRITES = {
     "mach_ironhide": 192, "mach_quickhands": 192, "mach_lifeline": 192, "mach_hairtrigger": 192, "mach_stride": 192, "mach_deadeye": 192,
     "icon_ironhide": 64, "icon_quickhands": 64, "icon_lifeline": 64, "icon_hairtrigger": 64, "icon_stride": 64, "icon_deadeye": 64,
     "fx_flame": 128,
+    # the main quest (#35): parts, workbench, valve, transmitter, sentry turret
+    "q_fuse": 80, "q_antenna": 96, "q_circuit": 96, "q_tripod": 96, "q_barrel": 112,
+    "q_bench": 192, "q_valve": 128, "q_transmitter": 192, "q_turret": 160,
 }
 TILES["fx_fog"] = 512  # the fog-round overlay (#35) — seamless like the floors
 

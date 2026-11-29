@@ -128,6 +128,7 @@ export function createGameState(
     nextShockId: 1,
     chats: [],
     nextChatId: 1,
+    quest: null,
     lagHistory: { frames: [] }, // B10: host-only rolling enemy-position buffer (never serialized)
   };
 }
