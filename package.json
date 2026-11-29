@@ -1,7 +1,7 @@
 {
   "name": "deadlight",
   "version": "1.0.0",
-  "description": "Browser-based top-down co-op zombie survival with Hades-like combat feel and a dark, claustrophobic atmosphere. 1–4 players, P2P (WebRTC), waves of zombies and mini-bosses, loot, and an arsenal from pistol to chainsaw.",
+  "description": "Browser-based top-down co-op zombie survival with Hades-like combat feel and a dark, claustrophobic atmosphere. 1\u20134 players, P2P (WebRTC), waves of zombies and mini-bosses, loot, and an arsenal from pistol to chainsaw.",
   "directories": {
     "doc": "docs"
   },
@@ -13,7 +13,9 @@
     "test": "vitest run",
     "ios:sync": "npm run build && cap sync ios",
     "ios:sim": "tools/ios.sh sim",
-    "ios:device": "tools/ios.sh device"
+    "ios:device": "tools/ios.sh device",
+    "android:apk": "tools/android.sh",
+    "android:install": "tools/android.sh install"
   },
   "repository": {
     "type": "git",
@@ -31,6 +33,7 @@
   },
   "homepage": "https://github.com/sunayagiz/deadlight#readme",
   "dependencies": {
+    "@capacitor/android": "^8.6.3",
     "@capacitor/app": "^8.1.2",
     "@capacitor/core": "^8.6.3",
     "@capacitor/filesystem": "^8.1.6",
