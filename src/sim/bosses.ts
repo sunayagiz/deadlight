@@ -35,6 +35,7 @@ const ATTACKS: Partial<Record<EnemyType, BossAttack[]>> = {
 interface HostileOpts {
   acid?: boolean;
   big?: boolean;
+  by?: EnemyType; // #45 the boss that fired it
 }
 
 function hostileBullet(
@@ -60,6 +61,7 @@ function hostileBullet(
     lag: 0, // hostile projectiles never lag-compensate (they hit players, not history-tracked enemies)
     ...(o.acid ? { acid: true } : {}),
     ...(o.big ? { big: true } : {}),
+    ...(o.by ? { by: o.by } : {}),
   });
 }
 
@@ -92,9 +94,9 @@ function executeAttack(state: GameState, e: EnemyState, attack: BossAttack, rng:
   const aim = Math.atan2(ty - e.pos.y, tx - e.pos.x);
   if (attack === 'spew') {
     const n = 14; // radial ring of projectiles
-    for (let i = 0; i < n; i++) hostileBullet(state, e.pos.x, e.pos.y, (i / n) * Math.PI * 2, 240, 16, 1.8);
+    for (let i = 0; i < n; i++) hostileBullet(state, e.pos.x, e.pos.y, (i / n) * Math.PI * 2, 240, 16, 1.8, { by: e.type });
   } else if (attack === 'spit') {
-    hostileBullet(state, e.pos.x, e.pos.y, aim, 340, 22, 2.0);
+    hostileBullet(state, e.pos.x, e.pos.y, aim, 340, 22, 2.0, { by: e.type });
   } else if (attack === 'summon') {
     for (let i = 0; i < BOSS_SUMMON_COUNT; i++) {
       const type: EnemyType = rng() < 0.5 ? 'shambler' : 'runner';
@@ -117,7 +119,7 @@ function executeAttack(state: GameState, e: EnemyState, attack: BossAttack, rng:
       let d = Math.atan2(dy, dx) - aim;
       while (d > Math.PI) d -= 2 * Math.PI;
       while (d < -Math.PI) d += 2 * Math.PI;
-      if (Math.abs(d) <= CLEAVE_ARC) hurtPlayer(state, q, CLEAVE_DMG * enemyDmgMult(state));
+      if (Math.abs(d) <= CLEAVE_ARC) hurtPlayer(state, q, CLEAVE_DMG * enemyDmgMult(state), e.type);
     });
   } else if (attack === 'brood') {
     for (let i = 0; i < BROOD_COUNT; i++) {
@@ -134,12 +136,12 @@ function executeAttack(state: GameState, e: EnemyState, attack: BossAttack, rng:
       const gy = ty + oy;
       const d = Math.hypot(gx - e.pos.x, gy - e.pos.y);
       const speed = 330;
-      hostileBullet(state, e.pos.x, e.pos.y, Math.atan2(gy - e.pos.y, gx - e.pos.x), speed, 12, Math.max(0.2, d / speed), { acid: true });
+      hostileBullet(state, e.pos.x, e.pos.y, Math.atan2(gy - e.pos.y, gx - e.pos.x), speed, 12, Math.max(0.2, d / speed), { acid: true, by: e.type });
     }
   } else if (attack === 'slam') {
     state.shocks.push({ id: state.nextShockId++, x: e.pos.x, y: e.pos.y, r: ZOMBIES[e.type].radius, max: SLAM_RANGE, speed: SLAM_SPEED, dmg: SLAM_DMG * enemyDmgMult(state), hit: 0 });
   } else if (attack === 'hurl') {
-    hostileBullet(state, e.pos.x, e.pos.y, aim, HURL_SPEED, HURL_DMG, 2.2, { big: true });
+    hostileBullet(state, e.pos.x, e.pos.y, aim, HURL_SPEED, HURL_DMG, 2.2, { big: true, by: e.type });
   }
 }
 
@@ -153,7 +155,7 @@ function updateCharge(state: GameState, e: EnemyState, dt: number): void {
     if (!isHittable(q) || ((b.hit ?? 0) & (1 << i))) return;
     if ((q.pos.x - e.pos.x) ** 2 + (q.pos.y - e.pos.y) ** 2 <= reach * reach) {
       b.hit = (b.hit ?? 0) | (1 << i);
-      hurtPlayer(state, q, CHARGE_DMG * enemyDmgMult(state));
+      hurtPlayer(state, q, CHARGE_DMG * enemyDmgMult(state), e.type);
     }
   });
   for (const pr of state.props) {
@@ -179,7 +181,7 @@ export function updateShocks(state: GameState, dt: number): void {
       const d = Math.hypot(q.pos.x - s.x, q.pos.y - s.y);
       if (d <= s.r + PLAYER_RADIUS && d >= s.r - SLAM_BAND - PLAYER_RADIUS) {
         s.hit |= 1 << i;
-        hurtPlayer(state, q, s.dmg);
+        hurtPlayer(state, q, s.dmg, 'warden');
       }
     });
     keep.push(s);

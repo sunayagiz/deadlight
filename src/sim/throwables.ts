@@ -193,7 +193,7 @@ export function updateHazards(state: GameState, dt: number): void {
     for (const p of state.players) {
       if (!isHittable(p)) continue;
       if ((p.pos.x - h.x) ** 2 + (p.pos.y - h.y) ** 2 > r2) continue;
-      hurtPlayer(state, p, (h.kind === 'fire' ? FIRE_PLAYER_DPS : h.dps) * dt);
+      hurtPlayer(state, p, (h.kind === 'fire' ? FIRE_PLAYER_DPS : h.dps) * dt, h.kind === 'fire' ? 'fire' : 'acid');
     }
     keep.push(h);
   }
