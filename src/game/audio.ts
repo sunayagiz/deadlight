@@ -230,12 +230,16 @@ export class SoundEngine {
   }
 
   /** Play a one-shot. Returns false when the buffer isn't loaded / audio is locked / it's inaudible. */
+  /** #35 volume sliders: effects (every group but speech) and voice lines (speech). */
+  sfxLevel = 1;
+  voiceLevel = 1;
+
   play(key: string, o: PlayOpts = {}): boolean {
     if (!this.running) return false;
     const buf = this.getBuffer(key);
     if (!buf) return false;
     const ctx = this.ctx;
-    let vol = o.vol ?? 0.5;
+    let vol = (o.vol ?? 0.5) * ((o.group ?? 'world') === 'speech' ? this.voiceLevel : this.sfxLevel);
     let pan = 0;
     let cutoff = 20000;
     if (o.at) {
@@ -344,7 +348,7 @@ export class SoundEngine {
       set: (vol: number, p = 0, cutoff = 18000) => {
         if (stopped) return;
         const now = ctx.currentTime;
-        gain.gain.setTargetAtTime(Math.max(0, vol), now, 0.15);
+        gain.gain.setTargetAtTime(Math.max(0, vol * this.sfxLevel), now, 0.15);
         if (pan) pan.pan.setTargetAtTime(p, now, 0.15);
         lp.frequency.setTargetAtTime(cutoff, now, 0.15);
         s.gain.setTargetAtTime(this.wet * reverb, now, 0.3);
